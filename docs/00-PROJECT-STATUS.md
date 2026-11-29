@@ -3,7 +3,57 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 10:25 Asia/Jerusalem — **docs PR conflict cleanup** · FE **`b4d4dc59`** · Try On **10** / FR **20** / Fabric **5** · migration **049** · open PRs **0**
+**Last updated:** 2026-11-29 10:45 Asia/Jerusalem — **P4 Stars wallet ledger PR OPEN — STOP for PM** · tip **`2b7910f9`** · Try On **10** / FR **20** / Fabric **5** · migration **050** (not applied) · no prod deploy
+
+
+## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — STOP FOR PM
+
+Implements §8 durable wallet accounting. **One PR open for review — do not migrate or deploy until PM approves.**
+
+### Architecture
+
+| Layer | Detail |
+| --- | --- |
+| `stars_wallet_transactions` | Append-only journal: user, type, feature, signed amount, advertised/charged, balance+debt before/after, wallet revision, logical_operation_id, unique idempotency_key, exemption_reason, related purchase/reward/job/grant/adjustment/reservation |
+| `stars_wallet_reservations` | Concurrent-spend holds (`held` → `captured` \| `released`). Available = balance − held |
+| `users.ai_stars_wallet_revision` | Monotonic revision bumped on every authoritative mutation |
+| Central path | All debit/credit/clawback/restore/grant/reward/cancel_refund/exemption via `ai_stars` → `stars_wallet_accounting` (same DB txn as `users` update) |
+| Migration **050** | Preserves every existing balance+debt exactly · verified `opening_balance` rows only · **no invented history** · sets revision=1 |
+
+### Coverage
+
+Magic · Try On · Fitting Room · Croquis · Fabric · PDF · IAP purchases · rewards · admin grants · cancel refunds · clawbacks · restores · debt settlement · unlimited exemptions. Prices / unlimited / finite override / billing gates **unchanged**. P1 cancel-after-complete + P2 Model B GA preserved.
+
+### Concurrent spend
+
+Reserve at enqueue (Magic/Try On/FR/Croquis/PDF) or before sync Fabric → capture once on success → release on failure/legitimate cancel. **Never** release/refund a captured delivery. Dual Magic / smart ops share one reservation key per logical operation.
+
+### Frontend
+
+`UserRead.ai_stars_wallet_revision` + snapshot/`/me` guards reject older revisions (keeps P1/P2 identity + clock ordering).
+
+### Verification
+
+- `tests/test_stars_wallet_ledger_p4.py` — **PASS**
+- `tests/test_stars_wallet_ledger_concurrency_pg.py` — **PASS** (real PG)
+- `tests/test_ai_stars.py` + cancel concurrency + fabric — **PASS**
+- FE AuthProvider / refreshWalletAfterSpend — **PASS**
+
+### Production / safety / next
+
+| Item | State |
+| --- | --- |
+| Tip | **`2b7910f9`** on `cursor/web-stars-wallet-ledger-p4-77c6` |
+| Migration | **050** in repo — **NOT applied** on VPS |
+| Deploy | **None** — STOP for PM |
+| Prices | Magic/Try On **10** · FR **20** · Fabric **5** · Croquis **10** · PDF **50** |
+| Gates | Apple purch/credit ON · Google OFF · weekly/streak unchanged |
+| Blockers | PM approve → alembic 050 → BE+FE deploy → owner smoke |
+| Exact next | Review/merge PR → PM authorize production migration |
+
+No historical balance adjustments · no live paid tests · no pricing/billing flag changes · no native builds.
+
+---
 
 ## Stars confirmation UI cleanup (2026-11-29 Asia/Jerusalem)
 
