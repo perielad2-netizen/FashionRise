@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -44,9 +45,13 @@ import {
 } from '@/services/competitionsApi'
 import { App } from '@capacitor/app'
 
-type WalletSnapshot = {
+export type WalletSnapshot = {
+  /** Required — rejects snapshots from another account after switch. */
+  userId: string
   ai_stars?: number | null
   ai_stars_unlimited?: boolean | null
+  /** Client capture time (ms). Older writes never overwrite newer wallet state. */
+  capturedAt?: number
 }
 
 type AuthState = {
@@ -72,6 +77,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [bootstrapping, setBootstrapping] = useState(true)
   const [googleOAuthAvailable, setGoogleOAuthAvailable] = useState(false)
   const [registrationStatus, setRegistrationStatus] = useState<RegistrationStatus | null>(null)
+  /** Monotonic wallet write clock — blocks delayed snapshot /me from regressing balance. */
+  const walletWriteAtRef = useRef(0)
   const [passwordResetAvailable, setPasswordResetAvailable] = useState(false)
 
   useEffect(() => {
@@ -118,9 +125,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (payload: LoginPayload) => {
     setUser(null)
     bindFabricCacheToUser(null)
+    walletWriteAtRef.current = 0
     const result = await apiLogin(payload)
     bindFabricCacheToUser(result.user.id)
     setUser(result.user)
+    walletWriteAtRef.current = Date.now()
     void syncNativePushAfterAuth().catch(() => {
       /* fail-closed */
     })
@@ -129,10 +138,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (payload: RegisterPayload) => {
     setUser(null)
     bindFabricCacheToUser(null)
+    walletWriteAtRef.current = 0
     const result = await apiRegister(payload)
     if (result.status === 'authenticated') {
       bindFabricCacheToUser(result.user.id)
       setUser(result.user)
+      walletWriteAtRef.current = Date.now()
       void syncNativePushAfterAuth().catch(() => {
         /* fail-closed */
       })
@@ -146,12 +157,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNotificationNavigationReady(false)
     logoutLocal()
     bindFabricCacheToUser(null)
+    walletWriteAtRef.current = 0
     setUser(null)
   }, [])
 
   const applyWalletSnapshot = useCallback((snap: WalletSnapshot) => {
+    const capturedAt =
+      typeof snap.capturedAt === 'number' && Number.isFinite(snap.capturedAt)
+        ? snap.capturedAt
+        : Date.now()
     setUser((prev) => {
       if (!prev) return prev
+      // Reject cross-account or unscoped snapshots after switch / race.
+      if (!snap.userId || snap.userId !== prev.id) return prev
+      // Reject delayed writes that would regress a newer wallet apply.
+      if (capturedAt < walletWriteAtRef.current) return prev
       const next = { ...prev }
       if (typeof snap.ai_stars === 'number' && Number.isFinite(snap.ai_stars)) {
         next.ai_stars = Math.max(0, Math.floor(snap.ai_stars))
@@ -159,6 +179,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (typeof snap.ai_stars_unlimited === 'boolean') {
         next.ai_stars_unlimited = snap.ai_stars_unlimited
       }
+      walletWriteAtRef.current = capturedAt
       return next
     })
   }, [])
@@ -168,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!tokenAtStart) return false
     try {
       const me = await fetchMe()
+      const receivedAt = Date.now()
       // Drop stale /me after logout or account switch — never paint another user's wallet.
       // tokenStore.get() allocates a fresh object each call — compare token *values*.
       const tokenNow = tokenStore.get()
@@ -179,6 +201,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (prev && prev.id !== me.id) return prev
         applied = true
         bindFabricCacheToUser(me.id)
+        // A newer spend snapshot must not be overwritten by a delayed /me.
+        if (prev && receivedAt < walletWriteAtRef.current) {
+          return {
+            ...me,
+            ai_stars: prev.ai_stars,
+            ai_stars_unlimited: prev.ai_stars_unlimited,
+          }
+        }
+        walletWriteAtRef.current = receivedAt
         return me
       })
       return applied

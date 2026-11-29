@@ -57,6 +57,7 @@ export function useAiStarsWallet() {
   }, [reload])
 
   return {
+    userId: user?.id ?? null,
     balance,
     unlimited,
     costs,

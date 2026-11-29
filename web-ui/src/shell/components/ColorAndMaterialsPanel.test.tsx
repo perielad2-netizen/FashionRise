@@ -16,6 +16,7 @@ const applyWalletSnapshotMock = vi.fn()
 
 vi.mock('@/hooks/useAiStarsWallet', () => ({
   useAiStarsWallet: () => ({
+    userId: 'user-test-1',
     balance: 100,
     unlimited: false,
     costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15, pdf: 50, fitting_room: 20 },
@@ -184,10 +185,13 @@ describe('ColorAndMaterialsPanel', () => {
 
     await waitFor(() => expect(createAiFabric).toHaveBeenCalled())
     await waitFor(() =>
-      expect(applyWalletSnapshotMock).toHaveBeenCalledWith({
-        ai_stars: 95,
-        ai_stars_unlimited: false,
-      }),
+      expect(applyWalletSnapshotMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-test-1',
+          ai_stars: 95,
+          ai_stars_unlimited: false,
+        }),
+      ),
     )
     await waitFor(() => expect(refreshUserMock).toHaveBeenCalled())
   })

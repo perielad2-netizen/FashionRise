@@ -4,8 +4,12 @@
  */
 
 export type WalletSnapshot = {
+  /** Owning account — required so delayed applies cannot paint another wallet. */
+  userId: string
   ai_stars?: number | null
   ai_stars_unlimited?: boolean | null
+  /** Client capture time (ms). Defaults to now at apply time when omitted. */
+  capturedAt?: number
 }
 
 export type WalletRefreshFns = {
@@ -31,9 +35,13 @@ export async function refreshWalletAfterSpend(
 ): Promise<void> {
   if (
     snapshot &&
+    snapshot.userId &&
     (typeof snapshot.ai_stars === 'number' || typeof snapshot.ai_stars_unlimited === 'boolean')
   ) {
-    fns.applyWalletSnapshot?.(snapshot)
+    fns.applyWalletSnapshot?.({
+      ...snapshot,
+      capturedAt: snapshot.capturedAt ?? Date.now(),
+    })
   }
   const retries = Math.max(1, opts?.retries ?? 3)
   const delays = opts?.delaysMs ?? [0, 600, 1600]

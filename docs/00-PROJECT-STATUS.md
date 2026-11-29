@@ -3,7 +3,30 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 08:15 Asia/Jerusalem — **P2 Model B public GA LIVE** · BE/FE **`6dbf0a24`** · allowlist **empty** · Try On **10** / FR **20** · private Magic prep **OFF** · migration **049**
+**Last updated:** 2026-11-29 08:20 Asia/Jerusalem — **GA enqueue + wallet identity hotfix** · tip pending deploy · allowlist **empty** · Try On **10** / FR **20** · private Magic prep **OFF** · migration **049**
+
+## GA enqueue + wallet identity hotfix (2026-11-29 Asia/Jerusalem)
+
+PM review of `6dbf0a24`: two corrections before owner retest.
+
+### Fixes
+
+| Issue | Fix |
+| --- | --- |
+| Enqueue stamped `model_b_look_required=true` for every eligible user | Removed. Public GA prefers Magic **at execution** when a plate exists; missing plate → ordinary Try On. Strict required remains validation-only. |
+| `applyWalletSnapshot` lacked account/order guards | Requires `userId`; rejects other-account + older `capturedAt`. Delayed `/me` keeps newer wallet fields. |
+
+### Verification
+
+- `tests/test_try_on_model_b_unify.py` — **PASS** (incl. enqueue regression + fall-through)
+- `AuthProvider.switch.test.tsx` wallet identity — **PASS**
+- `refreshWalletAfterSpend` / ColorAndMaterialsPanel — **PASS**
+
+### Safety
+
+Pricing/billing/privileges/P1 unchanged · migration **049** · no paid jobs · no native builds.
+
+---
 
 ## P2 — Public polished Magic reuse + Stars wallet refresh (2026-11-29 Asia/Jerusalem)
 

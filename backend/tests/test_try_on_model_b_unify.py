@@ -388,6 +388,22 @@ def test_allowlist_empty_authorizes_everyone_when_enabled(monkeypatch):
     assert personal_try_on.try_on_model_b_look_available_for_user(user) is True
 
 
+def test_public_ga_enqueue_must_not_freeze_model_b_required(monkeypatch):
+    """Regression: enqueue must not stamp model_b_look_required for GA users.
+
+    That flag is fail-closed validation-only. Public jobs prefer Magic at
+    execution when a plate exists; missing plate must use ordinary Try On.
+    """
+    import inspect
+
+    src = inspect.getsource(personal_try_on)
+    # The enqueue builder lives in this module; ensure the GA auto-stamp block
+    # is gone (worker still reads explicit model_b_look_required when present).
+    assert 'input_data["model_b_look_required"] = True' not in src
+    assert "explicit_model_b_required = bool(data.get(\"model_b_look_required\"))" in src
+    assert "try_on_model_b_look_available_for_user(user)" in src
+
+
 def test_allowlist_empty_still_gated_by_feature_flag(monkeypatch):
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_ENABLED", "false")
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "")
