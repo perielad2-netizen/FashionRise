@@ -3,7 +3,32 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 08:20 Asia/Jerusalem — **GA enqueue + wallet identity LIVE** · BE/FE **`b1870a25`** · allowlist **empty** · Try On **10** / FR **20** · private Magic prep **OFF** · migration **049**
+**Last updated:** 2026-11-29 08:45 Asia/Jerusalem — **Stars confirm UI (no Balance)** · tip pending deploy · Try On **10** / FR **20** / Fabric **5** · migration **049**
+
+## Stars confirmation UI cleanup (2026-11-29 Asia/Jerusalem)
+
+### Owner acceptance (physical Web)
+
+| Feature | Debit | Result |
+| --- | --- | --- |
+| AI Fabric | −5 | Pass |
+| Try On Person | −10 | Pass |
+| Fitting Room | −20 | Pass |
+| Rendering quality | — | Accepted |
+
+### Change
+
+Shared `AiSpendConfirmDialog` no longer shows **Balance: X**. Cost line is only **This uses −X Stars.** Approve / Cancel, descriptions, styling, and insufficient-Stars shop path unchanged. UI-only — no billing or rendering changes.
+
+### Verification
+
+- `AiSpendConfirmDialog.test.tsx` — **PASS** (cost-only copy; insufficient path preserved)
+
+### Safety / next
+
+Pricing/billing/privileges/P1 unchanged · migration **049** · no native builds · Web deploy pending this tip.
+
+---
 
 ## GA enqueue + wallet identity hotfix (2026-11-29 Asia/Jerusalem)
 

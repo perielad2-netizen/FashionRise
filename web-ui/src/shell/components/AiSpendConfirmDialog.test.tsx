@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AiSpendConfirmDialog } from '@/shell/components/AiSpendConfirmDialog'
 
 describe('AiSpendConfirmDialog', () => {
-  it('approves when the wallet can cover the cost', () => {
+  it('shows cost only (no Balance line) and approves when affordable', () => {
     const onApproved = vi.fn()
     const onOpenShop = vi.fn()
     render(
@@ -18,9 +18,31 @@ describe('AiSpendConfirmDialog', () => {
         onOpenShop={onOpenShop}
       />,
     )
+    expect(screen.getByText(/This uses/i)).toBeInTheDocument()
+    expect(screen.getByText('−10 Stars')).toBeInTheDocument()
+    expect(screen.queryByText(/Balance:/i)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Approve −10/i }))
     expect(onApproved).toHaveBeenCalledTimes(1)
     expect(onOpenShop).not.toHaveBeenCalled()
+  })
+
+  it('still hides Balance for unlimited wallets', () => {
+    render(
+      <AiSpendConfirmDialog
+        open
+        feature="fabric"
+        cost={5}
+        balance={null}
+        unlimited
+        onCancel={vi.fn()}
+        onApproved={vi.fn()}
+        onOpenShop={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/This uses/i)).toBeInTheDocument()
+    expect(screen.getByText('−5 Stars')).toBeInTheDocument()
+    expect(screen.queryByText(/Balance:/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/unlimited Stars/i)).not.toBeInTheDocument()
   })
 
   it('shows insufficient Stars and Get Stars when Approve cannot cover cost', () => {
