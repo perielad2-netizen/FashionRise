@@ -4,7 +4,7 @@ Reuses the OpenAI Try On Person images.edit adapter. Fail-closed behind
 ``fitting_room_enabled`` / ``fitting_room_live_http``. No wardrobe, stylist,
 shopping, or new billing.
 
-Stars: flat ``ai_stars_fitting_room_cost`` (default 20) per successful try-on,
+Stars: flat ``ai_stars_fitting_room_cost`` (default 10) per successful try-on,
 regardless of how many garments appear in the clothing image / outfit collage.
 Debit only after success.
 """

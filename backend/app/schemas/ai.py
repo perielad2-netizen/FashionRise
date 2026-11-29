@@ -419,6 +419,10 @@ class PersonalTryOnPreflightRead(BaseModel):
     prompt_version: str
     estimate_cents: int
     max_exposure_cents: int
+    # Flat Stars for a successful Try On Person look (Magic prep + Model B fit).
+    stars_cost: int = 20
+    # True when OpenAI Try On uses the Fitting Room Model B Magic-plate path.
+    model_b_look_available: bool = False
     # Optional FASHN specialist path (explicit user choice).
     fashn_enabled: bool = False
     fashn_configured: bool = False
@@ -465,7 +469,7 @@ class FittingRoomPreflightRead(BaseModel):
     supported_categories: list[str]
     preview_disclaimer: str
     ai_gate: bool = False
-    stars_cost: int = 20
+    stars_cost: int = 10
     stars_cost_note: str = ""
     max_outfit_pieces: int = 4
     conflicting_category_sets: list[list[str]] = Field(default_factory=list)

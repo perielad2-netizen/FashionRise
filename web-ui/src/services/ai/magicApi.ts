@@ -80,6 +80,8 @@ export type PolishSketchInput = {
   shared_garment_spec?: SharedGarmentSpec
   source_revision?: number
   content_fingerprint?: string
+  /** Magic plate for Try On Person — stars-exempt; charge is on the try-on look. */
+  try_on_prep?: boolean
   signal?: AbortSignal
 }
 
@@ -147,6 +149,7 @@ export async function enqueueSketchPolish(input: PolishSketchInput): Promise<AiJ
         shared_garment_spec: input.shared_garment_spec,
         source_revision: input.source_revision,
         content_fingerprint: contentFingerprint ?? undefined,
+        ...(input.try_on_prep ? { try_on_prep: true } : {}),
       },
     },
     signal: input.signal,
@@ -163,6 +166,10 @@ export type PersonalTryOnPreflight = {
   prompt_version: string
   estimate_cents: number
   max_exposure_cents: number
+  /** Flat Stars for a successful Try On Person look. */
+  stars_cost?: number
+  /** True when OpenAI Try On uses Magic plate + Fitting Room Model B. */
+  model_b_look_available?: boolean
   fashn_enabled?: boolean
   fashn_configured?: boolean
   fashn_live_http?: boolean

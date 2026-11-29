@@ -473,6 +473,12 @@ export function GlobalHeader({
                 {!unlimited ? ` · ~${opsFor(balance, unlimited, costs.magic)} with your balance` : ''}
               </li>
               <li>
+                Try On Person — {costs.try_on_person} Stars
+                {!unlimited
+                  ? ` · ~${opsFor(balance, unlimited, costs.try_on_person)} with your balance`
+                  : ''}
+              </li>
+              <li>
                 Create Model — {costs.croquis} Stars
                 {!unlimited
                   ? ` · ~${opsFor(balance, unlimited, costs.croquis)} with your balance`

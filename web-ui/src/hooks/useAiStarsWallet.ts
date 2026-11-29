@@ -11,7 +11,8 @@ export const DEFAULT_AI_STAR_COSTS: AiStarCosts = Object.freeze({
   croquis: 10,
   pdf: 50,
   fabric: 5,
-  fitting_room: 20,
+  try_on_person: 20,
+  fitting_room: 10,
 })
 
 export type AiStarCosts = {
@@ -19,6 +20,7 @@ export type AiStarCosts = {
   croquis: number
   pdf: number
   fabric: number
+  try_on_person: number
   fitting_room: number
 }
 
@@ -41,6 +43,8 @@ export function useAiStarsWallet() {
         croquis: wallet.ai_stars_costs?.croquis ?? DEFAULT_AI_STAR_COSTS.croquis,
         pdf: wallet.ai_stars_costs?.pdf ?? DEFAULT_AI_STAR_COSTS.pdf,
         fabric: wallet.ai_stars_costs?.fabric ?? DEFAULT_AI_STAR_COSTS.fabric,
+        try_on_person:
+          wallet.ai_stars_costs?.try_on_person ?? DEFAULT_AI_STAR_COSTS.try_on_person,
         fitting_room:
           wallet.ai_stars_costs?.fitting_room ?? DEFAULT_AI_STAR_COSTS.fitting_room,
       })

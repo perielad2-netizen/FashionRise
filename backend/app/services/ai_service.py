@@ -142,10 +142,17 @@ def _smart_operation_id_from_input(input_data: dict[str, Any] | None) -> str:
 
 
 def _stars_reservation_key_magic(user_id: uuid.UUID, durable_id: str) -> str:
-    """Unique hold key for one Magic / Try On logical operation (never ``:none``)."""
+    """Unique hold key for one Magic logical operation (never ``:none``)."""
     from app.services.stars_wallet_accounting import reservation_key
 
     return reservation_key(feature="magic", user_id=user_id, durable_id=durable_id)
+
+
+def _stars_reservation_key_try_on_person(user_id: uuid.UUID, durable_id: str) -> str:
+    """Unique hold key for one Try On Person logical operation."""
+    from app.services.stars_wallet_accounting import reservation_key
+
+    return reservation_key(feature="try_on_person", user_id=user_id, durable_id=durable_id)
 
 
 def _assert_magic_spend_if_needed(
@@ -172,6 +179,31 @@ def _assert_magic_spend_if_needed(
         db,
         user,
         "magic",
+        idempotency_key=res_key,
+        logical_operation_id=op or did,
+    )
+    return res_key
+
+
+def _assert_try_on_person_spend_if_needed(
+    db: Session,
+    user: User,
+    *,
+    durable_id: str,
+    operation_id: str | None = None,
+) -> str:
+    """Hold Try On Person Stars (default 20) before the look job. Returns res key."""
+    did = (durable_id or "").strip()
+    if not did:
+        raise ForbiddenError("Stars reservation requires a durable operation identity")
+    op = (operation_id or did).strip()
+    if op and _magic_operation_already_charged(db, user.id, op):
+        return _stars_reservation_key_try_on_person(user.id, did)
+    res_key = _stars_reservation_key_try_on_person(user.id, did)
+    ai_stars.reserve_stars_for_feature(
+        db,
+        user,
+        "try_on_person",
         idempotency_key=res_key,
         logical_operation_id=op or did,
     )
@@ -289,9 +321,19 @@ def _job_verified_charged_amount(job: AIJob) -> int | None:
 def _feature_for_ai_job(job: AIJob) -> str:
     if job.job_type == "fitting_room_try_on":
         return "fitting_room"
+    if job.job_type == "personal_try_on":
+        return "try_on_person"
     if job.job_type == "personal_croquis_generate":
         return "croquis"
     return "magic"
+
+
+def _is_try_on_prep_polish(job: AIJob) -> bool:
+    """Fashion Magic run only to produce a plate for Try On Person — no Stars debit."""
+    if job.job_type != "sketch_polish":
+        return False
+    data = job.input_data if isinstance(job.input_data, dict) else {}
+    return bool(data.get("try_on_prep") is True)
 
 
 def _align_job_cancelled_no_debit(job: AIJob) -> None:
@@ -421,6 +463,10 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         return
     if job.job_type not in {"sketch_polish", "personal_try_on", "fitting_room_try_on"}:
         return
+    if _is_try_on_prep_polish(job):
+        # Magic plate for Try On Person — Stars charged on the try-on look only.
+        _mark_job_stars_debited(job, charged_amount=0, charge_evidence="try_on_prep_exempt")
+        return
     if _job_result_stars_debited(job):
         return
     # Re-read cancel flag after provider work — cancel is owner abandon, no charge.
@@ -545,6 +591,14 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
                 db,
                 user,
                 idempotency_key=f"debit:fitting_room:job:{job.id}",
+                related_ai_job_id=job.id,
+            )
+        elif job.job_type == "personal_try_on":
+            ai_stars.debit_try_on_person_stars(
+                db,
+                user,
+                idempotency_key=f"debit:try_on_person:job:{job.id}",
+                logical_operation_id=durable,
                 related_ai_job_id=job.id,
             )
         else:
@@ -1265,24 +1319,34 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
         )
         if not durable_single:
             durable_single = str(uuid.uuid4())
-        res_key_single = _assert_magic_spend_if_needed(
-            db,
-            user,
-            durable_id=durable_single,
-            operation_id=op_single_str or None,
-        )
-        from app.services.stars_wallet_accounting import stamp_reservation_identity
+        # Try On Person Magic prep is stars-exempt — charge lands on the try-on look.
+        if bool(input_data.get("try_on_prep") is True):
+            input_data = dict(input_data)
+            input_data["try_on_prep"] = True
+            data = AIJobCreate(
+                design_id=data.design_id,
+                job_type=data.job_type,
+                input_data=input_data,
+            )
+        else:
+            res_key_single = _assert_magic_spend_if_needed(
+                db,
+                user,
+                durable_id=durable_single,
+                operation_id=op_single_str or None,
+            )
+            from app.services.stars_wallet_accounting import stamp_reservation_identity
 
-        input_data = stamp_reservation_identity(
-            input_data, res_key=res_key_single, durable_id=durable_single
-        )
-        data = AIJobCreate(
-            design_id=data.design_id,
-            job_type=data.job_type,
-            input_data=input_data,
-        )
-        # Carry for link after job insert (sketch_polish only path).
-        input_data["_pending_stars_res_key"] = res_key_single
+            input_data = stamp_reservation_identity(
+                input_data, res_key=res_key_single, durable_id=durable_single
+            )
+            data = AIJobCreate(
+                design_id=data.design_id,
+                job_type=data.job_type,
+                input_data=input_data,
+            )
+            # Carry for link after job insert (sketch_polish only path).
+            input_data["_pending_stars_res_key"] = res_key_single
     pending_res_key = None
     if isinstance(data.input_data, dict):
         pending_res_key = data.input_data.pop("_pending_stars_res_key", None)
