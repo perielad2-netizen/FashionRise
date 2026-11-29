@@ -63,7 +63,7 @@ vi.mock('@/hooks/useAiStarsWallet', () => ({
   useAiStarsWallet: () => ({
     balance: null,
     unlimited: true,
-    costs: { magic: 10, croquis: 10, pdf: 50, fabric: 5, fitting_room: 20 },
+    costs: { magic: 10, croquis: 10, pdf: 50, fabric: 5, try_on_person: 20, fitting_room: 10 },
     loaded: true,
     reload: vi.fn(),
     refreshUser: vi.fn(),
@@ -86,9 +86,9 @@ describe('FittingRoomScreen', () => {
       supported_categories: ['auto', 'tops', 'dresses'],
       preview_disclaimer: 'Concept preview only — not a fit guarantee.',
       ai_gate: true,
-      stars_cost: 20,
+      stars_cost: 10,
       stars_cost_note:
-        '20 Stars per successful Fitting Room preview — flat rate whether the clothing image shows one garment or several.',
+        '10 Stars per successful Fitting Room preview — flat rate whether the clothing image shows one garment or several.',
       max_outfit_pieces: 1,
       conflicting_category_sets: [['one-pieces', 'tops']],
       look_model_b_sunburst_available: false,
@@ -135,8 +135,8 @@ describe('FittingRoomScreen', () => {
       supported_categories: ['auto', 'tops', 'dresses'],
       preview_disclaimer: 'Concept preview only — not a fit guarantee.',
       ai_gate: true,
-      stars_cost: 20,
-      stars_cost_note: '20 Stars per successful Fitting Room preview.',
+      stars_cost: 10,
+      stars_cost_note: '10 Stars per successful Fitting Room preview.',
       max_outfit_pieces: 1,
       conflicting_category_sets: [],
       look_model_b_sunburst_available: true,
@@ -190,7 +190,7 @@ describe('FittingRoomScreen', () => {
     const tryBtn = screen.getByTestId('fitting-room-try-on')
     await waitFor(() => expect(tryBtn).not.toBeDisabled())
     await userEvent.click(tryBtn)
-    expect(await screen.findByRole('button', { name: /Approve −20/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Approve −10/i })).toBeInTheDocument()
     expect(mocks.enqueueFittingRoomTryOn).not.toHaveBeenCalled()
   })
 
@@ -259,7 +259,7 @@ describe('FittingRoomScreen', () => {
     const tryBtn = screen.getByTestId('fitting-room-try-on')
     await waitFor(() => expect(tryBtn).not.toBeDisabled())
     await userEvent.click(tryBtn)
-    await userEvent.click(await screen.findByRole('button', { name: /Approve −20/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /Approve −10/i }))
 
     expect(await screen.findByTestId('fitting-room-wait-modal')).toBeInTheDocument()
     expect(screen.getByTestId('fitting-room-try-on')).toHaveTextContent(/^Try on$/i)

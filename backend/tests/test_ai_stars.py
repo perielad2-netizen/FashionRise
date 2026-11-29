@@ -30,7 +30,7 @@ def stars_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("AI_STARS_STARTING_BALANCE", "10")
     monkeypatch.setenv("AI_STARS_MAGIC_COST", "10")
     monkeypatch.setenv("AI_STARS_TRY_ON_PERSON_COST", "20")
-    monkeypatch.setenv("AI_STARS_FITTING_ROOM_COST", "20")
+    monkeypatch.setenv("AI_STARS_FITTING_ROOM_COST", "10")
     monkeypatch.setenv(
         "AI_STARS_UNLIMITED_EMAILS",
         "perielad@gmail.com,perielad2@gmail.com",
@@ -721,9 +721,9 @@ def test_try_on_person_success_debits_exactly_20(db_session, stars_env):
     assert (job.result_data or {}).get("stars_charged_amount") == 20
 
 
-def test_fitting_room_success_debits_exactly_20(db_session, stars_env):
+def test_fitting_room_success_debits_exactly_10(db_session, stars_env):
     user = _seed_finite_user(
-        db_session, email="fit20@example.com", username="fit20", balance=50
+        db_session, email="fit10@example.com", username="fit10", balance=50
     )
     job = AIJob(
         id=uuid.uuid4(),
@@ -739,8 +739,8 @@ def test_fitting_room_success_debits_exactly_20(db_session, stars_env):
     db_session.commit()
     db_session.refresh(user)
     db_session.refresh(job)
-    assert user.ai_stars == 30
-    assert (job.result_data or {}).get("stars_charged_amount") == 20
+    assert user.ai_stars == 40
+    assert (job.result_data or {}).get("stars_charged_amount") == 10
 
 
 def test_cancel_after_completed_magic_preserves_debit(db_session, stars_env, monkeypatch):

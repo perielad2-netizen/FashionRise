@@ -19,7 +19,7 @@ vi.mock('@/hooks/useAiStarsWallet', () => ({
     userId: 'user-test-1',
     balance: 100,
     unlimited: false,
-    costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15, pdf: 50, fitting_room: 20 },
+    costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15, pdf: 50, try_on_person: 20, fitting_room: 10 },
     reload: vi.fn(),
     refreshUser: refreshUserMock,
     applyWalletSnapshot: applyWalletSnapshotMock,

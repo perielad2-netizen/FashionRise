@@ -1,7 +1,7 @@
 """Per-user AI Stars wallet — spend gate for FashionRise AI features.
 
 Costs (defaults):
-  magic=10, croquis=10, pdf=50, fabric=5, try_on_person=20, fitting_room=20
+  magic=10, croquis=10, pdf=50, fabric=5, try_on_person=20, fitting_room=10
 New accounts start with ``AI_STARS_STARTING_BALANCE`` (default 10).
 Owner emails in ``AI_STARS_UNLIMITED_EMAILS`` never debit, unless listed in
 ``AI_STARS_FINITE_OVERRIDE_EMAILS`` (temporary purchase-test override).

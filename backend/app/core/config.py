@@ -437,7 +437,8 @@ class Settings(BaseSettings):
     # Try On Person — flat Stars per successful look (Magic prep + Model B fit).
     ai_stars_try_on_person_cost: int = 20
     # AI Fitting Room — flat Stars per successful try-on (1+ garments in the image = same cost).
-    ai_stars_fitting_room_cost: int = 20
+    # 10 = one Magic-equivalent step; Try On Person (Magic prep + fit) stays 20.
+    ai_stars_fitting_room_cost: int = 10
     # Comma-separated emails with endless Stars (never debit).
     ai_stars_unlimited_emails: str = "perielad@gmail.com,perielad2@gmail.com"
     # Opt-in finite-wallet override for purchase testing. Empty by default.

@@ -12,7 +12,7 @@ export const DEFAULT_AI_STAR_COSTS: AiStarCosts = Object.freeze({
   pdf: 50,
   fabric: 5,
   try_on_person: 20,
-  fitting_room: 20,
+  fitting_room: 10,
 })
 
 export type AiStarCosts = {

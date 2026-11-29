@@ -237,8 +237,8 @@ export function FittingRoomScreen({ userId, onBackToStudio }: Props) {
             preview_disclaimer:
               'Concept preview only — not a fit guarantee. Results may differ from real garments.',
             ai_gate: false,
-            stars_cost: 20,
-            stars_cost_note: '20 Stars per successful Fitting Room preview (flat rate).',
+            stars_cost: 10,
+            stars_cost_note: '10 Stars per successful Fitting Room preview (flat rate).',
             max_outfit_pieces: 1,
             conflicting_category_sets: [],
             look_model_b_sunburst_available: false,
@@ -252,7 +252,7 @@ export function FittingRoomScreen({ userId, onBackToStudio }: Props) {
     }
   }, [userId, persistOutfit, showNotice])
 
-  const starsCost = preflight?.stars_cost ?? costs.fitting_room ?? 20
+  const starsCost = preflight?.stars_cost ?? costs.fitting_room ?? 10
   const maxPieces = preflight?.max_outfit_pieces ?? 4
   const categories = preflight?.supported_categories?.length
     ? preflight.supported_categories

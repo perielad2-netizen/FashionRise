@@ -469,7 +469,7 @@ class FittingRoomPreflightRead(BaseModel):
     supported_categories: list[str]
     preview_disclaimer: str
     ai_gate: bool = False
-    stars_cost: int = 20
+    stars_cost: int = 10
     stars_cost_note: str = ""
     max_outfit_pieces: int = 4
     conflicting_category_sets: list[list[str]] = Field(default_factory=list)
