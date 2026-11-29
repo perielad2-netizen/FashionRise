@@ -11,12 +11,15 @@ vi.mock('@/services/fabricAssetsApi', () => ({
   fetchFabricImageBlob: vi.fn(),
 }))
 
+const refreshUserMock = vi.fn()
+
 vi.mock('@/hooks/useAiStarsWallet', () => ({
   useAiStarsWallet: () => ({
     balance: 100,
     unlimited: false,
-    costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15 },
-    refresh: vi.fn(),
+    costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15, pdf: 50, fitting_room: 20 },
+    reload: vi.fn(),
+    refreshUser: refreshUserMock,
   }),
 }))
 
@@ -29,7 +32,18 @@ vi.mock('@/shell/components/StarsShopModal', () => ({
 }))
 
 vi.mock('@/shell/components/AiSpendConfirmDialog', () => ({
-  AiSpendConfirmDialog: () => null,
+  AiSpendConfirmDialog: ({
+    open,
+    onApproved,
+  }: {
+    open: boolean
+    onApproved: () => void
+  }) =>
+    open ? (
+      <button type="button" onClick={onApproved}>
+        Confirm spend
+      </button>
+    ) : null,
 }))
 
 describe('ColorAndMaterialsPanel', () => {
@@ -128,6 +142,43 @@ describe('ColorAndMaterialsPanel', () => {
       fabricId: 'blue-denim',
       scale: 2,
     })
+  })
+
+  it('refreshes Stars wallet after successful AI fabric create', async () => {
+    const { createAiFabric } = await import('@/services/fabricAssetsApi')
+    vi.mocked(createAiFabric).mockResolvedValueOnce({
+      id: 'fab-ai-1',
+      name: 'Soft linen',
+      source: 'ai',
+      prompt_short: 'linen weave',
+      color_hex: '#C4B5A0',
+      created_at: new Date().toISOString(),
+    } as never)
+    refreshUserMock.mockClear()
+
+    render(
+      <ColorAndMaterialsPanel
+        color="#1C1C1E"
+        onColor={() => undefined}
+        onColorHex={() => true}
+        fillStyle={solidStyle('#1C1C1E')}
+        onFillStyle={() => undefined}
+        eyedropperActive={false}
+        onToggleEyedropper={() => undefined}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Fabrics' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Create with AI/i })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /Create with AI/i }))
+
+    const prompt = await screen.findByLabelText(/Fabric prompt/i)
+    fireEvent.change(prompt, { target: { value: 'soft linen weave fabric' } })
+    fireEvent.click(screen.getByRole('button', { name: /Generate fabric/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm spend/i }))
+
+    await waitFor(() => expect(createAiFabric).toHaveBeenCalled())
+    await waitFor(() => expect(refreshUserMock).toHaveBeenCalled())
   })
 
   it('cancels the professional picker without committing', () => {

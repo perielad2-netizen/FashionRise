@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from app.models.user import User
+from app.services import ai_stars
 from tests.auth_test_helpers import register_with_invite
 
 
@@ -21,8 +23,7 @@ def _png_bytes(w: int = 128, h: int = 128, color=(212, 160, 23)) -> bytes:
     return buf.getvalue()
 
 
-def test_ai_generate_saves_prompt_short(client, db_session, monkeypatch):
-    tokens = register_with_invite(client, db_session, "aifab@example.com", "aifab")
+def _arm_fabric_ai(monkeypatch) -> None:
     monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "true")
     monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "true")
     monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "100")
@@ -30,6 +31,11 @@ def test_ai_generate_saves_prompt_short(client, db_session, monkeypatch):
     from app.core.config import get_settings
 
     get_settings.cache_clear()
+
+
+def test_ai_generate_saves_prompt_short(client, db_session, monkeypatch):
+    tokens = register_with_invite(client, db_session, "aifab@example.com", "aifab")
+    _arm_fabric_ai(monkeypatch)
 
     with patch(
         "app.services.fabric_ai_service.default_generate_fabric_png",
@@ -43,6 +49,8 @@ def test_ai_generate_saves_prompt_short(client, db_session, monkeypatch):
                 "name": "Gold glitter",
             },
         )
+    from app.core.config import get_settings
+
     get_settings.cache_clear()
     assert res.status_code == 201, res.text
     body = res.json()
@@ -55,6 +63,57 @@ def test_ai_generate_saves_prompt_short(client, db_session, monkeypatch):
     image = client.get(f"/api/v1/fabrics/{body['id']}/image", headers=_auth(tokens))
     assert image.status_code == 200
     assert image.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_ai_generate_debits_and_commits_stars(client, db_session, monkeypatch):
+    """Fabric row commits early; Stars debit must commit too (get_db does not)."""
+    tokens = register_with_invite(client, db_session, "aifab_stars@example.com", "aifabstars")
+    _arm_fabric_ai(monkeypatch)
+    user = db_session.query(User).filter(User.email == "aifab_stars@example.com").one()
+    start = 100
+    user.ai_stars = start
+    user.ai_stars_unlimited = False
+    db_session.add(user)
+    db_session.commit()
+    cost = ai_stars.feature_cost("fabric")
+    assert cost == 5
+
+    commit_count = {"n": 0}
+    real_commit = db_session.commit
+
+    def _tracking_commit():
+        commit_count["n"] += 1
+        return real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _tracking_commit)
+
+    with patch(
+        "app.services.fabric_ai_service.default_generate_fabric_png",
+        return_value=_png_bytes(),
+    ):
+        res = client.post(
+            "/api/v1/fabrics/ai-generate",
+            headers=_auth(tokens),
+            json={
+                "prompt": "soft linen weave fabric texture",
+                "color_hex": "#C4B5A0",
+                "name": "Linen",
+            },
+        )
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+    assert res.status_code == 201, res.text
+    # Fabric persist commit + Stars debit commit (at least 2 after setup).
+    assert commit_count["n"] >= 2
+
+    db_session.expire_all()
+    after = db_session.query(User).filter(User.email == "aifab_stars@example.com").one()
+    assert after.ai_stars == start - cost
+
+    me = client.get("/api/v1/auth/me", headers=_auth(tokens))
+    assert me.status_code == 200
+    assert me.json()["ai_stars"] == start - cost
 
 
 def test_ai_generate_missing_color_400(client, db_session, monkeypatch):

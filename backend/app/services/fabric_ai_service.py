@@ -156,6 +156,10 @@ def create_ai_fabric_asset(
         )
     try:
         ai_stars.debit_stars(db, user, "fabric")
+        # create_fabric_asset_from_png already committed the fabric row.
+        # Request-scoped get_db() only closes the session (no auto-commit), so
+        # the Stars UPDATE must be committed here or it is rolled back on close.
+        db.commit()
     except ForbiddenError:
         # Tile already generated; rare race — keep the fabric, skip wallet debit.
         logger.warning("fabric_ai stars debit skipped after success user_id=%s", user.id)
