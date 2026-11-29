@@ -134,6 +134,14 @@ def run_magic_worker_tick(db: Session, *, limit: int = 12) -> int:
             else:
                 job.error_message = raw_msg[:240]
             job.result_data = _safe_failure_result(getattr(e, "safe_meta", None))
+        # Release Stars hold on failed / cancelled jobs so available balance returns.
+        if job.status == "failed":
+            try:
+                from app.services.ai_service import release_job_stars_hold
+
+                release_job_stars_hold(db, job, reason="worker_failed_or_settle")
+            except Exception:  # noqa: BLE001
+                logger.exception("Stars hold release failed for job %s", job.id)
         # Automatic OpenAI cost estimate for every settled job (incl. failed billable).
         # FASHN predictions are recorded separately; skip when result provider is FASHN.
         try:
@@ -160,6 +168,18 @@ def run_magic_worker_tick(db: Session, *, limit: int = 12) -> int:
 
 def run_worker_tick(db: Session, *, limit: int = 12) -> int:
     """Process Magic AIJobs, croquis generate jobs, then Techpack Professional runs."""
+    # Durable recovery for stranded Stars holds (fabric / crashed jobs / PDF).
+    try:
+        from app.services import ai_stars as _stars_recover
+
+        _stars_recover.recover_abandoned_reservations(db, older_than_seconds=3600, limit=25)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Stars reservation recovery failed (non-fatal)")
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
     magic_n = run_magic_worker_tick(db, limit=limit)
     croquis_n = run_croquis_worker_tick(db, limit=min(4, limit))
     tech_n = run_techpack_worker_tick(db, limit=2)

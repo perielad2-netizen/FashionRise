@@ -122,11 +122,11 @@ def test_failed_notification_same_uuid_is_retryable(engine, monkeypatch):
     calls = {"n": 0}
     real_claw = ai_stars.apply_iap_clawback
 
-    def boom(db, user, *, stars_to_recover):
+    def boom(db, user, *, stars_to_recover, **kwargs):
         calls["n"] += 1
         if calls["n"] == 1:
             raise RuntimeError("simulated_crash")
-        return real_claw(db, user, stars_to_recover=stars_to_recover)
+        return real_claw(db, user, stars_to_recover=stars_to_recover, **kwargs)
 
     monkeypatch.setattr(apple_asn.ai_stars, "apply_iap_clawback", boom)
 
@@ -322,7 +322,13 @@ def test_debt_conservation_across_credit_and_reverse(db_session, monkeypatch):
     assert int(user.ai_stars_iap_debt) == 450
 
     # Legitimate later credit settles debt first.
-    ai_stars.credit_stars(db_session, user, 200, reason="later")
+    ai_stars.credit_stars(
+        db_session,
+        user,
+        200,
+        reason="later",
+        idempotency_key=f"test-later-credit:{user.id}",
+    )
     db_session.commit()
     db_session.refresh(user)
     assert int(user.ai_stars) == 0

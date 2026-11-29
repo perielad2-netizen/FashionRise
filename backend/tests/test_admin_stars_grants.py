@@ -617,7 +617,9 @@ def test_concurrent_consume_no_lost_update(db_url: str, grant_env, monkeypatch):
         try:
             user = s.get(User, rid)
             barrier.wait(timeout=10)
-            ai_stars.debit_stars(s, user, "magic")
+            ai_stars.debit_stars(
+                s, user, "magic", idempotency_key=f"grant-race-debit-{rid}"
+            )
             s.commit()
         except BaseException as exc:  # noqa: BLE001
             s.rollback()
@@ -652,7 +654,13 @@ def test_grant_and_audit_atomic_on_db_failure(db_session: Session, grant_env):
 
     try:
         with db_session.begin_nested():
-            ai_stars.credit_stars(db_session, recipient, 50, reason="test")
+            ai_stars.credit_stars(
+                db_session,
+                recipient,
+                50,
+                reason="test",
+                idempotency_key=f"atomic-fail-credit-{recipient.id}",
+            )
             raise Boom("simulated failure")
     except Boom:
         pass

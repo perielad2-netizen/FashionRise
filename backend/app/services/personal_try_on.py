@@ -1204,10 +1204,14 @@ def enqueue_personal_try_on(
     from app.core.errors import ForbiddenError as StarsForbidden
     from app.services.ai_service import _assert_magic_spend_if_needed
 
+    durable = (smart_operation_id or "").strip() or (key or "").strip()
+    if not durable:
+        durable = str(uuid.uuid4())
     try:
-        _assert_magic_spend_if_needed(
+        stars_res_key = _assert_magic_spend_if_needed(
             db,
             user,
+            durable_id=durable,
             operation_id=(smart_operation_id or "").strip() or None,
         )
     except StarsForbidden as exc:
@@ -1295,25 +1299,31 @@ def enqueue_personal_try_on(
 
     # Store garment as base64 in input (same pattern as sketch_polish) — immutable freeze.
     garment_b64 = base64.b64encode(garment_png).decode("ascii")
-    input_data: dict[str, Any] = {
-        "idempotency_key": key,
-        "croquis_id": str(croquis.id),
-        "croquis_version": int(version.version),
-        "source_asset_id": str(source.id),
-        "version_id": str(version.id),
-        "croquis_sex": croquis_sex,
-        "garment_image_base64": f"data:image/png;base64,{garment_b64}",
-        "garment_fingerprint": garment_fp,
-        "content_fingerprint": fp,
-        "source_revision": int(source_revision),
-        "consent_id": str(consent.id),
-        "consent_version": consent_ver,
-        "prompt_version": expected_prompt_version,
-        "provider": provider_name,
-        "reservation_id": str(reservation.id),
-        "mode": "try_on_person",
-        "design_hints": hints,
-    }
+    from app.services.stars_wallet_accounting import stamp_reservation_identity
+
+    input_data: dict[str, Any] = stamp_reservation_identity(
+        {
+            "idempotency_key": key,
+            "croquis_id": str(croquis.id),
+            "croquis_version": int(version.version),
+            "source_asset_id": str(source.id),
+            "version_id": str(version.id),
+            "croquis_sex": croquis_sex,
+            "garment_image_base64": f"data:image/png;base64,{garment_b64}",
+            "garment_fingerprint": garment_fp,
+            "content_fingerprint": fp,
+            "source_revision": int(source_revision),
+            "consent_id": str(consent.id),
+            "consent_version": consent_ver,
+            "prompt_version": expected_prompt_version,
+            "provider": provider_name,
+            "reservation_id": str(reservation.id),
+            "mode": "try_on_person",
+            "design_hints": hints,
+        },
+        res_key=stars_res_key,
+        durable_id=durable,
+    )
     # Public GA: do NOT freeze model_b_look_required here. The worker reuses a
     # matching Magic plate when available and falls through to ordinary Try On
     # otherwise. Strict required + no-fallback flags are for explicit validation
@@ -1368,6 +1378,12 @@ def enqueue_personal_try_on(
     )
     db.add(job)
     try:
+        db.flush()
+        from app.services import ai_stars as _stars_link
+
+        _stars_link.link_reservation_to_job(
+            db, idempotency_key=stars_res_key, ai_job_id=job.id
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -2275,12 +2291,12 @@ def enqueue_garment_realism(
     if existing is not None:
         return existing
 
-    # Affordability only — Stars wait for the final FASHN / Try On look success.
+    # Affordability only — do NOT reserve; Stars wait for the final look success.
     from app.core.errors import ForbiddenError as StarsForbidden
-    from app.services.ai_service import _assert_magic_spend_if_needed
+    from app.services import ai_stars as _stars_gate
 
     try:
-        _assert_magic_spend_if_needed(db, user, operation_id=None)
+        _stars_gate.assert_can_spend_magic(db, user)
     except StarsForbidden as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 

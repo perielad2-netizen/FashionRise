@@ -39,6 +39,7 @@ from app.models.password_reset_token import PasswordResetToken
 from app.models.refresh_token import RefreshToken
 from app.models.registration_invitation import RegistrationInvitation
 from app.models.star_cart import StarCart, StarCartItem
+from app.models.stars_wallet import StarsWalletReservation, StarsWalletTransaction
 from app.models.techpack_ai_artifact import TechpackAIArtifact
 from app.models.techpack_ai_run import TechpackAIRun
 from app.models.techpack_draft import TechpackDraft, TechpackExport
@@ -130,6 +131,8 @@ __all__ = [
     "RegistrationInvitation",
     "StarCart",
     "StarCartItem",
+    "StarsWalletReservation",
+    "StarsWalletTransaction",
     "StarPayout",
     "TechpackAIArtifact",
     "TechpackAIRun",

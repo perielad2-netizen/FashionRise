@@ -27,6 +27,7 @@ class FabricAssetRead(BaseModel):
     # follow-up /auth/me (which can 502 during API restarts).
     ai_stars: int | None = None
     ai_stars_unlimited: bool | None = None
+    ai_stars_wallet_revision: int | None = None
 
 
 class AiFabricCreateRequest(BaseModel):
@@ -40,6 +41,7 @@ def fabric_asset_to_read(
     *,
     ai_stars: int | None = None,
     ai_stars_unlimited: bool | None = None,
+    ai_stars_wallet_revision: int | None = None,
 ) -> FabricAssetRead:
     return FabricAssetRead(
         id=row.id,
@@ -55,4 +57,5 @@ def fabric_asset_to_read(
         color_hex=getattr(row, "color_hex", None),
         ai_stars=ai_stars,
         ai_stars_unlimited=ai_stars_unlimited,
+        ai_stars_wallet_revision=ai_stars_wallet_revision,
     )

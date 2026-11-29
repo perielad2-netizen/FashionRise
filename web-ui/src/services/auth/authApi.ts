@@ -11,6 +11,8 @@ export type User = {
   ai_stars?: number
   /** Owner accounts never debit Stars. */
   ai_stars_unlimited?: boolean
+  /** Monotonic wallet revision from authoritative ledger (P4). */
+  ai_stars_wallet_revision?: number
   created_at: string
 }
 

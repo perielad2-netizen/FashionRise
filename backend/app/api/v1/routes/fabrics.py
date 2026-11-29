@@ -79,6 +79,7 @@ def ai_generate_fabric(
         row,
         ai_stars=int(bal["ai_stars"]),
         ai_stars_unlimited=bool(bal["ai_stars_unlimited"]),
+        ai_stars_wallet_revision=int(bal.get("ai_stars_wallet_revision") or 0),
     )
 
 

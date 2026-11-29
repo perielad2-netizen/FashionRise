@@ -156,6 +156,7 @@ def _register_invite_only(
 
     try:
         db.flush()
+        ai_stars.record_new_user_opening_balance(db, user)
         profile = UserProfile(
             user_id=user.id,
             display_name=(
@@ -233,6 +234,7 @@ def _register_public(
     raw_token: str | None = None
     try:
         db.flush()
+        ai_stars.record_new_user_opening_balance(db, user)
         profile = UserProfile(
             user_id=user.id,
             display_name=(

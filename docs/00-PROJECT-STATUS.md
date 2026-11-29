@@ -3,7 +3,94 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 10:25 Asia/Jerusalem — **docs PR conflict cleanup** · FE **`b4d4dc59`** · Try On **10** / FR **20** / Fabric **5** · migration **049** · open PRs **0**
+**Last updated:** 2026-11-29 12:50 Asia/Jerusalem — **P4 final reservation corrections in #577 — STOP for PM** · tip **`51cac73c`** · docs follow · Try On **10** / FR **20** / Fabric **5** · migration **050** rehearsed offline · **NOT applied** on prod
+
+
+## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — STOP FOR PM
+
+Implements §8 durable wallet accounting. **PR [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) open — architecture + first blocker round accepted; final reservation corrections ready for PM. Do not migrate or deploy until PM authorizes.**
+
+### Architecture
+
+| Layer | Detail |
+| --- | --- |
+| `stars_wallet_transactions` | Append-only journal (DB trigger blocks UPDATE/DELETE): user, type, feature, signed amount, advertised/charged, balance+debt before/after, wallet revision, logical_operation_id, unique idempotency_key, exemption_reason, related purchase/reward/job/grant/adjustment/reservation |
+| `stars_wallet_reservations` | Concurrent-spend holds (`held` → `captured` \| `released`). Available = balance − held |
+| `users.ai_stars_wallet_revision` | Monotonic revision bumped on every authoritative mutation |
+| Central path | All debit/credit/clawback/restore/grant/reward/cancel_refund/exemption via `ai_stars` → `stars_wallet_accounting` — wallet update + ledger insert share one SAVEPOINT |
+| Migration **050** | Preserves every existing balance+debt exactly · verified `opening_balance` rows only · **no invented history** · sets revision=1 · append-only trigger |
+
+### PM blocker corrections (post-`ad2b65ec` → `fea5c74e`)
+
+| Blocker | Fix |
+| --- | --- |
+| Shared `:none` reservation keys | Every hold requires a durable op id; `reservation_key` / `_assert_magic_spend_if_needed` reject empty/`none`. Dual Magic + smart fallback still share one intentional logical id |
+| Swallow settlement after delivery | Capture/debit fail-closed (Magic/Try On/FR/Fabric/Croquis/PDF). Worker marks job failed — no unpaid completed look. P1 cancel still aligns failed + releases hold, no charge |
+| Incomplete reservation lifecycle | Release on cancel, worker failure, Fabric fail, croquis definite fail, techpack fail; dual/smart keep hold while sibling in-flight |
+| IAP clawback vs active holds | Clawback preserves `held` floor so capture cannot fail into free delivery; remainder → debt (never negative spendable) |
+| Unstable / missing idempotency | Purchases, refunds, restores, rewards, grants, debits, cancel refunds require source-event keys — never balance-derived |
+| Ledger/wallet atomicity | `record_and_mutate` wraps update+append in SAVEPOINT; IntegrityError reloads wallet + returns existing txn |
+| New-user starter Stars | `record_new_user_opening_balance` after flush (email + Google register) |
+| Append-only + reconcile | Migration trigger + `reconcile_wallet_to_ledger` exact check |
+
+### Final reservation corrections (this tip)
+
+| Blocker | Fix |
+| --- | --- |
+| Reservation identity drift (Try On client key vs job id) | Every billable enqueue stamps `stars_reservation_key` (+ durable id) on job/`request` payload via `stamp_reservation_identity`; capture / release / cancel / retry read the stamped key only |
+| Direct debit ignored active holds | `debit_stars` checks `available_stars` (balance − held), not raw balance |
+| Legacy debit after failed P4 capture | Legacy debit only when **no** reservation row **and** payload is **not** P4-stamped; stamped/released P4 holds fail closed (no free delivery) |
+| Fabric publish then capture not atomic | `create_fabric_asset_from_png(..., commit=False)` + capture share one SAVEPOINT; capture fail discards file + releases hold; asset never published unpaid |
+| Abandoned / crash holds | `recover_abandoned_stars_reservations` on every `run_worker_tick` — releases stale held reservations for finished/cancelled/missing jobs across Magic / Try On / FR / Croquis / PDF |
+
+### Coverage
+
+Magic · Try On · Fitting Room · Croquis · Fabric · PDF · IAP purchases · rewards · admin grants · cancel refunds · clawbacks · restores · debt settlement · unlimited exemptions · new-user opening. Prices / unlimited / finite override / billing gates **unchanged**. P1 cancel-after-complete + P2 Model B GA preserved.
+
+### Concurrent spend
+
+Reserve at enqueue (Magic/Try On/FR/Croquis/PDF) or before sync Fabric → stamp exact reservation identity on the job → capture once on success with that key → release on failure/legitimate cancel. **Never** release/refund a captured delivery. Dual Magic / smart ops share one reservation key per logical operation. Garment realism asserts affordability only (no reserve).
+
+### Frontend
+
+`UserRead.ai_stars_wallet_revision` + snapshot/`/me` guards reject older revisions (keeps P1/P2 identity + clock ordering).
+
+### Verification
+
+- `tests/test_stars_wallet_ledger_p4.py` — **PASS**
+- `tests/test_stars_wallet_ledger_p4_defects.py` — **PASS** (PG: `:none`, holds+clawback, atomicity, starter, append-only, reconcile)
+- `tests/test_stars_wallet_ledger_p4_e2e.py` — **PASS** (enqueue/worker paths: Try On stamp, holds debit, no legacy after P4 release, Fabric atomic success+fail, abandoned recovery, FR settle)
+- `tests/test_stars_wallet_ledger_concurrency_pg.py` — **PASS**
+- `tests/test_ai_stars.py` + Fabric generate + cancel concurrency — **PASS** (59 related tests green this tip)
+- Migration **050** offline rehearsal on disposable `fashionrise_p4_050_rehearse` — **PASS** (opening rows exact; append-only trigger fires)
+
+### Cutover (when PM authorizes — do not run yet)
+
+1. Stop / drain AI workers + disable new billable enqueues (or take API read-only for Stars mutations).
+2. Confirm no in-flight workers still on pre-P4 code (old workers must not mutate `users.ai_stars` after opening balances are captured).
+3. `alembic upgrade 050` on production (opening_balance rows + revision=1 + append-only trigger).
+4. Deploy BE tip that includes P4 accounting (then FE).
+5. Restart `ai-worker@{1..3}` only after BE tip is live.
+6. Smoke: register → opening ledger; reserve→capture Magic; cancel→release; clawback with hold preserved; Fabric publish+capture; abandoned-hold recovery tick.
+7. Rollback note: downgrade 050 drops ledger/reservations/revision — only safe before new post-050 mutations.
+
+### Production / safety / next
+
+| Item | State |
+| --- | --- |
+| PR | [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) · branch `cursor/web-stars-wallet-ledger-p4-77c6` |
+| Commits | `ad2b65ec` architecture · `fea5c74e` first blockers · **`51cac73c`** final reservation corrections + E2E |
+| Migration | **050** in repo — **NOT applied** on VPS · offline rehearse **OK** |
+| Deploy | **None** — STOP for PM |
+| Prices | Magic/Try On **10** · FR **20** · Fabric **5** · Croquis **10** · PDF **50** |
+| Gates | Apple purch/credit ON · Google OFF · weekly/streak unchanged |
+| Safety flags | No pricing/billing/privilege changes · P1/P2 behavior preserved · no prod migrate · no paid tests · no native builds |
+| Blockers | PM authorize cutover after final reservation review |
+| Exact next | PM review #577 final tip → authorize production migration 050 + BE/FE deploy |
+
+No historical balance adjustments · no live paid tests · no pricing/billing flag changes · no native builds.
+
+---
 
 ## Stars confirmation UI cleanup (2026-11-29 Asia/Jerusalem)
 

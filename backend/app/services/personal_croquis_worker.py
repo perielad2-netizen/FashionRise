@@ -914,11 +914,82 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
                 version_row.generated_asset_id = None
                 db.add(version_row)
         elif owner is not None:
+            from app.services.stars_wallet_accounting import (
+                is_p4_reservation_stamped,
+                reservation_key_from_payload,
+            )
+
+            job_input = job.input_data if isinstance(job.input_data, dict) else {}
+            res_key = reservation_key_from_payload(job_input) or (
+                f"stars_res:croquis:{owner.id}:{job.id}"
+            )
             try:
-                ai_stars.debit_stars(db, owner, "croquis")
+                res_row = None
+                try:
+                    from app.services import stars_wallet_accounting as _ledger
+
+                    res_row = _ledger.find_reservation_by_idempotency(db, res_key)
+                    if res_row is not None and res_row.status == "held":
+                        ai_stars.capture_stars_reservation(
+                            db, owner, idempotency_key=res_key
+                        )
+                    elif res_row is not None and res_row.status == "captured":
+                        pass
+                    elif res_row is not None or is_p4_reservation_stamped(job_input):
+                        raise ForbiddenError(
+                            "Stars reservation is not held for croquis capture"
+                        )
+                    else:
+                        # Genuinely pre-P4 croquis job.
+                        ai_stars.debit_stars(
+                            db,
+                            owner,
+                            "croquis",
+                            idempotency_key=f"debit:croquis:job:{job.id}",
+                            related_ai_job_id=job.id,
+                        )
+                except ForbiddenError:
+                    if res_row is not None or is_p4_reservation_stamped(job_input):
+                        raise
+                    ai_stars.debit_stars(
+                        db,
+                        owner,
+                        "croquis",
+                        idempotency_key=f"debit:croquis:job:{job.id}",
+                        related_ai_job_id=job.id,
+                    )
                 result_data["stars_debited"] = True
-            except ForbiddenError:
-                pass
+            except ForbiddenError as settle_exc:
+                # Fail closed — never complete croquis without Stars settlement.
+                job.status = "failed"
+                job.error_message = "Stars settlement failed; look was not published."
+                result_data["stars_debited"] = False
+                result_data["stars_settle_failed"] = True
+                ai_stars.release_stars_reservation(
+                    db,
+                    owner,
+                    idempotency_key=res_key,
+                    reason="capture_failed",
+                )
+                if version_row is not None and version_row.status == VERSION_STATUS_AWAITING_REVIEW:
+                    version_row.status = VERSION_STATUS_FAILED
+                    db.add(version_row)
+                logger.warning(
+                    "croquis stars settle failed job_id=%s: %s", job.id, settle_exc
+                )
+        if cancelled and owner is not None:
+            from app.services.stars_wallet_accounting import reservation_key_from_payload
+
+            cancel_input = job.input_data if isinstance(job.input_data, dict) else {}
+            cancel_key = reservation_key_from_payload(cancel_input) or (
+                f"stars_res:croquis:{owner.id}:{job.id}"
+            )
+            ai_stars.release_stars_reservation(
+                db,
+                owner,
+                idempotency_key=cancel_key,
+                reason="croquis_cancelled",
+            )
         job.result_data = result_data
         db.add(job)
         db.commit()
@@ -927,6 +998,7 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
         # fence already marked provider_called (LIVE_HTTP refuse, CrashBeforeSubmit,
         # or definitive HTTP 4xx rejection with no generated image).
         # Ambiguous post-submit failures MUST use ProviderOutcomeUnknownError.
+        from app.services import ai_stars
         from app.services.personal_croquis_provider import user_safe_provider_rejection_message
 
         version = db.get(PersonalCroquisVersion, version_id)
@@ -948,6 +1020,20 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
             reservation.actual_cost_cents = 0
             reservation.error_detail = detail
             db.add(reservation)
+        owner_rel = db.get(User, job.user_id) if job.user_id else None
+        if owner_rel is not None:
+            from app.services.stars_wallet_accounting import reservation_key_from_payload
+
+            avail_input = job.input_data if isinstance(job.input_data, dict) else {}
+            avail_key = reservation_key_from_payload(avail_input) or (
+                f"stars_res:croquis:{owner_rel.id}:{job.id}"
+            )
+            ai_stars.release_stars_reservation(
+                db,
+                owner_rel,
+                idempotency_key=avail_key,
+                reason="croquis_provider_unavailable",
+            )
         db.add(job)
         db.commit()
     except (ProviderOutcomeUnknownError, TimeoutError) as exc:
@@ -993,6 +1079,24 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
         job.claim_token = None
         if reservation is not None:
             db.add(reservation)
+        # Release Stars hold on definite pre-provider failure; keep hold under
+        # reconciliation so a later capture/manual settle remains possible.
+        if reservation is None or reservation.status == RESERVATION_RELEASED:
+            from app.services import ai_stars as _stars_rel
+            from app.services.stars_wallet_accounting import reservation_key_from_payload
+
+            owner_rel = db.get(User, job.user_id) if job.user_id else None
+            if owner_rel is not None:
+                fail_input = job.input_data if isinstance(job.input_data, dict) else {}
+                fail_key = reservation_key_from_payload(fail_input) or (
+                    f"stars_res:croquis:{owner_rel.id}:{job.id}"
+                )
+                _stars_rel.release_stars_reservation(
+                    db,
+                    owner_rel,
+                    idempotency_key=fail_key,
+                    reason="croquis_failed",
+                )
         db.add(job)
         db.commit()
 

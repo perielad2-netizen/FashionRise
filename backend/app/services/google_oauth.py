@@ -302,6 +302,7 @@ def upsert_google_user(db: Session, *, userinfo: dict[str, Any]) -> User:
     db.add(user)
     try:
         db.flush()
+        ai_stars.record_new_user_opening_balance(db, user)
         db.add(UserProfile(user_id=user.id, display_name=display[:120]))
         db.commit()
     except Exception:

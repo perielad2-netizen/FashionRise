@@ -164,8 +164,13 @@ def create_fabric_asset_from_png(
     prompt_raw: str | None = None,
     prompt_short: str | None = None,
     color_hex: str | None = None,
+    commit: bool = True,
 ) -> FabricAsset:
-    """Persist already-normalized PNG bytes into the private fabric library."""
+    """Persist already-normalized PNG bytes into the private fabric library.
+
+    Pass ``commit=False`` when the caller must commit the fabric row together with
+    another mutation (e.g. Stars reservation capture) in one transaction.
+    """
     if not png_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty fabric image")
     # Re-normalize so AI / upload paths share the same PNG + dimension guards.
@@ -195,8 +200,11 @@ def create_fabric_asset_from_png(
         color_hex=color_hex,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    if commit:
+        db.commit()
+        db.refresh(row)
+    else:
+        db.flush()
     return row
 
 

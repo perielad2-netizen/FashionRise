@@ -229,7 +229,9 @@ def test_wallet_populate_existing_after_concurrent_balance_change(engine, stars_
 
         # Stale identity-map still shows 50 until locked read with populate_existing.
         assert user_a.ai_stars == 50
-        remaining = ai_stars.debit_magic_stars(db_a, user_a)
+        remaining = ai_stars.debit_magic_stars(
+            db_a, user_a, idempotency_key="cancel-conc-stale-map-1"
+        )
         db_a.commit()
         assert remaining == 20  # 30 - 10, not 50 - 10
         assert user_a.ai_stars == 20

@@ -224,7 +224,14 @@ def credit_payout_idempotent(
             db.flush()
     except IntegrityError:
         return False
-    split = ai_stars.credit_stars_split(db, user, int(amount), reason=reason)
+    split = ai_stars.credit_stars_split(
+        db,
+        user,
+        int(amount),
+        reason=reason,
+        idempotency_key=f"reward:{payout_key}",
+        related_reward_payout_key=payout_key,
+    )
     if split.settled_debt + split.wallet_credit != split.amount:
         raise RuntimeError("Stars credit split invariant violated")
     # Universal celebrate queue — same nested transaction as payout + wallet credit.

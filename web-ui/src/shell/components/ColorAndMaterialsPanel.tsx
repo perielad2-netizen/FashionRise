@@ -290,6 +290,9 @@ export function ColorAndMaterialsPanel({
             userId,
             ai_stars: created.ai_stars,
             ai_stars_unlimited: created.ai_stars_unlimited,
+            ai_stars_wallet_revision:
+              (created as { ai_stars_wallet_revision?: number }).ai_stars_wallet_revision ??
+              null,
             capturedAt: Date.now(),
           },
         )

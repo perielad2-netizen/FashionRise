@@ -241,7 +241,12 @@ def grant_stars(
         # SAVEPOINT: wallet credit + ledger row succeed or roll back together.
         with db.begin_nested():
             balance_after = ai_stars.credit_stars(
-                db, recipient, amt, reason=f"admin_grant:{reason_n}"
+                db,
+                recipient,
+                amt,
+                reason=f"admin_grant:{reason_n}",
+                idempotency_key=f"admin_grant:{idem}",
+                related_admin_grant_id=grant.id,
             )
             credited = int(balance_after)
             if credited != expected_after:

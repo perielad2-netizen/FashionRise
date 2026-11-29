@@ -592,7 +592,12 @@ def _apply_takeback(
         return
 
     from_balance, added_debt, balance_after, debt_after = ai_stars.apply_iap_clawback(
-        db, user, stars_to_recover=need
+        db,
+        user,
+        stars_to_recover=need,
+        idempotency_key=f"clawback:ios:{purchase.transaction_id}:{kind}:{row.id}",
+        related_purchase_id=purchase.id,
+        related_iap_adjustment_id=None,
     )
     purchase.stars_clawed_back = int(purchase.stars_clawed_back or 0) + need
     purchase.status = STATUS_REVOKED if kind == "REVOKE" else STATUS_REFUNDED
@@ -653,7 +658,11 @@ def _apply_refund_reversed(
         return
 
     debt_reduced, balance_added, balance_after, debt_after = ai_stars.restore_iap_clawback(
-        db, user, stars_to_restore=restorable
+        db,
+        user,
+        stars_to_restore=restorable,
+        idempotency_key=f"restore:ios:{purchase.transaction_id}:REFUND_REVERSED:{row.id}",
+        related_purchase_id=purchase.id,
     )
     purchase.stars_restored = int(purchase.stars_restored or 0) + restorable
     purchase.status = STATUS_REFUND_REVERSED

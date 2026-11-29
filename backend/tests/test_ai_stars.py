@@ -74,12 +74,16 @@ def test_debit_magic_once_then_block(db_session, stars_env):
     db_session.commit()
     db_session.refresh(user)
 
-    remaining = ai_stars.debit_magic_stars(db_session, user)
+    remaining = ai_stars.debit_magic_stars(
+        db_session, user, idempotency_key="test-debit-start-1"
+    )
     db_session.commit()
     assert remaining == 0
 
     with pytest.raises(ForbiddenError, match="Not enough Stars"):
-        ai_stars.debit_magic_stars(db_session, user)
+        ai_stars.debit_magic_stars(
+            db_session, user, idempotency_key="test-debit-start-2"
+        )
 
 
 def test_unlimited_never_debits(db_session, stars_env):
@@ -96,7 +100,9 @@ def test_unlimited_never_debits(db_session, stars_env):
     db_session.refresh(user)
 
     before = user.ai_stars
-    remaining = ai_stars.debit_magic_stars(db_session, user)
+    remaining = ai_stars.debit_magic_stars(
+        db_session, user, idempotency_key="test-unlimited-debit-1"
+    )
     db_session.commit()
     assert remaining == before
     assert ai_stars.user_has_unlimited_stars(user) is True
@@ -156,14 +162,22 @@ def test_finite_override_disables_unlimited_for_purchase_tester(
     assert body["ai_stars"] == 40
     assert body["is_admin"] is True
 
-    remaining = ai_stars.debit_stars(db_session, user, "magic")
+    remaining = ai_stars.debit_stars(
+        db_session, user, "magic", idempotency_key="test-finite-debit-1"
+    )
     db_session.commit()
     assert remaining == 30
     db_session.refresh(user)
     assert user.ai_stars == 30
     assert user.is_admin is True
 
-    credited = ai_stars.credit_stars(db_session, user, 50, reason="iap_test")
+    credited = ai_stars.credit_stars(
+        db_session,
+        user,
+        50,
+        reason="iap_test",
+        idempotency_key="test-iap-credit-1",
+    )
     db_session.commit()
     assert credited == 80
     db_session.refresh(user)
