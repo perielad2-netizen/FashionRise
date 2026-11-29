@@ -3,7 +3,56 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 04:50 Asia/Jerusalem — **P1 Stars cancel-refund final hardening LIVE + #562 MERGED** · BE `d11a7bab` · FE `fa42267e` · main `73a13dfc` · #561 untouched
+**Last updated:** 2026-11-29 07:43 Asia/Jerusalem — **Stars fabric debit LIVE + #565 MERGED** · BE/FE `db2fcf65` · main `3e6c1dc0` · P1 cancel harden preserved · #561/#563 untouched
+
+## Stars fabric debit fix (2026-11-29 Asia/Jerusalem) — LIVE
+
+Owner AI fabric on Web `fa42267e` (~07:10 Asia/Jerusalem / 05:10 UTC) logged `ai_stars_debited cost=5 remaining=999362` but balance stayed **999367**. Fabric asset persisted.
+
+### Root cause
+
+`create_fabric_asset_from_png` commits the fabric row early. `debit_stars` then UPDATEs `ai_stars` in the request session but **never commits**. Request-scoped `get_db()` only closes the session (no auto-commit) → Stars debit rolls back; fabric remains.
+
+### Fix
+
+| Layer | Change |
+| --- | --- |
+| BE `fabric_ai_service.create_ai_fabric_asset` | `db.commit()` immediately after successful fabric Stars debit |
+| FE `ColorAndMaterialsPanel` | `refreshUser()` after successful AI fabric create |
+
+### Billable audit (costs unchanged)
+
+| Feature | Cost | Debit path | Commit status |
+| --- | --- | --- | --- |
+| Magic | 10 | AI worker `debit_magic_stars_on_success` | worker commit — OK |
+| Try On | 10 | same Magic settle path | worker commit — OK |
+| Fitting Room | 20 | same Magic settle path | worker commit — OK |
+| Croquis | 10 | croquis worker | commits after debit — OK |
+| Fabric | 5 | sync `/fabrics/ai-generate` | **fixed** — commit after debit |
+| PDF | 50 | `debit_pdf_stars_on_success` | commits after debit — OK |
+
+Unlimited exemptions, finite overrides (`AI_STARS_FINITE_OVERRIDE_EMAILS`), and P1 cancel-refund harden (`d11a7bab` logic on tip) preserved. No historical wallet adjustments, pricing, billing-flag, or native changes.
+
+### Verification
+
+| Suite | Result |
+| --- | --- |
+| `tests/test_fabric_ai_generate.py` | **PASS** (incl. debit+commit + `/auth/me`) |
+| `ColorAndMaterialsPanel.test.tsx` | **PASS** (`refreshUser` after AI fabric) |
+| Focused `test_ai_stars.py` subset | **PASS** |
+
+### Production / merge / deploy
+
+| Item | State |
+| --- | --- |
+| PR | [#565](https://github.com/perielad2-netizen/FashionRise/pull/565) **MERGED** · tip **`db2fcf65`** · merge **`3e6c1dc0`** (2026-11-29 07:42 Asia/Jerusalem / 05:42 UTC) |
+| BE tip | `/opt/fashionrise/src` @ **`db2fcf65`** · backup `/root/fashionrise-backups/stars-fabric-debit-20261129T054152Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted |
+| FE tip | `/var/www/fashionrise/releases/db2fcf65-stars-fabric-debit` · prior `fa42267e-stars-cancel-hotfix` · `/version.json`=`db2fcf65` |
+| Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
+| Migration head | **049** (unchanged) |
+| Safety flags | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile **on** · APPLY **true** · interval **300s** · fabric=5 magic=10 croquis=10 pdf=50 fitting_room=20 · unlimited/finite overrides unchanged · APNs/FCM/Web Push/live comments unchanged · Android Alpha + Apple review undisturbed |
+| Remaining | Owner Web retest: AI fabric should drop balance by **5** (finite override accounts) and header should refresh. No historical clawback for the 07:10 miss. |
+| Exact next action | Owner acceptance on production Web (`/version.json`=`db2fcf65`) |
 
 ## P1 — Stars cancel-refund final hardening (2026-11-29 Asia/Jerusalem) — ENGINEERING CHECKPOINT
 
