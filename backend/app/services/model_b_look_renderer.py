@@ -4,6 +4,11 @@ Single internal path for ``gpt-image-2.6-sunburst`` person + polished garment
 illustration. Fitting Room Model B and private Try On Person both call this —
 do not copy prompt/provider knobs into a second implementation.
 
+Owns **provider request configuration only** (model, prompt, quality, size,
+image order). Callers enforce their own product authorization / live gates /
+spend policy before invoking — do not fold My Croquis Try On gates into
+Fitting Room, or Fitting Room gates into Try On.
+
 Contract (proven Fitting Room success ``e0b44edf``):
 - model ``gpt-image-2.6-sunburst``
 - prompt ``fitting-room-model-b-sunburst-v5`` (exact proven body)
@@ -40,8 +45,9 @@ from app.services.sunburst_try_on_prompt import (
 
 logger = logging.getLogger(__name__)
 
-# Conservative reservation for gpt-image-2.6-sunburst quality=high @ 1024×1536.
+# Soft reservation floor for gpt-image-2.6-sunburst quality=high @ 1024×1536.
 # FR compare Arm B observed ~6¢; prior Try On logged ~7¢ — do NOT treat 7 as SoT.
+# This is NOT a guaranteed maximum and NOT authoritative billed cost.
 _DEFAULT_MODEL_B_LOOK_ESTIMATE_CENTS = 12
 
 
@@ -51,9 +57,9 @@ def model_b_look_prompt() -> str:
 
 
 def estimate_model_b_sunburst_look_cents() -> int:
-    """Soft reservation estimate (not actual billed cost).
+    """Soft reservation estimate floor (not a max, not billed cost).
 
-    Distinct from provider-reported / usage-derived ``actual_cost_cents``.
+    Distinct from usage-derived soft estimates and from authoritative invoices.
     """
     settings = get_settings()
     configured = int(
@@ -62,8 +68,12 @@ def estimate_model_b_sunburst_look_cents() -> int:
     return max(configured, _DEFAULT_MODEL_B_LOOK_ESTIMATE_CENTS)
 
 
-def assert_model_b_look_live_gates() -> None:
-    """Re-check execution-time gates immediately before the provider call."""
+def assert_try_on_model_b_product_live_gates() -> None:
+    """Private Try On Person product gates (My Croquis AI spend rail).
+
+    Call from the Try On worker path before the shared renderer — never from
+    Fitting Room.
+    """
     settings = get_settings()
     if not bool(settings.my_croquis_ai_enabled):
         raise ProviderNotAvailableError("MY_CROQUIS_AI_ENABLED is false")
@@ -73,13 +83,31 @@ def assert_model_b_look_live_gates() -> None:
         )
     if not bool(settings.my_croquis_ai_live_http):
         raise ProviderNotAvailableError(
-            "MY_CROQUIS_AI_LIVE_HTTP is false — live images.edit not armed for Model B look"
+            "MY_CROQUIS_AI_LIVE_HTTP is false — live images.edit not armed for Try On"
         )
     if not (settings.openai_api_key or "").strip():
         raise ProviderNotAvailableError("OPENAI_API_KEY missing")
 
 
-def _usage_actual_cost_cents(usage: Any) -> int | None:
+def assert_fitting_room_model_b_product_live_gates() -> None:
+    """Fitting Room product gates — independent of My Croquis Try On flags."""
+    settings = get_settings()
+    if not bool(settings.fitting_room_enabled):
+        raise ProviderNotAvailableError("FITTING_ROOM_ENABLED is false")
+    if not bool(settings.fitting_room_live_http):
+        raise ProviderNotAvailableError(
+            "FITTING_ROOM_LIVE_HTTP is false — live Fitting Room images.edit not armed"
+        )
+    if not (settings.openai_api_key or "").strip():
+        raise ProviderNotAvailableError("OPENAI_API_KEY missing")
+
+
+# Back-compat alias for older imports / tests — Try On product gates only.
+assert_model_b_look_live_gates = assert_try_on_model_b_product_live_gates
+
+
+def _usage_derived_estimate_cents(usage: Any) -> int | None:
+    """Soft usage-derived estimate from provider token usage (not billed invoice)."""
     try:
         if usage is None:
             return None
@@ -104,9 +132,13 @@ def run_model_b_sunburst_look_fit(
 ) -> tuple[bytes, dict[str, Any]]:
     """One OpenAI images.edit: person + polished look illustration.
 
+    Callers MUST enforce product-specific live gates before this function.
+    This helper only validates request inputs and provider request shape.
+
     Raises:
         ProviderNotAvailableError: definitive pre-submit / rejection / moderation
-        ProviderOutcomeUnknownError: ambiguous post-dispatch (reconcile required)
+        ProviderOutcomeUnknownError: ambiguous post-dispatch (reconcile required),
+            including empty/unusable image after a submitted provider call
 
     Empty inputs raise ``ProviderNotAvailableError`` (definitive pre-submit).
     """
@@ -116,7 +148,11 @@ def run_model_b_sunburst_look_fit(
     if not person_png or not look_png:
         raise ProviderNotAvailableError("Model B look requires person and garment PNGs")
 
-    assert_model_b_look_live_gates()
+    # Minimal shared prerequisite for the OpenAI client — product live gates stay
+    # with the caller (FR vs Try On).
+    if not (get_settings().openai_api_key or "").strip():
+        raise ProviderNotAvailableError("OPENAI_API_KEY missing")
+
     assert_image_model_editable(MODEL_B_SUNBURST_MODEL)
     prompt = model_b_look_prompt()
     estimate = estimate_model_b_sunburst_look_cents()
@@ -179,8 +215,11 @@ def run_model_b_sunburst_look_fit(
             f"Model B images.edit outcome unknown after submit: {type(exc).__name__}"
         ) from exc
 
+    # Submitted request returned unusable/empty image — not a definitive $0 rejection.
     if not png:
-        raise ProviderNotAvailableError("Model B images.edit returned empty image")
+        raise ProviderOutcomeUnknownError(
+            "Model B images.edit returned empty/unusable image after submit"
+        )
 
     meta = dict(meta) if isinstance(meta, dict) else {}
     meta["fitting_room_look_path"] = MODEL_B_SUNBURST_PATH
@@ -188,10 +227,25 @@ def run_model_b_sunburst_look_fit(
     meta["direct_edit_v2"] = False
     meta["chatgpt_clone"] = False
     meta["shared_look_renderer"] = True
+    # Soft reservation floor — not a guaranteed max; not authoritative billed cost.
     meta["estimate_cents"] = estimate
-    # Distinguish estimate vs usage-derived actual when the shared edit exposes usage.
+    meta["estimate_is_soft_floor"] = True
+    usage = meta.get("usage")
+    usage_est = _usage_derived_estimate_cents(usage)
+    meta["usage_derived_estimate_cents"] = usage_est
+    # Prefer existing actual when the edit helper set one; else usage-derived soft estimate.
+    # Never label this as authoritative billed cost.
     if "actual_cost_cents" not in meta:
-        meta["actual_cost_cents"] = _usage_actual_cost_cents(meta.get("usage"))
+        meta["actual_cost_cents"] = usage_est
+    meta["actual_cost_is_usage_estimate"] = True
+    meta["authoritative_billed_cost"] = False
+    # Safe request attribution when available on usage / response meta.
+    for attr in ("request_id", "openai_request_id"):
+        if meta.get(attr):
+            break
+        rid = getattr(usage, "request_id", None) if usage is not None else None
+        if isinstance(rid, str) and rid.strip():
+            meta["request_id"] = rid.strip()[:128]
     if caller_meta:
         for key, value in caller_meta.items():
             if key not in meta:

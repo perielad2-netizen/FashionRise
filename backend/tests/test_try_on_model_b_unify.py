@@ -161,15 +161,60 @@ def test_shared_renderer_request_matches_fitting_room_contract(unify_env):
     assert meta.get("estimate_cents") == estimate_model_b_sunburst_look_cents()
 
 
-def test_shared_renderer_live_gate_blocks(unify_env, monkeypatch):
+def test_try_on_product_live_gate_independent_of_shared_renderer(unify_env, monkeypatch):
+    """Shared renderer must not itself require My Croquis live; Try On product does."""
+    from app.services.model_b_look_renderer import assert_try_on_model_b_product_live_gates
+
     monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "false")
     get_settings.cache_clear()
     with pytest.raises(ProviderNotAvailableError, match="MY_CROQUIS_AI_LIVE_HTTP"):
-        run_model_b_sunburst_look_fit(
+        assert_try_on_model_b_product_live_gates()
+    # Shared renderer still accepts mocked edit when only product gates are off.
+    with patch(
+        "app.services.openai_person_garment_edit.run_openai_person_garment_images_edit",
+        return_value=(b"\x89PNG_OUT", {"openai_calls": 1}),
+    ), patch(
+        "app.services.sketch_openai.assert_image_model_editable",
+        return_value=None,
+    ):
+        png, _meta = run_model_b_sunburst_look_fit(
             job_id=uuid.uuid4(),
-            person_png=b"p",
-            look_png=b"l",
+            person_png=b"\x89PNG_P",
+            look_png=b"\x89PNG_L",
         )
+    assert png.startswith(b"\x89PNG")
+
+
+def test_fitting_room_product_gates_ignore_my_croquis_live(monkeypatch):
+    """FR Model B must not acquire My Croquis Try On live dependencies."""
+    from app.services.model_b_look_renderer import (
+        assert_fitting_room_model_b_product_live_gates,
+    )
+
+    monkeypatch.setenv("FITTING_ROOM_ENABLED", "true")
+    monkeypatch.setenv("FITTING_ROOM_LIVE_HTTP", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fr")
+    monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "0")
+    get_settings.cache_clear()
+    assert_fitting_room_model_b_product_live_gates()  # does not raise
+
+
+def test_empty_provider_image_retains_reconciliation(unify_env):
+    with patch(
+        "app.services.openai_person_garment_edit.run_openai_person_garment_images_edit",
+        return_value=(b"", {"openai_calls": 1}),
+    ), patch(
+        "app.services.sketch_openai.assert_image_model_editable",
+        return_value=None,
+    ):
+        with pytest.raises(ProviderOutcomeUnknownError, match="empty"):
+            run_model_b_sunburst_look_fit(
+                job_id=uuid.uuid4(),
+                person_png=b"\x89PNG_P",
+                look_png=b"\x89PNG_L",
+            )
 
 
 def test_find_magic_look_strict_side_revision_fingerprint(db_session, unify_env):
@@ -342,8 +387,15 @@ def test_allowlist_empty_authorizes_nobody(monkeypatch):
     assert personal_try_on.try_on_model_b_look_available_for_user(user) is False
 
 
-def test_fitting_room_model_b_delegates_to_shared_renderer(unify_env):
+def test_fitting_room_model_b_delegates_to_shared_renderer(unify_env, monkeypatch):
     from app.services.fitting_room import _try_model_b_sunburst_look_fit
+
+    monkeypatch.setenv("FITTING_ROOM_ENABLED", "true")
+    monkeypatch.setenv("FITTING_ROOM_LIVE_HTTP", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fr")
+    # Prove FR path does not need My Croquis Try On live.
+    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "false")
+    get_settings.cache_clear()
 
     with patch(
         "app.services.model_b_look_renderer.run_model_b_sunburst_look_fit",
@@ -375,7 +427,16 @@ def test_fitting_room_model_b_delegates_to_shared_renderer(unify_env):
     assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v5"
 
 
-def _worker_job_fixture(db_session, user: User, *, design_id, rev, fp, allow_plate=True):
+def _worker_job_fixture(
+    db_session,
+    user: User,
+    *,
+    design_id,
+    rev,
+    fp,
+    allow_plate=True,
+    model_b_required=True,
+):
     plate_id = uuid.uuid4()
     if allow_plate:
         plate = AIJob(
@@ -403,24 +464,29 @@ def _worker_job_fixture(db_session, user: User, *, design_id, rev, fp, allow_pla
         provider_called=False,
     )
     db_session.add(reservation)
+    input_data: dict = {
+        "provider": "openai",
+        "design_id": str(design_id),
+        "source_revision": rev,
+        "content_fingerprint": fp,
+        "croquis_id": str(uuid.uuid4()),
+        "croquis_version": 1,
+        "source_asset_id": str(uuid.uuid4()),
+        "garment_image_base64": "data:image/png;base64,aaa",
+        "reservation_id": str(reservation.id),
+        "looks_eligible": True,
+    }
+    if model_b_required:
+        input_data["model_b_look_required"] = True
+        input_data["no_automatic_paid_fallback"] = True
+        input_data["shared_look_renderer_planned"] = True
     job = AIJob(
         id=uuid.uuid4(),
         user_id=user.id,
         job_type="personal_try_on",
         status="running",
         design_id=None,
-        input_data={
-            "provider": "openai",
-            "design_id": str(design_id),
-            "source_revision": rev,
-            "content_fingerprint": fp,
-            "croquis_id": str(uuid.uuid4()),
-            "croquis_version": 1,
-            "source_asset_id": str(uuid.uuid4()),
-            "garment_image_base64": "data:image/png;base64,aaa",
-            "reservation_id": str(reservation.id),
-            "looks_eligible": True,
-        },
+        input_data=input_data,
         result_data={},
     )
     db_session.add(job)
@@ -505,6 +571,13 @@ def test_worker_eligible_owner_exact_plate_one_edit_and_charge(db_session, unify
         legacy_provider = stack.enter_context(
             patch("app.services.personal_try_on.get_try_on_provider")
         )
+        # Product live gates run before the mocked shared edit.
+        stack.enter_context(
+            patch(
+                "app.services.model_b_look_renderer.assert_try_on_model_b_product_live_gates",
+                return_value=None,
+            )
+        )
         result = personal_try_on.complete_try_on_job(db_session, job)
         db_session.commit()
 
@@ -521,8 +594,33 @@ def test_worker_eligible_owner_exact_plate_one_edit_and_charge(db_session, unify
     assert result.get("no_automatic_paid_fallback") is True
     assert (result.get("model_b_look") or {}).get("magic_look_job_id") == str(plate_id)
     assert reservation.status == RESERVATION_SETTLED
-    # Stars debit happens in worker debit helper after complete — mark completed only here.
-    assert user.ai_stars == 50 or user.ai_stars == 40  # debit may run in worker tick
+    assert user.ai_stars == 50  # debit is a separate worker settle step
+
+    from app.services.ai_service import debit_magic_stars_on_success
+
+    debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.refresh(job)
+    assert user.ai_stars == 40
+    assert (job.result_data or {}).get("stars_charged_amount") == 10
+    assert (job.result_data or {}).get("stars_charge_evidence") == "debited"
+
+    # Repeated settlement is idempotent — still exactly one 10-Star charge.
+    debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(user)
+    assert user.ai_stars == 40
+
+    # Cancel after completion leaves balance at 40 (P1: no refund).
+    from app.services.ai_service import cancel_ai_job
+
+    cancel_ai_job(db_session, user, job.id)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.refresh(job)
+    assert user.ai_stars == 40
+    assert job.status == "completed"
 
 
 def test_worker_non_allowlisted_skips_shared_path(db_session, unify_env, monkeypatch):
@@ -533,7 +631,7 @@ def test_worker_non_allowlisted_skips_shared_path(db_session, unify_env, monkeyp
     user = _seed_user(db_session, email="other@example.com", username="other_user")
     design_id = uuid.uuid4()
     job, reservation, _ = _worker_job_fixture(
-        db_session, user, design_id=design_id, rev=1, fp="fp-x"
+        db_session, user, design_id=design_id, rev=1, fp="fp-x", model_b_required=False
     )
     croquis = MagicMock()
     croquis.source_asset_id = uuid.UUID(job.input_data["source_asset_id"])
@@ -632,6 +730,12 @@ def test_worker_unknown_outcome_retains_reconciliation(db_session, unify_env):
         )
         stack.enter_context(
             patch(
+                "app.services.model_b_look_renderer.assert_try_on_model_b_product_live_gates",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
                 "app.services.model_b_look_renderer.run_model_b_sunburst_look_fit",
                 side_effect=ProviderOutcomeUnknownError("timeout after submit"),
             )
@@ -643,10 +747,12 @@ def test_worker_unknown_outcome_retains_reconciliation(db_session, unify_env):
         db_session.commit()
     legacy.assert_not_called()
     db_session.refresh(reservation)
+    db_session.refresh(user)
     assert result.get("error_code") == "PROVIDER_OUTCOME_UNKNOWN"
     assert result.get("reconciliation_required") is True
     assert result.get("no_automatic_paid_fallback") is True
     assert reservation.status == RESERVATION_RECONCILIATION
+    assert user.ai_stars == 50
 
 
 def test_worker_definitive_rejection_releases_reservation(db_session, unify_env):
@@ -696,6 +802,12 @@ def test_worker_definitive_rejection_releases_reservation(db_session, unify_env)
         )
         stack.enter_context(
             patch(
+                "app.services.model_b_look_renderer.assert_try_on_model_b_product_live_gates",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
                 "app.services.model_b_look_renderer.run_model_b_sunburst_look_fit",
                 side_effect=err,
             )
@@ -707,8 +819,10 @@ def test_worker_definitive_rejection_releases_reservation(db_session, unify_env)
         db_session.commit()
     legacy.assert_not_called()
     db_session.refresh(reservation)
+    db_session.refresh(user)
     assert result.get("no_automatic_paid_fallback") is True
     assert reservation.status == RESERVATION_RELEASED
+    assert user.ai_stars == 50  # provider failure leaves wallet unchanged
 
 
 def test_smart_fallback_blocked_after_shared_model_b_failure():
@@ -724,6 +838,69 @@ def test_smart_fallback_blocked_after_shared_model_b_failure():
         )
         is False
     )
+    assert (
+        personal_try_on.is_openai_try_on_eligible_for_max_fallback(
+            job_status="failed",
+            result_data={"error_code": "MAGIC_LOOK_PLATE_REQUIRED"},
+            error_message="x",
+        )
+        is False
+    )
+
+
+def test_worker_missing_plate_aborts_before_provider(db_session, unify_env):
+    user = _seed_user(db_session, email="look_owner@example.com", username="look_owner")
+    design_id = uuid.uuid4()
+    job, reservation, _ = _worker_job_fixture(
+        db_session, user, design_id=design_id, rev=7431, fp="fp-gold", allow_plate=False
+    )
+    croquis = MagicMock()
+    croquis.source_asset_id = uuid.UUID(job.input_data["source_asset_id"])
+    version = MagicMock()
+    version.status = "accepted"
+    with ExitStack() as stack:
+        for p in _geometry_patches():
+            stack.enter_context(p)
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.get_accessible_croquis",
+                return_value=croquis,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.get_exact_version",
+                return_value=version,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.resolve_croquis_asset_file",
+                return_value=MagicMock(read_bytes=lambda: b"\x89PNG_PERSON"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on._decode_garment_png",
+                return_value=b"\x89PNG_SKETCH",
+            )
+        )
+        shared = stack.enter_context(
+            patch("app.services.model_b_look_renderer.run_model_b_sunburst_look_fit")
+        )
+        legacy = stack.enter_context(
+            patch("app.services.personal_try_on.get_try_on_provider")
+        )
+        result = personal_try_on.complete_try_on_job(db_session, job)
+        db_session.commit()
+    shared.assert_not_called()
+    legacy.assert_not_called()
+    db_session.refresh(reservation)
+    db_session.refresh(user)
+    assert result.get("error_code") == "MAGIC_LOOK_PLATE_REQUIRED"
+    assert result.get("no_automatic_paid_fallback") is True
+    assert reservation.status == RESERVATION_RELEASED
+    assert user.ai_stars == 50
 
 
 def test_upper_hints_never_force_closed_neck_from_male_sex():

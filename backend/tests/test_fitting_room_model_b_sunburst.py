@@ -51,10 +51,11 @@ def _enable_fitting_room(monkeypatch, *, live: bool = True):
     get_settings.cache_clear()
     monkeypatch.setenv("FITTING_ROOM_ENABLED", "true")
     monkeypatch.setenv("FITTING_ROOM_LIVE_HTTP", "true" if live else "false")
-    # Shared Model B renderer revalidates Try On / My Croquis live gates before edit.
-    monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "true")
-    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "true" if live else "false")
-    monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "25")
+    # FR product gates only — deliberately leave My Croquis Try On live OFF so
+    # Fitting Room cannot acquire unrelated personal Try On dependencies.
+    monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "0")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fitting-room-model-b")
     get_settings.cache_clear()
 

@@ -1485,13 +1485,18 @@ def _try_model_b_sunburst_look_fit(
     Preserves Fitting Room fail-closed semantics: any classified provider miss
     returns ``None`` so the caller stops without chaining another paid path.
     """
-    from app.services.model_b_look_renderer import run_model_b_sunburst_look_fit
+    from app.services.model_b_look_renderer import (
+        assert_fitting_room_model_b_product_live_gates,
+        run_model_b_sunburst_look_fit,
+    )
     from app.services.personal_croquis_provider import (
         ProviderNotAvailableError,
         ProviderOutcomeUnknownError,
     )
 
     try:
+        # FR product gates only — never My Croquis Try On live flags.
+        assert_fitting_room_model_b_product_live_gates()
         png, meta = run_model_b_sunburst_look_fit(
             job_id=job_id,
             person_png=person_png,
