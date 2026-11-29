@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 08:15 Asia/Jerusalem — **P2 Model B public GA + Stars wallet refresh** · tip pending deploy · Try On **10** / Fitting Room **20** · private Magic prep **OFF** · migration **049**
+**Last updated:** 2026-11-29 08:15 Asia/Jerusalem — **P2 Model B public GA LIVE** · BE/FE **`6dbf0a24`** · allowlist **empty** · Try On **10** / FR **20** · private Magic prep **OFF** · migration **049**
 
 ## P2 — Public polished Magic reuse + Stars wallet refresh (2026-11-29 Asia/Jerusalem)
 
@@ -43,6 +43,19 @@ Debits were real; UI stayed stale. Same minute as Model B API restart (05:47 UTC
 | `TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST` | **empty** (public GA) |
 | `TRY_ON_PERSON_PRIVATE_MAGIC_PREP_ENABLED` | **false** |
 | Stars costs | magic/try-on **10** · fitting_room **20** · fabric **5** (unchanged) |
+
+
+### Production / merge / deploy
+
+| Item | State |
+| --- | --- |
+| PRs | [#568](https://github.com/perielad2-netizen/FashionRise/pull/568)/[#569](https://github.com/perielad2-netizen/FashionRise/pull/569) wallet refresh · [#570](https://github.com/perielad2-netizen/FashionRise/pull/570) public GA **MERGED** · merge **`6dbf0a24`** (2026-11-29 08:11 Asia/Jerusalem / 06:11 UTC) |
+| BE tip | `/opt/fashionrise/src` @ **`6dbf0a24`** · backup `/root/fashionrise-backups/model-b-public-20261129T061140Z/` · API + `ai-worker@{1..3}` restarted |
+| FE tip | `/var/www/fashionrise/releases/6dbf0a2-model-b-public` · prior `6367b6d-stars-wallet-refresh` · `/version.json`=`6dbf0a2` |
+| Migration head | **049** (unchanged) |
+| Runtime | `MODEL_B_LOOK_ENABLED=true` · allowlist **empty** (GA) · private prep **false** · random user `try_on_model_b_look_available=True` |
+| peri reconcile | DB `ai_stars_unlimited` cleared **true→false** under finite override (effective spend unchanged) · balance **999352** |
+| Health | `8010/health` **ok** |
 
 ### Safety
 
