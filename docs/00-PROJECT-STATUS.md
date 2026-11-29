@@ -337,6 +337,9 @@ No code/billing/rendering changes. No native builds.
 
 ## Try On Person ↔ Fitting Room quality unify (2026-11-29 Asia/Jerusalem) — STOP FOR PM (accepted / later shipped)
 
+**Live (2026-11-29 Asia/Jerusalem):** App **`d243b33d`** (PR #589). Pricing parity — Magic **10★** · Fitting Room **10★** · Try On Person **20★** (Magic plate prep stars-exempt + Model B fit). Hard-refresh before testing.
+
+
 Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
 
 ### 1. Confirmed root cause
@@ -2987,7 +2990,7 @@ Covers merged **#349 / #352 / #353 / #354** (+ docs #355). **Separate PM authori
 | Scope | **F1–F5** only (My Photo · Choose Clothing · AI Try-On · Build Outfit · Save/Share). No Wardrobe / Stylist / shopping / new billing. |
 | Merge | **#332** (`1b12f6ab`) F1–F5 + FASHN Max swimwear · **#333** (`751fe332`) Stars confirm + FE enable + clean Try on label — **both on `main`** |
 | Production FE tip | **`751fe332`** → `/var/www/fashionrise/releases/751fe332-fitting-room-enable-333` · public `/version.json` matches · prior tip `adf65fde-fitting-room-stars-confirm` |
-| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
+| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=10` · `AI_STARS_TRY_ON_PERSON_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
 | Stars | Flat **20** per successful try-on · Magic-style **`AiSpendConfirmDialog`** before enqueue · pink **Try on** / **Retry** labels have **no −20 text** · no charge on failure · no “−20 on success” generating copy |
 | FE flags | `isFittingRoomUiEnabled()` defaults **ON** when unset · `.env.native` + `.env.production.example` set `VITE_FITTING_ROOM_UI_ENABLED=true` |
 | BE flags (repo) | `FITTING_ROOM_*` remain fail-closed **OFF** in code defaults; **ON** only via VPS `.env` |
