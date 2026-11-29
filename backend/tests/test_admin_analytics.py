@@ -205,6 +205,10 @@ def test_inactive_admin_cannot_access(client: TestClient, db_session: Session):
         "/api/v1/admin/metrics/dictionary",
         "/api/v1/admin/classification/dry-run",
         "/api/v1/admin/classification/options",
+        "/api/v1/admin/stars/integrity/overview",
+        "/api/v1/admin/stars/integrity/transactions",
+        "/api/v1/admin/stars/integrity/alerts",
+        "/api/v1/admin/stars/integrity/rewards",
     ],
 )
 def test_every_admin_endpoint_forbidden_for_non_admin(

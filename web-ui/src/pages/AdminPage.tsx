@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { GrantStarsModal } from '@/components/admin/GrantStarsModal'
+import { StarsIntegrityPanel } from '@/pages/admin/StarsIntegrityPanel'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { useAuth } from '@/services/auth/AuthProvider'
 import {
@@ -33,6 +34,7 @@ type Section =
   | 'customers'
   | 'revenue'
   | 'grants'
+  | 'integrity'
   | 'ai'
   | 'community'
   | 'dictionary'
@@ -43,6 +45,7 @@ const SECTIONS: Array<{ id: Section; label: string }> = [
   { id: 'customers', label: 'Customers' },
   { id: 'revenue', label: 'Revenue & Stars' },
   { id: 'grants', label: 'Stars Grants' },
+  { id: 'integrity', label: 'Stars Integrity' },
   { id: 'ai', label: 'AI & Costs' },
   { id: 'community', label: 'Community' },
   { id: 'reports', label: 'Reports' },
@@ -185,6 +188,10 @@ function AdminShell() {
         setOverview(ov)
         setCustomers(res.items)
         setCustomerTotal(res.total)
+      } else if (section === 'integrity') {
+        const ov = await fetchAdminOverview({ range, audience })
+        if (gen !== loadGen.current) return
+        setOverview(ov)
       } else if (section === 'dictionary') {
         const res = await fetchMetricDictionary()
         if (gen !== loadGen.current) return
@@ -1429,6 +1436,10 @@ function AdminShell() {
               )}
             </section>
           </>
+        ) : null}
+
+        {!loading && !error && section === 'integrity' && overview ? (
+          <StarsIntegrityPanel range={range} audience={audience} />
         ) : null}
 
         {!loading && !error && (section === 'reports' || section === 'community') ? (

@@ -313,7 +313,9 @@ def suggest_classification(user: User) -> dict[str, Any]:
 
 
 def metric_dictionary() -> list[dict[str, Any]]:
-    return [
+    from app.services import admin_stars_integrity
+
+    return admin_stars_integrity.metric_dictionary_entries() + [
         {
             "id": "users.registered",
             "name": "Registered accounts",
