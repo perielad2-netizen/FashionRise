@@ -121,11 +121,13 @@ export function extractCompiledGates(bundleText) {
 
   // Minifier local names drift across Rolldown builds:
   // 1) Legacy: `a=<frontBack>(),o=<dualMagic>()`
-  // 2) Current: `o=<frontBack>(),s=<dualMagic>()`
+  // 2) Prior: `o=<frontBack>(),s=<dualMagic>()`
+  // 3) After Auth applyWalletSnapshot destructure: `s=<frontBack>(),c=<dualMagic>()`
   const fbEsc = frontBackId.replace(/\$/g, '\\$')
   const dualMatch =
     bundleText.match(new RegExp(`a=${fbEsc}\\(\\),o=(${ID})\\(\\)`)) ||
-    bundleText.match(new RegExp(`o=${fbEsc}\\(\\),s=(${ID})\\(\\)`))
+    bundleText.match(new RegExp(`o=${fbEsc}\\(\\),s=(${ID})\\(\\)`)) ||
+    bundleText.match(new RegExp(`s=${fbEsc}\\(\\),c=(${ID})\\(\\)`))
   if (!dualMatch) {
     throw new Error('compiled bundle missing dualMagic helper next to frontBack in Studio hook')
   }
