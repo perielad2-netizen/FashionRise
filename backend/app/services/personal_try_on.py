@@ -145,10 +145,16 @@ def _normalize_try_on_model_b_look_allowlist() -> set[str]:
 
 
 def user_on_try_on_model_b_look_allowlist(user: Any) -> bool:
-    """Server-enforced owner gate. Empty allowlist = nobody (never accidental GA)."""
+    """Optional restriction gate when an allowlist is configured.
+
+    Empty allowlist = everyone (public GA) when the feature flag is on.
+    Non-empty = only matching email/username/id (ops can shrink without
+    flipping ``TRY_ON_PERSON_MODEL_B_LOOK_ENABLED``). Matches Fitting Room
+    Model B sunburst allowlist semantics.
+    """
     allow = _normalize_try_on_model_b_look_allowlist()
     if not allow:
-        return False
+        return True
     email = str(getattr(user, "email", "") or "").strip().lower()
     username = str(getattr(user, "username", "") or "").strip().lower()
     uid = str(getattr(user, "id", "") or "").strip().lower()
@@ -1544,14 +1550,16 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
         used_shared_model_b = False
         settings = get_settings()
         # Shared Model B look path: person photo + polished Magic illustration.
-        # Requires: feature flag + non-empty owner allowlist match + exact plate.
-        # Never publishes Social / never designer reward. One provider edit only —
-        # shared-path failure must NOT fall through to FASHN Max / realism / retry.
-        model_b_look_required = bool(data.get("model_b_look_required")) or (
-            provider_name == TRY_ON_PROVIDER_OPENAI
-            and try_on_model_b_look_available_for_user(user)
+        # Prefer when flag (+ optional allowlist) is on AND an exact plate exists.
+        # Missing plate: ordinary Try On continues (do not block users).
+        # Explicit ``model_b_look_required`` (validation jobs) still fail closed.
+        # Never publishes Social / never designer reward. Shared-path provider
+        # failure must NOT fall through to FASHN Max / realism / retry.
+        explicit_model_b_required = bool(data.get("model_b_look_required"))
+        prefer_shared_model_b = provider_name == TRY_ON_PROVIDER_OPENAI and (
+            explicit_model_b_required or try_on_model_b_look_available_for_user(user)
         )
-        if provider_name == TRY_ON_PROVIDER_OPENAI and model_b_look_required:
+        if prefer_shared_model_b:
             from app.services.model_b_look_renderer import (
                 assert_try_on_model_b_product_live_gates,
                 estimate_model_b_sunburst_look_cents,
@@ -1591,145 +1599,150 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
                 content_fingerprint=fp_need,
                 preferred_side="front",
             )
-            # Bounded validation / allowlisted shared path: abort before any
-            # provider call when the expected Magic plate cannot be resolved.
-            # Do not fall through to raw-sketch, realism, Max, or private Magic prep.
+            # No plate: public GA falls through to ordinary Try On. Explicit
+            # validation jobs (model_b_look_required) stay fail-closed. Private
+            # two-stage Magic prep stays disabled.
             if plate is None:
-                if bool(getattr(settings, "try_on_person_private_magic_prep_enabled", False)):
+                if explicit_model_b_required:
+                    if bool(getattr(settings, "try_on_person_private_magic_prep_enabled", False)):
+                        return _fail(
+                            "Private Magic preparation for Try On Person is not implemented "
+                            "as an available two-stage feature. Run Fashion Magic first so a "
+                            "matching polished plate exists, then Try On Person.",
+                            settle_release=True,
+                            error_code="PRIVATE_MAGIC_PREP_DISABLED",
+                            result_extra={
+                                "shared_look_renderer": True,
+                                "no_automatic_paid_fallback": True,
+                                "designer_reward_eligible": False,
+                                "social_published": False,
+                            },
+                        )
                     return _fail(
-                        "Private Magic preparation for Try On Person is not implemented "
-                        "as an available two-stage feature. Run Fashion Magic first so a "
-                        "matching polished plate exists, then Try On Person.",
+                        "Try On Person Model B requires an exact matching polished Magic "
+                        "front plate for this design freeze. No provider call was made.",
                         settle_release=True,
-                        error_code="PRIVATE_MAGIC_PREP_DISABLED",
+                        error_code="MAGIC_LOOK_PLATE_REQUIRED",
                         result_extra={
                             "shared_look_renderer": True,
                             "no_automatic_paid_fallback": True,
                             "designer_reward_eligible": False,
                             "social_published": False,
+                            "model_b_look_required": True,
                         },
                     )
-                return _fail(
-                    "Try On Person Model B requires an exact matching polished Magic "
-                    "front plate for this design freeze. No provider call was made.",
-                    settle_release=True,
-                    error_code="MAGIC_LOOK_PLATE_REQUIRED",
-                    result_extra={
+                # Opportunistic reuse only — continue with existing Try On workflow.
+                pass
+            elif plate is not None:
+                needed = estimate_model_b_sunburst_look_cents()
+                # Jobs queued before rollout may carry a lower soft estimate — still
+                # require max_exposure to cover the shared sunburst floor before dispatch.
+                if (
+                    reservation is not None
+                    and int(reservation.max_exposure_cents or 0) > 0
+                    and needed > int(reservation.max_exposure_cents)
+                ):
+                    return _fail(
+                        "Try On Person reservation cannot cover the shared Model B "
+                        "provider estimate. No provider call was made.",
+                        settle_release=True,
+                        error_code="MODEL_B_LOOK_RESERVATION_INSUFFICIENT",
+                        result_extra={
+                            "shared_look_renderer": True,
+                            "no_automatic_paid_fallback": True,
+                            "estimate_cents_needed": needed,
+                            "max_exposure_cents": int(reservation.max_exposure_cents),
+                            "designer_reward_eligible": False,
+                            "social_published": False,
+                        },
+                    )
+                if reservation is not None and int(reservation.estimate_cents or 0) < needed:
+                    reservation.estimate_cents = needed
+
+                try:
+                    # Try On product gates (independent of Fitting Room live flags).
+                    assert_try_on_model_b_product_live_gates()
+                    png, meta = run_model_b_sunburst_look_fit(
+                        job_id=job.id,
+                        person_png=photo_png,
+                        look_png=plate.png,
+                        caller_meta={
+                            "product": "personal_try_on",
+                            "magic_look_job_id": str(plate.job_id),
+                            "private": True,
+                            "social_published": False,
+                            "designer_reward_eligible": False,
+                        },
+                    )
+                except _ModelBNotAvailable as exc:
+                    user_msg, result = _try_on_user_failure_payload(exc)
+                    extra = {
+                        k: v
+                        for k, v in result.items()
+                        if k not in {"status", "summary", "mode", "prompt_version"}
+                    }
+                    extra["shared_look_renderer"] = True
+                    extra["no_automatic_paid_fallback"] = True
+                    extra["designer_reward_eligible"] = False
+                    extra["social_published"] = False
+                    return _fail(
+                        user_msg
+                        or "Try On Person Model B look edit was refused. "
+                        "No automatic paid retry.",
+                        settle_release=True,
+                        error_code=str(
+                            result.get("error_code") or "MODEL_B_LOOK_REJECTED"
+                        ),
+                        result_extra=extra,
+                        operator_detail=str(exc)[:500],
+                    )
+                except _ModelBOutcomeUnknown as exc:
+                    if reservation is not None and reservation.status == RESERVATION_OPEN:
+                        reservation.status = RESERVATION_RECONCILIATION
+                        reservation.error_detail = str(exc)[:500]
+                        reservation.provider_called = True
+                    job.status = "failed"
+                    job.error_message = (
+                        "Try On Person Model B outcome is unknown after the provider call. "
+                        "No automatic retry — contact support if you were charged."
+                    )[:240]
+                    result = {
+                        "status": "failed",
+                        "summary": job.error_message,
+                        "mode": "try_on_person",
+                        "error_code": "PROVIDER_OUTCOME_UNKNOWN",
+                        "reconciliation_required": True,
                         "shared_look_renderer": True,
                         "no_automatic_paid_fallback": True,
                         "designer_reward_eligible": False,
                         "social_published": False,
-                        "model_b_look_required": True,
-                    },
-                )
-
-            needed = estimate_model_b_sunburst_look_cents()
-            # Jobs queued before rollout may carry a lower soft estimate — still
-            # require max_exposure to cover the shared sunburst floor before dispatch.
-            if (
-                reservation is not None
-                and int(reservation.max_exposure_cents or 0) > 0
-                and needed > int(reservation.max_exposure_cents)
-            ):
-                return _fail(
-                    "Try On Person reservation cannot cover the shared Model B "
-                    "provider estimate. No provider call was made.",
-                    settle_release=True,
-                    error_code="MODEL_B_LOOK_RESERVATION_INSUFFICIENT",
-                    result_extra={
-                        "shared_look_renderer": True,
-                        "no_automatic_paid_fallback": True,
-                        "estimate_cents_needed": needed,
-                        "max_exposure_cents": int(reservation.max_exposure_cents),
-                        "designer_reward_eligible": False,
-                        "social_published": False,
-                    },
-                )
-            if reservation is not None and int(reservation.estimate_cents or 0) < needed:
-                reservation.estimate_cents = needed
-
-            try:
-                # Try On product gates (independent of Fitting Room live flags).
-                assert_try_on_model_b_product_live_gates()
-                png, meta = run_model_b_sunburst_look_fit(
-                    job_id=job.id,
-                    person_png=photo_png,
-                    look_png=plate.png,
-                    caller_meta={
-                        "product": "personal_try_on",
-                        "magic_look_job_id": str(plate.job_id),
-                        "private": True,
-                        "social_published": False,
-                        "designer_reward_eligible": False,
-                    },
-                )
-            except _ModelBNotAvailable as exc:
-                user_msg, result = _try_on_user_failure_payload(exc)
-                extra = {
-                    k: v
-                    for k, v in result.items()
-                    if k not in {"status", "summary", "mode", "prompt_version"}
-                }
-                extra["shared_look_renderer"] = True
-                extra["no_automatic_paid_fallback"] = True
-                extra["designer_reward_eligible"] = False
-                extra["social_published"] = False
-                return _fail(
-                    user_msg
-                    or "Try On Person Model B look edit was refused. "
-                    "No automatic paid retry.",
-                    settle_release=True,
-                    error_code=str(
-                        result.get("error_code") or "MODEL_B_LOOK_REJECTED"
-                    ),
-                    result_extra=extra,
-                    operator_detail=str(exc)[:500],
-                )
-            except _ModelBOutcomeUnknown as exc:
-                if reservation is not None and reservation.status == RESERVATION_OPEN:
-                    reservation.status = RESERVATION_RECONCILIATION
-                    reservation.error_detail = str(exc)[:500]
-                    reservation.provider_called = True
-                job.status = "failed"
-                job.error_message = (
-                    "Try On Person Model B outcome is unknown after the provider call. "
-                    "No automatic retry — contact support if you were charged."
-                )[:240]
-                result = {
-                    "status": "failed",
-                    "summary": job.error_message,
-                    "mode": "try_on_person",
-                    "error_code": "PROVIDER_OUTCOME_UNKNOWN",
-                    "reconciliation_required": True,
+                        "prompt_version": TRY_ON_PROMPT_VERSION,
+                    }
+                    job.result_data = result
+                    return result
+                used_shared_model_b = True
+                look_plate_meta = {
+                    "magic_look_job_id": str(plate.job_id),
+                    "magic_operation_id": plate.magic_operation_id,
+                    "studio_side": plate.studio_side,
+                    "design_id": str(plate.design_id),
+                    "source_revision": plate.source_revision,
+                    "content_fingerprint": plate.content_fingerprint,
+                    "path": meta.get("path"),
                     "shared_look_renderer": True,
-                    "no_automatic_paid_fallback": True,
-                    "designer_reward_eligible": False,
+                    "garment_input": "magic_look_plate",
+                    "preprocessing": "none",
+                    "private": True,
                     "social_published": False,
-                    "prompt_version": TRY_ON_PROMPT_VERSION,
+                    "designer_reward_eligible": False,
+                    "estimate_cents": meta.get("estimate_cents"),
+                    "actual_cost_cents": meta.get("actual_cost_cents"),
+                    "usage_derived_estimate_cents": meta.get(
+                        "usage_derived_estimate_cents"
+                    ),
+                    "authoritative_billed_cost": False,
                 }
-                job.result_data = result
-                return result
-            used_shared_model_b = True
-            look_plate_meta = {
-                "magic_look_job_id": str(plate.job_id),
-                "magic_operation_id": plate.magic_operation_id,
-                "studio_side": plate.studio_side,
-                "design_id": str(plate.design_id),
-                "source_revision": plate.source_revision,
-                "content_fingerprint": plate.content_fingerprint,
-                "path": meta.get("path"),
-                "shared_look_renderer": True,
-                "garment_input": "magic_look_plate",
-                "preprocessing": "none",
-                "private": True,
-                "social_published": False,
-                "designer_reward_eligible": False,
-                "estimate_cents": meta.get("estimate_cents"),
-                "actual_cost_cents": meta.get("actual_cost_cents"),
-                "usage_derived_estimate_cents": meta.get("usage_derived_estimate_cents"),
-                "authoritative_billed_cost": False,
-            }
-            prompt_version = str(meta.get("prompt_version") or prompt_version)
+                prompt_version = str(meta.get("prompt_version") or prompt_version)
 
         if not used_shared_model_b:
             provider = get_try_on_provider(provider_name)

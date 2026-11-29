@@ -169,26 +169,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const me = await fetchMe()
       // Drop stale /me after logout or account switch — never paint another user's wallet.
-      // Compare token *values* (tokenStore.get() allocates a fresh object each call).
+      // tokenStore.get() allocates a fresh object each call — compare token *values*.
       const tokenNow = tokenStore.get()
-      if (
-        !tokenNow ||
-        tokenNow.accessToken !== tokenAtStart.accessToken ||
-        tokenNow.refreshToken !== tokenAtStart.refreshToken
-      ) {
-        // Token rotated mid-flight — still apply when same account id.
-        let applied = false
-        setUser((prev) => {
-          if (!prev || prev.id !== me.id) return prev
-          applied = true
-          bindFabricCacheToUser(me.id)
-          return me
-        })
-        return applied
-      }
-      bindFabricCacheToUser(me.id)
-      setUser(me)
-      return true
+      if (!tokenNow) return false
+      // Token rotation mid-flight is fine for the same account. Reject only when
+      // the in-memory user already belongs to a different id (account switch).
+      let applied = false
+      setUser((prev) => {
+        if (prev && prev.id !== me.id) return prev
+        applied = true
+        bindFabricCacheToUser(me.id)
+        return me
+      })
+      return applied
     } catch {
       /* transient /me failures (API restart 502) — caller may retry */
       return false

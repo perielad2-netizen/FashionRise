@@ -3,9 +3,60 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 07:50 Asia/Jerusalem — **P2 Model B #563 MERGED + LIVE owner validation** · BE `71d68722` · FE `db2fcf65` · job `e495b6e3` · Stars **999362→999352 (−10)** · owner-only reuse ON · private Magic prep OFF
+**Last updated:** 2026-11-29 08:15 Asia/Jerusalem — **P2 Model B public GA + Stars wallet refresh** · tip pending deploy · Try On **10** / Fitting Room **20** · private Magic prep **OFF** · migration **049**
 
-## P2 — Shared Model B merge, deploy, owner validation (2026-11-29 Asia/Jerusalem) — LIVE
+## P2 — Public polished Magic reuse + Stars wallet refresh (2026-11-29 Asia/Jerusalem)
+
+PM accepted golden Model B quality. Public GA: shared Model B Try On for **all** eligible users when an exact polished Magic plate matches; otherwise ordinary Try On continues (no block). Private two-stage Magic prep stays **OFF**.
+
+### Owner Stars sequence (automatic — no manual wallet adjustment)
+
+| Step | Time (Asia/Jerusalem) | Account | Balance | Evidence |
+| --- | --- | --- | --- | --- |
+| Start | — | perielad2 | **999367** | pre-fabric |
+| AI fabric −5 | ~07:47 | perielad2 | **999362** | `ai_stars_debited` + DB commit (`db2fcf65`) |
+| Controlled Try On −10 | ~07:47 | perielad2 | **999352** | job `e495b6e3` · `stars_charged_amount=10` · `debited` |
+| Re-login | 07:54 | perielad2 | **999352** UI | confirms DB; no manual credit/debit |
+
+fashionriseapp fabric ~07:49: **470→465** (−5) UI refreshed immediately (API healthy).
+
+### Why perielad2 needed re-login (refresh defect)
+
+Debits were real; UI stayed stale. Same minute as Model B API restart (05:47 UTC): perielad2 `/auth/me` **502**, FE `void refreshUser()` swallowed failure. fashionriseapp ran after recovery → `/me` **200**. Not different spend rules.
+
+### Fix (wallet refresh harden + GA)
+
+| Layer | Change |
+| --- | --- |
+| BE fabric response | `ai_stars` / `ai_stars_unlimited` snapshot on AI generate |
+| BE `/auth/me` | reconcile stale DB unlimited under finite override; publish effective flag |
+| FE | `refreshWalletAfterSpend` (snapshot + `/me` retries) on fabric / Magic / Fitting Room |
+| FE `apiRequest` | `cache: 'no-store'` so `/auth/me` cannot reuse a pre-debit response |
+| Model B allowlist | **empty = everyone** when flag on (FR-aligned); missing plate → ordinary Try On |
+| Private Magic prep | remains **false** |
+
+### Rollout flags (post-deploy target)
+
+| Flag | Value |
+| --- | --- |
+| `TRY_ON_PERSON_MODEL_B_LOOK_ENABLED` | **true** |
+| `TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST` | **empty** (public GA) |
+| `TRY_ON_PERSON_PRIVATE_MAGIC_PREP_ENABLED` | **false** |
+| Stars costs | magic/try-on **10** · fitting_room **20** · fabric **5** (unchanged) |
+
+### Safety
+
+P1 cancel/debit harden preserved · Apple purch/credit **true** · Google purch/credit **false** · reconcile **on** · APPLY **true** · interval **300s** · authorized unlimited emails preserved · finite override for purchase testers preserved · no historical charges · no native builds · migration **049**.
+
+### Remaining
+
+1. Owner Web retest: fabric/Magic/Try On header updates without re-login.
+2. Owner Web retest: Try On with Magic plate uses Model B; without plate uses ordinary path.
+3. Optional: clear stale `ai_stars_unlimited=true` on perielad2 via `/me` reconcile (privilege unchanged).
+
+---
+
+## P2 — Shared Model B merge, deploy, owner validation (2026-11-29 Asia/Jerusalem) — LIVE (historical)
 
 PM approved [#563](https://github.com/perielad2-netizen/FashionRise/pull/563). Merged onto `main` preserving P1 Stars harden + Fabric debit commit fix. Owner-only polished Magic reuse enabled for **one** controlled Try On validation.
 

@@ -372,7 +372,8 @@ def test_find_magic_look_strict_side_revision_fingerprint(db_session, unify_env)
         )
 
 
-def test_allowlist_empty_authorizes_nobody(monkeypatch):
+def test_allowlist_empty_authorizes_everyone_when_enabled(monkeypatch):
+    """Public GA: empty allowlist + flag on = all eligible users."""
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_ENABLED", "true")
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "")
     get_settings.cache_clear()
@@ -383,7 +384,22 @@ def test_allowlist_empty_authorizes_nobody(monkeypatch):
         is_admin=False,
         is_active=True,
     )
-    assert personal_try_on.user_on_try_on_model_b_look_allowlist(user) is False
+    assert personal_try_on.user_on_try_on_model_b_look_allowlist(user) is True
+    assert personal_try_on.try_on_model_b_look_available_for_user(user) is True
+
+
+def test_allowlist_empty_still_gated_by_feature_flag(monkeypatch):
+    monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_ENABLED", "false")
+    monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "")
+    get_settings.cache_clear()
+    user = User(
+        email="anyone@example.com",
+        username="anyone",
+        hashed_password="x",
+        is_admin=False,
+        is_active=True,
+    )
+    assert personal_try_on.user_on_try_on_model_b_look_allowlist(user) is True
     assert personal_try_on.try_on_model_b_look_available_for_user(user) is False
 
 
@@ -846,6 +862,88 @@ def test_smart_fallback_blocked_after_shared_model_b_failure():
         )
         is False
     )
+
+
+def test_worker_missing_plate_falls_through_without_explicit_required(
+    db_session, unify_env, monkeypatch
+):
+    """Public GA: no matching Magic plate → ordinary Try On, not a hard fail."""
+    monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "")
+    get_settings.cache_clear()
+    user = _seed_user(db_session, email="anyone@example.com", username="anyone", balance=50)
+    design_id = uuid.uuid4()
+    job, reservation, _ = _worker_job_fixture(
+        db_session,
+        user,
+        design_id=design_id,
+        rev=7431,
+        fp="fp-gold",
+        allow_plate=False,
+        model_b_required=False,
+    )
+    croquis = MagicMock()
+    croquis.source_asset_id = uuid.UUID(job.input_data["source_asset_id"])
+    version = MagicMock()
+    version.status = "accepted"
+    provider = MagicMock()
+    provider.generate.return_value = (
+        b"\x89PNG_LEGACY",
+        {"provider": "openai_images_edit", "model": "gpt-image"},
+    )
+    with ExitStack() as stack:
+        for p in _geometry_patches():
+            stack.enter_context(p)
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.get_accessible_croquis",
+                return_value=croquis,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.get_exact_version",
+                return_value=version,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.pcs.resolve_croquis_asset_file",
+                return_value=MagicMock(read_bytes=lambda: b"\x89PNG_PERSON"),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on._decode_garment_png",
+                return_value=b"\x89PNG_SKETCH",
+            )
+        )
+        shared = stack.enter_context(
+            patch("app.services.model_b_look_renderer.run_model_b_sunburst_look_fit")
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.get_try_on_provider",
+                return_value=provider,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.LocalStorageBackend.save_file",
+                return_value="/media/ai/legacy.png",
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.personal_try_on.soft_try_on_structure_review",
+                return_value={"state": "not_applicable"},
+            )
+        )
+        result = personal_try_on.complete_try_on_job(db_session, job)
+        db_session.commit()
+    shared.assert_not_called()
+    provider.generate.assert_called_once()
+    assert result.get("shared_look_renderer") is not True
+    assert result.get("error_code") is None
 
 
 def test_worker_missing_plate_aborts_before_provider(db_session, unify_env):
