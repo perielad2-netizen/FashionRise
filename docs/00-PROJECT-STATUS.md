@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 08:45 Asia/Jerusalem — **Stars confirm UI (no Balance)** · tip pending deploy · Try On **10** / FR **20** / Fabric **5** · migration **049**
+**Last updated:** 2026-11-29 08:45 Asia/Jerusalem — **Stars confirm UI LIVE** · FE **`b4d4dc59`** · Try On **10** / FR **20** / Fabric **5** · migration **049**
 
 ## Stars confirmation UI cleanup (2026-11-29 Asia/Jerusalem)
 
@@ -24,9 +24,18 @@ Shared `AiSpendConfirmDialog` no longer shows **Balance: X**. Cost line is only 
 
 - `AiSpendConfirmDialog.test.tsx` — **PASS** (cost-only copy; insufficient path preserved)
 
+### Production / merge / deploy
+
+| Item | State |
+| --- | --- |
+| PR | [#574](https://github.com/perielad2-netizen/FashionRise/pull/574) **MERGED** · tip **`203c1e02`** · merge **`b4d4dc59`** (2026-11-29 08:45 Asia/Jerusalem / 06:45 UTC) |
+| FE tip | `/var/www/fashionrise/releases/b4d4dc5-stars-confirm-no-balance` · `/version.json`=`b4d4dc5` |
+| BE | unchanged (UI-only) · migration **049** |
+| Remaining | Owner hard-refresh; confirm dialog shows only "This uses −X Stars." |
+
 ### Safety / next
 
-Pricing/billing/privileges/P1 unchanged · migration **049** · no native builds · Web deploy pending this tip.
+Pricing/billing/privileges/P1 unchanged · migration **049** · no native builds · no billing/rendering changes.
 
 ---
 
