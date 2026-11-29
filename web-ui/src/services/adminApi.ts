@@ -558,12 +558,15 @@ export type StarsIntegrityOverview = {
     refund_debt: number
     finite_wallets: number
     unlimited_wallets: number
+    unlimited_basis?: string
   }
   opening_balances: {
     users: number
     stars: number
     debt: number
     note: string
+    finite?: { users: number; stars: number; debt: number }
+    unlimited?: { users: number; stars: number; debt: number }
   }
   movements_in_range: {
     excludes_opening_balances: boolean
@@ -575,8 +578,8 @@ export type StarsIntegrityOverview = {
     clawed_back: number
     restored: number
     exemptions: { count: number; advertised_cost: number }
-    by_txn_type: Record<string, { count: number; amount_signed: number }>
-    by_feature: Record<string, { consumed: number; debit_count: number }>
+    by_txn_type: Record<string, { count: number; amount_signed: number; label?: string }>
+    by_feature: Record<string, { consumed: number; debit_count: number; label?: string }>
   }
   integrity: { alert_counts: Record<string, number>; severity: string; auto_correct: boolean }
   current_prices: Record<string, number>
@@ -588,7 +591,11 @@ export type StarsIntegrityTxn = {
   username?: string | null
   email?: string | null
   txn_type: string
+  txn_type_label?: string
   feature: string | null
+  feature_key?: string
+  feature_label?: string
+  job_type?: string | null
   amount_signed: number
   charged_amount: number | null
   balance_after: number
@@ -611,6 +618,9 @@ export type StarsIntegrityAlerts = {
   auto_correct: boolean
   severity: string
   counts: Record<string, number>
+  counts_uncapped?: boolean
+  sample_limit?: number
+  p4_opening_since?: string | null
   samples: {
     ledger_mismatches?: Array<{
       user_id: string
@@ -624,23 +634,36 @@ export type StarsIntegrityAlerts = {
     duplicate_debits?: Array<Record<string, unknown>>
     stale_reservations?: Array<Record<string, unknown>>
     unpaid_completed_jobs?: Array<Record<string, unknown>>
+    purchases_without_ledger?: Array<Record<string, unknown>>
+    purchases_without_ledger_historical?: Array<Record<string, unknown>>
   }
   notes: string[]
 }
 
 export type StarsIntegrityRewards = {
   read_only: boolean
+  confirmation_system_since?: string | null
   summary: {
     unclaimed_weekly_awards: number
     unacked_confirmations: number
     payouts_missing_confirmation: number
+    payouts_missing_confirmation_historical?: number
     confirmations_missing_payout: number
   }
+  notes?: string[]
 }
 
 export type StarsIntegrityUser = {
   read_only: boolean
-  user: { id: string; username: string; email: string; classification: string; unlimited: boolean }
+  user: {
+    id: string
+    username: string
+    email: string
+    classification: string
+    unlimited: boolean
+    db_unlimited_flag?: boolean
+    finite_override?: boolean
+  }
   wallet: {
     ai_stars: number
     ai_stars_iap_debt: number
@@ -694,6 +717,18 @@ export async function fetchStarsIntegrityTransactions(opts?: {
 
 export async function fetchStarsIntegrityUser(userId: string): Promise<StarsIntegrityUser> {
   return apiRequest(`/admin/stars/integrity/users/${encodeURIComponent(userId)}`)
+}
+
+export async function lookupStarsIntegrityUser(q: string): Promise<StarsIntegrityUser> {
+  const needle = q.trim()
+  const uuidLike =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      needle,
+    )
+  if (uuidLike) {
+    return fetchStarsIntegrityUser(needle)
+  }
+  return apiRequest(`/admin/stars/integrity/users/lookup${qs({ q: needle })}`)
 }
 
 export async function fetchStarsIntegrityRewards(opts?: {

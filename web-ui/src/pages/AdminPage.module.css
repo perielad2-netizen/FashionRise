@@ -603,6 +603,75 @@ th {
   line-height: 1.4;
 }
 
+.integrityFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+
+.integrityFilters .filterSelect {
+  flex: 1 1 160px;
+  max-width: 240px;
+}
+
+.integrityFilters .refresh {
+  flex: 0 0 auto;
+  align-self: end;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  vertical-align: middle;
+}
+
+.statusOk {
+  background: #e8f7ef;
+  color: #166534;
+}
+
+.statusWarn {
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.statusAlert {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.linkBtn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-weight: 650;
+  color: #0f3d6e;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.linkBtn:hover {
+  color: #0a2746;
+}
+
+.noteInline {
+  color: var(--admin-muted);
+  font-size: 0.82em;
+  font-weight: 500;
+}
+
 .kind {
   display: inline-block;
   margin-left: 6px;

@@ -13,6 +13,7 @@ const fetchStarsIntegrityTransactions = vi.fn()
 const fetchStarsIntegrityAlerts = vi.fn()
 const fetchStarsIntegrityRewards = vi.fn()
 const fetchStarsIntegrityUser = vi.fn()
+const lookupStarsIntegrityUser = vi.fn()
 const fetchMetricDictionary = vi.fn()
 const fetchClassificationDryRun = vi.fn()
 const patchAdminClassification = vi.fn()
@@ -28,6 +29,7 @@ vi.mock('@/services/adminApi', () => ({
   fetchStarsIntegrityAlerts: (...args: unknown[]) => fetchStarsIntegrityAlerts(...args),
   fetchStarsIntegrityRewards: (...args: unknown[]) => fetchStarsIntegrityRewards(...args),
   fetchStarsIntegrityUser: (...args: unknown[]) => fetchStarsIntegrityUser(...args),
+  lookupStarsIntegrityUser: (...args: unknown[]) => lookupStarsIntegrityUser(...args),
   fetchMetricDictionary: (...args: unknown[]) => fetchMetricDictionary(...args),
   fetchClassificationDryRun: (...args: unknown[]) => fetchClassificationDryRun(...args),
   patchAdminClassification: (...args: unknown[]) => patchAdminClassification(...args),
@@ -245,7 +247,14 @@ describe('AdminPage', () => {
         finite_wallets: 10,
         unlimited_wallets: 1,
       },
-      opening_balances: { users: 10, stars: 2900, debt: 0, note: 'migration 050' },
+      opening_balances: {
+        users: 10,
+        stars: 2900,
+        debt: 0,
+        note: 'migration 050',
+        finite: { users: 9, stars: 1900, debt: 0 },
+        unlimited: { users: 1, stars: 1000, debt: 0 },
+      },
       movements_in_range: {
         excludes_opening_balances: true,
         purchased: 50,
@@ -257,7 +266,10 @@ describe('AdminPage', () => {
         restored: 0,
         exemptions: { count: 2, advertised_cost: 20 },
         by_txn_type: {},
-        by_feature: { magic: { consumed: 10, debit_count: 1 } },
+        by_feature: {
+          fashion_magic: { consumed: 10, debit_count: 1, label: 'Fashion Magic' },
+          try_on_person: { consumed: 10, debit_count: 1, label: 'Try On Person' },
+        },
       },
       integrity: { alert_counts: {}, severity: 'ok', auto_correct: false },
       current_prices: { magic: 10 },
@@ -274,7 +286,13 @@ describe('AdminPage', () => {
       read_only: true,
       auto_correct: false,
       severity: 'ok',
-      counts: { ledger_mismatches: 0, stale_reservations: 0 },
+      counts: {
+        ledger_mismatches: 0,
+        stale_reservations: 0,
+        purchases_without_ledger: 0,
+        purchases_without_ledger_historical: 10,
+      },
+      counts_uncapped: true,
       samples: {},
       notes: ['observational'],
     })
@@ -284,8 +302,34 @@ describe('AdminPage', () => {
         unclaimed_weekly_awards: 0,
         unacked_confirmations: 0,
         payouts_missing_confirmation: 0,
+        payouts_missing_confirmation_historical: 18,
         confirmations_missing_payout: 0,
       },
+      notes: ['historical gaps predate confirmation system'],
+    })
+    lookupStarsIntegrityUser.mockResolvedValue({
+      read_only: true,
+      user: {
+        id: 'u1',
+        username: 'finder',
+        email: 'finder@example.com',
+        classification: 'CUSTOMER',
+        unlimited: false,
+      },
+      wallet: {
+        ai_stars: 10,
+        ai_stars_iap_debt: 0,
+        wallet_revision: 1,
+        reserved: 0,
+        available: 10,
+      },
+      ledger_match: true,
+      mismatch_detail: null,
+      opening_balance: null,
+      transactions: [],
+      reservations: [],
+      rewards: { payouts: [], confirmations: [], streak: null },
+      omitted_fields: ['purchase_token'],
     })
     fetchMetricDictionary.mockResolvedValue({
       items: [
@@ -543,6 +587,10 @@ describe('AdminPage', () => {
     expect(await screen.findByText(/P4 ledger is source of truth/i)).toBeInTheDocument()
     await waitFor(() => expect(fetchStarsIntegrityOverview).toHaveBeenCalled())
     expect(fetchStarsIntegrityAlerts).toHaveBeenCalled()
+    expect(await screen.findByText(/Fashion Magic/i)).toBeInTheDocument()
+    expect(screen.getByText(/Try On Person/i)).toBeInTheDocument()
+    expect(screen.getByText(/Purchases without ledger \(pre-P4 historical\)/i)).toBeInTheDocument()
+    expect(screen.getByPlaceholderText(/Username, email, or UUID/i)).toBeInTheDocument()
   })
 
   it('preserves Reports section', async () => {

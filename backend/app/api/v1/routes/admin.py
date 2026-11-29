@@ -268,6 +268,22 @@ def admin_stars_integrity_transactions(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.get("/stars/integrity/users/lookup")
+def admin_stars_integrity_user_lookup(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    q: str = Query(..., min_length=1, max_length=120),
+) -> dict[str, Any]:
+    """Resolve username, email, or UUID to a read-only wallet integrity payload."""
+    user = admin_stars_integrity.find_user_for_wallet_lookup(db, q)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    detail = admin_stars_integrity.user_wallet_integrity(db, user.id)
+    if detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return detail
+
+
 @router.get("/stars/integrity/users/{user_id}")
 def admin_stars_integrity_user(
     user_id: uuid.UUID,
