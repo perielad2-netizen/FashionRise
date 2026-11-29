@@ -6,7 +6,7 @@
 
 **Stars wallet P4 (2026-11-29):** Authoritative ledger + reservations **CLOSED** on production (alembic **050**, tip **`ebdb3921`**, owner smoke + reconcile PASS). See [`00-PROJECT-STATUS.md`](./00-PROJECT-STATUS.md).
 
-**Admin P5 Stars & Reward Integrity (2026-11-29):** Read-only Admin 2.0 dashboard on P4 ledger (opening balances vs post-migration movements; no auto-correct; no migration). See [`00-PROJECT-STATUS.md`](./00-PROJECT-STATUS.md).
+**Admin P5 Stars & Reward Integrity (2026-11-29):** Read-only Admin 2.0 dashboard **LIVE** on production (tip **`2ba66cf8`**, alembic **050**, no new migration). Owner Admin test pending. See [`00-PROJECT-STATUS.md`](./00-PROJECT-STATUS.md).
 
 ---
 
