@@ -73,6 +73,10 @@ export type RewardConfirmation = {
   title: string
   achievement: string
   stars_amount: number
+  /** Stars applied to outstanding IAP refund debt (may be 0). */
+  stars_settled_debt?: number
+  /** Spendable wallet increase after debt settlement. */
+  stars_wallet_credit?: number
   created_at?: string | null
   acknowledged_at?: string | null
 }
@@ -86,9 +90,41 @@ export type RewardConfirmationAck = {
 /** Broadcast so celebrate/claim hosts refresh after silent check-in credits. */
 export const REWARD_POPUPS_REFRESH_EVENT = 'fr-reward-popups-refresh'
 
+/** Broadcast after a successful streak check-in so the visual tracker refreshes. */
+export const STREAK_STATUS_REFRESH_EVENT = 'fr-streak-status-refresh'
+
 export function notifyRewardPopupsRefresh() {
   if (typeof window === 'undefined') return
   window.dispatchEvent(new Event(REWARD_POPUPS_REFRESH_EVENT))
+}
+
+export function notifyStreakStatusRefresh() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(STREAK_STATUS_REFRESH_EVENT))
+}
+
+/** Completed eligible days in the active 1..N reward cycle (server-authoritative). */
+export function streakCompletedDays(streak: StreakStatus): number {
+  if (streak.rewards_enabled === false) return 0
+  return streakCycleDay(streak)
+}
+
+export function streakMotivationalCopy(streak: StreakStatus): string {
+  if (streak.rewards_enabled === false) {
+    return 'Daily login rewards are not active yet.'
+  }
+  const every = Math.max(1, streak.reward_every_days || 7)
+  const done = streakCompletedDays(streak)
+  const stars = streak.reward_stars || 10
+  if (done <= 0) {
+    return `Visit today to start your path to ${stars} Stars.`
+  }
+  if (done >= every) {
+    return `Reward earned — enjoy your ${stars} Stars! Come back tomorrow to start a new cycle.`
+  }
+  const left = every - done
+  if (left === 1) return 'Just one more day to earn your reward!'
+  return `${left} more days to earn your ${stars} Stars reward.`
 }
 
 export type CompetitionAward = {

@@ -3,6 +3,10 @@
 Revision ID: 049
 Revises: 048
 Create Date: 2026-11-29
+
+Only backfills login_streak payouts that never had a congratulate UI.
+Historical weekly awards already used the Receive Stars claim dialog —
+do not re-queue those as unseen celebrations.
 """
 
 from __future__ import annotations
@@ -35,6 +39,18 @@ def upgrade() -> None:
         sa.Column("achievement", sa.String(length=280), nullable=False),
         sa.Column("stars_amount", sa.Integer(), nullable=False),
         sa.Column(
+            "stars_settled_debt",
+            sa.Integer(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+        sa.Column(
+            "stars_wallet_credit",
+            sa.Integer(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+        sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
@@ -48,39 +64,29 @@ def upgrade() -> None:
         "reward_confirmations",
         ["user_id", "acknowledged_at"],
     )
-    # Backfill unseen confirmations for social rewards already credited silently.
+    # Streak credits never had a celebrate dialog — surface genuine unseen rows only.
+    # Do NOT backfill competition_* (claim dialog already informed winners).
     op.execute(
         """
         INSERT INTO reward_confirmations (
-            id, user_id, payout_key, reason, title, achievement, stars_amount, created_at, acknowledged_at
+            id, user_id, payout_key, reason, title, achievement,
+            stars_amount, stars_settled_debt, stars_wallet_credit,
+            created_at, acknowledged_at
         )
         SELECT
             gen_random_uuid(),
             p.user_id,
             p.payout_key,
             p.reason,
-            CASE
-                WHEN p.reason = 'login_streak' THEN 'Seven-day login streak'
-                WHEN p.reason = 'competition_top_design' THEN 'Top Design'
-                WHEN p.reason = 'competition_top_designer' THEN 'Top Designer'
-                WHEN p.reason = 'competition_community_champion' THEN 'Community Champion'
-                WHEN p.reason = 'competition_top_supporter' THEN 'Top Supporter'
-                WHEN p.reason = 'competition_top_commenter' THEN 'Top Commenter'
-                WHEN p.reason = 'competition_top_rater' THEN 'Top Rater'
-                ELSE initcap(replace(p.reason, '_', ' '))
-            END,
-            CASE
-                WHEN p.reason = 'login_streak'
-                    THEN 'You visited FashionRise on 7 consecutive eligible days.'
-                WHEN p.reason LIKE 'competition_%'
-                    THEN 'Your weekly FashionRise competition award has been credited.'
-                ELSE 'Your FashionRise Stars reward has been credited.'
-            END,
+            'Seven-day login streak',
+            'You visited FashionRise on 7 consecutive eligible days.',
+            p.amount,
+            0,
             p.amount,
             p.created_at,
             NULL
         FROM star_payouts AS p
-        WHERE (p.reason = 'login_streak' OR p.reason LIKE 'competition_%')
+        WHERE p.reason = 'login_streak'
           AND NOT EXISTS (
             SELECT 1 FROM reward_confirmations AS c WHERE c.payout_key = p.payout_key
           )

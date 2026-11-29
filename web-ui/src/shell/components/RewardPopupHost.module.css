@@ -1,0 +1,93 @@
+.celebrate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.55rem;
+  padding: 0.15rem 0.1rem 0.35rem;
+}
+
+.iconWrap {
+  width: 64px;
+  height: 64px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 0.15rem;
+  background:
+    radial-gradient(circle at 30% 20%, rgba(240, 194, 122, 0.45), transparent 55%),
+    linear-gradient(160deg, rgba(214, 51, 132, 0.4), rgba(24, 16, 28, 0.9));
+  border: 1px solid rgba(240, 194, 122, 0.35);
+  color: #fde68a;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .iconWrap {
+    animation: celebratePop 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes celebratePop {
+  from {
+    transform: scale(0.86);
+    opacity: 0.4;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.achievement {
+  margin: 0;
+  font-family: var(--fr-serif, 'Playfair Display', Georgia, serif);
+  font-size: clamp(1.05rem, 3.4vw, 1.25rem);
+  font-weight: 600;
+  color: #fffaf5;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.starsAmount {
+  margin: 0.1rem 0 0;
+  font-size: clamp(1.55rem, 5vw, 1.9rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #f0c27a;
+  line-height: 1.1;
+}
+
+.explain {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: #d6c7b8;
+  max-width: 32ch;
+}
+
+.creditNote {
+  margin: 0.15rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: #bbf7d0;
+}
+
+.debtNote {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #fcd34d;
+}
+
+.claimBody {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: #e8d5c0;
+}
+
+.error {
+  margin: 0.4rem 0 0;
+  color: #fda4af;
+  font-size: 0.85rem;
+}

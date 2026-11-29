@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { streakCycleDay, type StreakStatus } from './competitionsApi'
+import {
+  streakCompletedDays,
+  streakCycleDay,
+  streakMotivationalCopy,
+  type StreakStatus,
+} from './competitionsApi'
 
 function streak(partial: Partial<StreakStatus>): StreakStatus {
   return {
@@ -49,5 +54,24 @@ describe('streakCycleDay', () => {
         }),
       ),
     ).toBe(0)
+  })
+
+  it('completed days and motivation copy track reward cycle', () => {
+    expect(
+      streakCompletedDays(
+        streak({ rewards_enabled: true, reward_streak: 6, cycle_day: 6 }),
+      ),
+    ).toBe(6)
+    expect(
+      streakMotivationalCopy(
+        streak({ rewards_enabled: true, reward_streak: 6, cycle_day: 6, reward_stars: 10 }),
+      ),
+    ).toMatch(/one more day/i)
+    expect(
+      streakMotivationalCopy(
+        streak({ rewards_enabled: true, reward_streak: 7, cycle_day: 7, reward_stars: 10 }),
+      ),
+    ).toMatch(/Reward earned/i)
+    expect(streakMotivationalCopy(streak({ rewards_enabled: false }))).toMatch(/not active/i)
   })
 })

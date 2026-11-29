@@ -80,6 +80,8 @@ class ClaimAwardResultRead(BaseModel):
     newly_credited: bool = False
     already_claimed: bool = False
     ai_stars: int = 0
+    stars_settled_debt: int = 0
+    stars_wallet_credit: int = 0
 
 
 class CategoryBoardEntryRead(BaseModel):
@@ -126,6 +128,8 @@ class RewardConfirmationRead(BaseModel):
     title: str
     achievement: str
     stars_amount: int
+    stars_settled_debt: int = 0
+    stars_wallet_credit: int = 0
     created_at: str | None = None
     acknowledged_at: str | None = None
 

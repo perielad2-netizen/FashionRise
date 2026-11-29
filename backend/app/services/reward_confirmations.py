@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
-from app.models.competition import RewardConfirmation
+from app.models.competition import RewardConfirmation, StarPayout
 from app.models.user import User
 from app.services.competition_awards import CATEGORY_LABELS
 
@@ -32,8 +32,8 @@ def copy_for_reason(reason: str, *, stars_amount: int) -> tuple[str, str]:
     r = (reason or "").strip()
     if r == "login_streak":
         return (
-            "Seven-day login streak",
-            "You visited FashionRise on 7 consecutive eligible days.",
+            "7-Day Streak Completed",
+            "You've earned Stars for visiting FashionRise seven eligible days in a row.",
         )
     if r.startswith("competition_"):
         category = r[len("competition_") :]
@@ -60,16 +60,39 @@ def enqueue_reward_confirmation(
     payout_key: str,
     reason: str,
     stars_amount: int,
+    stars_settled_debt: int = 0,
+    stars_wallet_credit: int | None = None,
 ) -> RewardConfirmation | None:
-    """Create an unacked confirmation once per payout_key. Idempotent."""
+    """Create an unacked confirmation only when matching StarPayout evidence exists.
+
+    Idempotent on ``payout_key``. Never creates a row without a matching payout for
+    the same user/reason/amount — so retries cannot invent celebrate-only credits.
+    """
     if not reason_is_confirmable(reason):
         return None
+    payout = db.scalar(select(StarPayout).where(StarPayout.payout_key == payout_key))
+    if payout is None:
+        return None
+    if payout.user_id != user_id:
+        return None
+    if (payout.reason or "").strip() != (reason or "").strip():
+        return None
+    if int(payout.amount) != int(stars_amount):
+        return None
+
     existing = db.scalar(
         select(RewardConfirmation).where(RewardConfirmation.payout_key == payout_key)
     )
     if existing is not None:
         return existing
-    title, achievement = copy_for_reason(reason, stars_amount=stars_amount)
+
+    settled = max(0, int(stars_settled_debt))
+    wallet = (
+        int(stars_wallet_credit)
+        if stars_wallet_credit is not None
+        else max(0, int(stars_amount) - settled)
+    )
+    title, achievement = copy_for_reason(reason, stars_amount=int(stars_amount))
     row = RewardConfirmation(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -78,6 +101,8 @@ def enqueue_reward_confirmation(
         title=title,
         achievement=achievement,
         stars_amount=int(stars_amount),
+        stars_settled_debt=settled,
+        stars_wallet_credit=wallet,
     )
     try:
         with db.begin_nested():
@@ -126,6 +151,12 @@ def confirmation_to_dict(row: RewardConfirmation) -> dict:
         "title": row.title,
         "achievement": row.achievement,
         "stars_amount": int(row.stars_amount),
+        "stars_settled_debt": int(getattr(row, "stars_settled_debt", 0) or 0),
+        "stars_wallet_credit": int(
+            getattr(row, "stars_wallet_credit", None)
+            if getattr(row, "stars_wallet_credit", None) is not None
+            else int(row.stars_amount)
+        ),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "acknowledged_at": row.acknowledged_at.isoformat() if row.acknowledged_at else None,
     }

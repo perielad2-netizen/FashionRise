@@ -3,23 +3,68 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 03:20 Asia/Jerusalem — universal reward popup (BE+FE) · streak `cycle_day` from `reward_streak` · no wallet backfill · iOS App Review waiting
+**Last updated:** 2026-11-29 03:35 Asia/Jerusalem — PR **#558** universal reward popups + seven-day streak tracker · migration **049** hardened · nginx competitions allowlist SoT · no wallet backfill · no native builds · iOS App Review / Android Alpha preserved
 
-## LIVE — Universal reward popup (2026-11-29 Asia/Jerusalem)
+## LIVE — PR #558 reward integrity + universal popups + streak tracker (2026-11-29 Asia/Jerusalem)
 
-Mandatory congratulate dialog for every social Stars credit (shared Web / PWA / Capacitor).
+PM-authorized implementation on **[#558](https://github.com/perielad2-netizen/FashionRise/pull/558)** (`cursor/web-universal-reward-popup-77c6`). No second implementation PR.
 
-| Piece | Detail |
+### Production audit (confirmed; no financial mutation)
+
+| Finding | Evidence |
 | --- | --- |
-| Persistence | Alembic **`049_reward_confirmations`** · table `reward_confirmations` (unique `payout_key`) · backfill from existing `star_payouts` (`login_streak` / `competition_*`) |
-| Enqueue | After `credit_payout_idempotent` wallet commit path · claim already-credited path also ensures a row |
-| API | `GET /competitions/rewards/confirmations/pending` · `POST .../confirmations/{id}/ack` |
-| FE host | `RewardPopupHost` in `FashionRiseAppShell` — claim queue then celebrate queue, sequential; reuses `ConfirmDialog` |
-| Streak | Auto-credit still server-side; AuthProvider fires `fr-reward-popups-refresh` when `rewarded_this_checkin` |
-| Cycle UI | Server + FE `cycle_day` use **`reward_streak`** when rewards enabled (fixes false 7/7) |
-| Out of scope | No streak/wallet backfill · no native rebuild · Apple/Google billing flags unchanged · App Review / Alpha untouched |
+| Weekly Top Designer 50★ | Credited — wallet **999347 → 999397** · payout + claim present |
+| Missing weekly/streak payouts | **None** |
+| Duplicate `payout_key` | **None** |
+| Owner streak | `current_streak=14` · `reward_streak=6` |
+| False UI 7/7 | Used visit streak / wrong `cycle_day` source — **not** a missing 10★ credit |
+| First legitimate streak 10★ | Expected **2026-11-30 UTC** if continuous eligible visits |
+| Unclaimed weekly awards | **3** totaling **120★** (obligation pending claim, not missing) |
 
-Deploy note: run alembic **049** with BE; ship FE host in same release so backfilled confirmations are visible.
+**Root cause (confirmed):** reward progress UI/API used visit streak instead of **`reward_streak`**. No compensation / backfill / activation-date change authorized.
+
+### Architecture shipped in #558
+
+| Layer | Detail |
+| --- | --- |
+| Migration **049** | `reward_confirmations` + debt split columns · **backfill `login_streak` only** (no historical weekly claim re-queue) |
+| Enqueue integrity | Requires matching `StarPayout` (user/reason/amount) · same transaction as payout+wallet credit · idempotent `payout_key` |
+| Debt accuracy | Popup stores/shows `stars_settled_debt` vs `stars_wallet_credit` (IAP refund debt policy preserved) |
+| API | `GET …/rewards/confirmations/pending` · `POST …/{uuid}/ack` (ownership + idempotent ack) |
+| FE host | `RewardPopupHost` — claim then celebrate, sequential, stale-request guards, claim survives confirmation-endpoint failure |
+| Celebrate UI | Premium ConfirmDialog body — icon, title, **+N Stars**, credit/debt notes, Awesome! |
+| Streak tracker | Replaces `Login streak x/7` with **Daily Login Streak** seven-cell tracker (checks / next / gift) · shared Web/PWA/Capacitor |
+| Check-in | AuthProvider: visibility + Capacitor resume + UTC midnight + bounded retries · refreshes tracker + popup queue |
+| Nginx SoT | `deploy/nginx-allowlists/competitions.conf.snippet` + `assert_competitions_allowlist.sh` · docs `PROPOSED-NGINX-COMPETITIONS-ALLOWLIST.md` |
+| Gates preserved | Weekly ON / launch **2026-11-15** · Streak ON / start **2026-11-17** · Apple purch/credit ON · Google purch/credit OFF · reconcile APPLY **true** / **300s** |
+| Native builds | **None** — Android VC **308** Alpha + iOS **1.0.2/206** Waiting for Review unchanged; old clients still check-in/claim; new popups await updated FE/native WebView |
+
+### Admin reward integrity monitoring (design only — not in #558 scope)
+
+Recommend a **read-only** Admin 2.0 panel separate from purchase revenue:
+
+- Weekly: earned / claimed / unclaimed · outstanding ★ obligations
+- Streak: eligible cycles vs credited payouts · **do not infer** cycles without ledger evidence
+- Confirmations: unacked queue depth · orphan detection (confirmation without payout = bug)
+- Duplicates: `payout_key` uniqueness already enforced — surface any IntegrityError rate
+- Per-user history: awards + `star_payouts` + debt settlement lines
+- Keep promotional earned Stars **out of** store revenue charts
+
+### Verification (targeted)
+
+- BE: `tests/test_reward_confirmations.py` (days 1–14, miss reset, pre-activation, disabled gate, idempotency, ownership, debt split, payout evidence)
+- FE: tracker + popup host + streak helpers + Runway board strip
+- `tsc --noEmit` clean · nginx assert on competitions snippet **PASS**
+
+### Deploy authorization (PM)
+
+Merge **#558** → alembic **049** → BE → nginx competitions allowlist apply+assert → FE deploy → health check. **Stop before new AAB/IPA.**
+
+### Exact next action
+
+1. Land/merge #558 when CI green  
+2. Production: migration 049 + nginx confirmation routes + FE  
+3. Observe owner real streak credit on **2026-11-30 UTC** (no simulated check-ins)
 
 ## LIVE — Reward integrity investigation (2026-11-29 Asia/Jerusalem) — PM REVIEW BEFORE ANY RECOVERY
 
@@ -69,24 +114,21 @@ UTC day of incident: **2026-11-29**. Streak eligibility uses **UTC calendar date
 
 Classification: weekly claim for owner = **successfully paid**. Streak 10★ = **not missing ledger credit** (ineligible until `reward_streak` hits 7). Unclaimed week awards = **outstanding obligations pending claim**, not lost Stars. No evidence of duplicate payouts.
 
-### Root cause
+### Root cause (historical — fixed in #558)
 
-1. **Server** pays streak Stars only when `reward_streak > 0` and `reward_streak % 7 == 0` (`login_streak.py`), gated by streak flags + start date. App-wide `current_streak` can include pre-activation / non-reward days.
-2. **API `cycle_day`** is computed from **`current_streak`**, not `reward_streak` (`cycle_day_from_streak(current)`).
-3. **UI** `CompetitionStrip` / `streakCycleDay()` displays that `cycle_day` → owner saw **Login streak 7/7** while `reward_streak=6` (one eligible day short). `days_until_reward` correctly tracks reward streak, but the strip does not.
-4. **No streak reward confirmation UI** — `AuthProvider` only silently `fetchMe()` when `rewarded_this_checkin`; weekly awards use `WeeklyAwardClaimDialog`. Missing dialog ≠ missing payout; here payout was never owed.
-5. Why `reward_streak=6` despite start date `2026-11-17` and `current_streak=14`: reward counter only advances on eligible days while the flag is on; gaps / late enable reset `reward_streak` while `current_streak` can continue. Continuous `last_reward_checkin_date` through **2026-11-29** with value **6** implies **six** consecutive eligible reward days ending today (≈ first continuous eligible day **2026-11-24**). `.env` mtime **2026-11-28 17:27Z** — exact historical enable instant not reconstructed without backups; **insufficient evidence** to invent earlier reward days.
+1. Server pays streak Stars only when `reward_streak % 7 == 0` (gated). Visit `current_streak` can include pre-activation days.
+2. **Previously** API/UI `cycle_day` tracked visit streak → false **7/7** at `reward_streak=6`.
+3. No streak celebrate UI (silent `fetchMe` only).
+4. `reward_streak=6` continuity implies ~**2026-11-24** first continuous eligible day — insufficient evidence to invent earlier reward days.
 
-### Proposed correction — status
+### Correction status
 
-**Do not** manually edit wallets · **do not** backdate activation · **do not** blind-backfill streak Stars · **do not** flip flags · **do not** change ranking/prize amounts · **do not** touch iOS App Review / Android Alpha / native builds.
-
-1. **UI/API correctness:** ✅ Server `cycle_day` + FE `streakCycleDay` use **`reward_streak` when `rewards_enabled`**.
-2. **Confirmation:** ✅ Universal `RewardPopupHost` + `reward_confirmations` queue (post-credit, cross-device, sequential).
-3. **Copy:** Celebrate dialog shows reward name + achievement + exact Stars; weekly claim dialog unchanged for pre-credit Receive.
-4. **Ops:** Optional admin integrity view — still open.
-5. **Recovery:** Still **no streak backfill**. First **10★** when `reward_streak` hits **7** (if continuous: **2026-11-30 UTC**).
-6. **Retests:** ✅ BE + FE coverage for enqueue/ack + reward_streak progress.
+1. ✅ `cycle_day` / tracker use **`reward_streak`**
+2. ✅ Universal post-credit popups + premium seven-day tracker
+3. ✅ Debt-aware celebrate copy
+4. ⏳ Admin integrity panel — design only (see #558 section)
+5. ✅ No streak/wallet backfill — first 10★ due **2026-11-30 UTC** if continuous
+6. ✅ Targeted BE/FE regression coverage
 
 ### Safety / out of scope this pass
 

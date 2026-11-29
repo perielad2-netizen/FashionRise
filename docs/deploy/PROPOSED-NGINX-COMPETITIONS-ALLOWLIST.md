@@ -89,6 +89,47 @@
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Authorization $http_authorization;
     }
+
+    # Post-credit celebrate queue (universal reward popups) — Web / Android / iOS
+    location = /api/v1/competitions/rewards/confirmations/pending {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location ~ "^/api/v1/competitions/rewards/confirmations/[0-9a-fA-F-]{36}/ack$" {
+        limit_except POST OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
 ```
 
 Place these **before** `location /api/ { return 403; }`.
+
+## Verify
+
+Source of truth snippet: `deploy/nginx-allowlists/competitions.conf.snippet`
+
+```bash
+deploy/nginx-allowlists/assert_competitions_allowlist.sh /etc/nginx/sites-available/fashionrise.app
+```
+
+Expected probes after apply:
+
+| Probe | Expect |
+| --- | --- |
+| `OPTIONS …/rewards/confirmations/pending` (Origin `https://localhost`) | **200** + CORS |
+| `GET …/pending` unauthenticated | **401** (reached FastAPI) |
+| `POST …/ack` wrong user | **404** / ownership deny |
+| Unknown `/api/v1/competitions/rewards/…` | **403** nginx default-deny |
+| Broad `/api/v1/competitions/` prefix | **must not** exist |

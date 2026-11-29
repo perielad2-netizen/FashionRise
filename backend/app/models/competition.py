@@ -204,6 +204,13 @@ class RewardConfirmation(Base):
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     achievement: Mapped[str] = mapped_column(String(280), nullable=False)
     stars_amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Refund-debt settlement split (authoritative at credit time).
+    stars_settled_debt: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    stars_wallet_credit: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

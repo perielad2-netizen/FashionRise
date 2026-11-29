@@ -19,46 +19,50 @@ vi.mock('@/services/galleryApi', () => ({
   fetchGalleryImageBlob: vi.fn(async () => new Blob()),
 }))
 
-vi.mock('@/services/competitionsApi', () => ({
-  fetchCompetitionStatus: vi.fn(async () => ({
-    week_start: '2026-11-15T00:00:00+00:00',
-    week_end: '2026-11-22T00:00:00+00:00',
-    week_key: '2026-11-15',
-    status: 'open',
-    days_remaining: 3,
-    seconds_remaining: 259200,
-    group_count: 1,
-    standing: null,
-    top_designs: [],
-    top_designers: [],
-    award_categories: [],
-    runway_note: 'Worldwide Runway stays global',
-    publish_note: 'Publish anytime.',
-    weekly_rewards_enabled: false,
-    weekly_rewards_launch_week_start: null,
-  })),
-  fetchCompetitionAwards: vi.fn(async () => []),
-  fetchStreakStatus: vi.fn(async () => ({
-    current_streak: 8,
-    cycle_day: 1,
-    longest_streak: 8,
-    last_checkin_date: '2026-11-16',
-    lifetime_checkins: 8,
-    days_until_reward: 5,
-    rewarded_this_checkin: false,
-    stars_awarded: 0,
-    reward_every_days: 7,
-    reward_stars: 10,
-    rewards_enabled: false,
-  })),
-  streakCycleDay: (s: { current_streak?: number; cycle_day?: number; reward_every_days?: number }) => {
-    const every = Math.max(1, s.reward_every_days || 7)
-    if (typeof s.cycle_day === 'number' && s.cycle_day > 0) return Math.min(every, s.cycle_day)
-    const raw = Math.max(0, s.current_streak || 0)
-    if (raw <= 0) return 0
-    return ((raw - 1) % every) + 1
-  },
-  fetchCategoryBoard: (...args: unknown[]) => fetchCategoryBoard(...args),
+vi.mock('@/services/competitionsApi', async () => {
+  const actual = await vi.importActual<typeof import('@/services/competitionsApi')>(
+    '@/services/competitionsApi',
+  )
+  return {
+    ...actual,
+    fetchCompetitionStatus: vi.fn(async () => ({
+      week_start: '2026-11-15T00:00:00+00:00',
+      week_end: '2026-11-22T00:00:00+00:00',
+      week_key: '2026-11-15',
+      status: 'open',
+      days_remaining: 3,
+      seconds_remaining: 259200,
+      group_count: 1,
+      standing: null,
+      top_designs: [],
+      top_designers: [],
+      award_categories: [],
+      runway_note: 'Worldwide Runway stays global',
+      publish_note: 'Publish anytime.',
+      weekly_rewards_enabled: false,
+      weekly_rewards_launch_week_start: null,
+    })),
+    fetchCompetitionAwards: vi.fn(async () => []),
+    fetchStreakStatus: vi.fn(async () => ({
+      current_streak: 8,
+      cycle_day: 1,
+      longest_streak: 8,
+      last_checkin_date: '2026-11-16',
+      lifetime_checkins: 8,
+      days_until_reward: 5,
+      rewarded_this_checkin: false,
+      stars_awarded: 0,
+      reward_every_days: 7,
+      reward_stars: 10,
+      rewards_enabled: true,
+      reward_streak: 1,
+    })),
+    fetchCategoryBoard: (...args: unknown[]) => fetchCategoryBoard(...args),
+  }
+})
+
+vi.mock('@/lib/useAppIsActive', () => ({
+  useAppIsActive: () => true,
 }))
 
 vi.mock('@/services/auth/AuthProvider', () => ({
@@ -155,7 +159,8 @@ describe('RunwayBoardScreen', () => {
     expect(screen.queryByText('Group 1')).not.toBeInTheDocument()
     expect(screen.queryByText(/Week of/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/left$/i)).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Login streak')).toHaveTextContent('Login streak 1/7')
+    expect(await screen.findByLabelText('Daily Login Streak')).toBeInTheDocument()
+    expect(screen.getByTestId('streak-reward-badge')).toHaveTextContent(/Earn 10 Stars/i)
     expect(screen.getByRole('heading', { level: 2, name: 'Top Designer' })).toBeInTheDocument()
     expect(screen.getByLabelText('Top Designer top three')).toBeInTheDocument()
   })

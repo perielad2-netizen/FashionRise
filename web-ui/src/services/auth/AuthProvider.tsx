@@ -37,7 +37,13 @@ import {
   setNotificationNavigationReady,
 } from '@/services/native/notificationNavigation'
 import { isNativeShell, nativePlatform } from '@/services/native/platform'
-import { notifyRewardPopupsRefresh, postStreakCheckIn } from '@/services/competitionsApi'
+import {
+  notifyRewardPopupsRefresh,
+  notifyStreakStatusRefresh,
+  postStreakCheckIn,
+} from '@/services/competitionsApi'
+import { App } from '@capacitor/app'
+import { isNativeShell } from '@/services/native/platform'
 
 type AuthState = {
   user: User | null
@@ -203,30 +209,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Daily login streak: authenticated foreground app visit (UTC calendar day).
   // Server is idempotent; client skips repeat calls for the same UTC day.
+  // Covers web visibility, Capacitor resume, and midnight UTC while open.
   // Not tied to token refresh or FashionRise navigation.
   useEffect(() => {
     if (!user?.id || bootstrapping) return
     let cancelled = false
-    const lastDayKey = `fr_streak_day_${user.id}`
+    const uid = user.id
+    const lastDayKey = `fr_streak_day_${uid}`
+    let inFlight = false
+    let failures = 0
+    const MAX_FAILURES = 3
 
     const utcToday = () => new Date().toISOString().slice(0, 10)
 
-    const maybeCheckIn = () => {
-      if (cancelled || document.visibilityState !== 'visible') return
+    const maybeCheckIn = (force = false) => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      if (inFlight) return
       const today = utcToday()
-      try {
-        if (sessionStorage.getItem(lastDayKey) === today) return
-      } catch {
-        /* sessionStorage may be unavailable — still attempt once */
+      if (!force) {
+        try {
+          if (sessionStorage.getItem(lastDayKey) === today) return
+        } catch {
+          /* sessionStorage may be unavailable — still attempt once */
+        }
       }
+      inFlight = true
       void postStreakCheckIn()
         .then((status) => {
           if (cancelled) return
+          failures = 0
           try {
             sessionStorage.setItem(lastDayKey, status.last_checkin_date || today)
           } catch {
             /* ignore */
           }
+          notifyStreakStatusRefresh()
           if (status.rewarded_this_checkin) {
             notifyRewardPopupsRefresh()
             void fetchMe()
@@ -239,7 +256,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         })
         .catch(() => {
-          /* streak is best-effort */
+          failures += 1
+          if (!cancelled && failures < MAX_FAILURES) {
+            window.setTimeout(() => maybeCheckIn(true), 1500 * failures)
+          }
+        })
+        .finally(() => {
+          inFlight = false
         })
     }
 
@@ -249,9 +272,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (document.visibilityState === 'visible') maybeCheckIn()
     }
     document.addEventListener('visibilitychange', onVisibility)
+
+    let removeNative: (() => void) | undefined
+    if (isNativeShell()) {
+      void App.addListener('appStateChange', ({ isActive }) => {
+        if (cancelled || !isActive) return
+        maybeCheckIn()
+      }).then((handle) => {
+        if (cancelled) {
+          void handle.remove()
+          return
+        }
+        removeNative = () => {
+          void handle.remove()
+        }
+      })
+    }
+
+    let lastDay = utcToday()
+    const midnightTimer = window.setInterval(() => {
+      if (cancelled) return
+      const today = utcToday()
+      if (today !== lastDay) {
+        lastDay = today
+        maybeCheckIn(true)
+      }
+    }, 30_000)
+
     return () => {
       cancelled = true
       document.removeEventListener('visibilitychange', onVisibility)
+      removeNative?.()
+      window.clearInterval(midnightTimer)
     }
   }, [user?.id, bootstrapping])
 

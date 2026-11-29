@@ -25,6 +25,10 @@ vi.mock('@/services/auth/AuthProvider', () => ({
   }),
 }))
 
+vi.mock('@/lib/useAppIsActive', () => ({
+  useAppIsActive: () => true,
+}))
+
 describe('WeeklyAwardClaimDialog / RewardPopupHost', () => {
   beforeEach(() => {
     fetchPendingAwardClaims.mockReset()
@@ -32,56 +36,56 @@ describe('WeeklyAwardClaimDialog / RewardPopupHost', () => {
     claimCompetitionAward.mockReset()
     acknowledgeRewardConfirmation.mockReset()
     refreshUser.mockReset()
-    fetchPendingRewardConfirmations.mockResolvedValue([])
   })
 
   it('shows a one-time confirm and claims Stars on Receive', async () => {
-    fetchPendingAwardClaims.mockResolvedValue([
-      {
+    let claimed = false
+    fetchPendingAwardClaims.mockImplementation(async () =>
+      claimed
+        ? []
+        : [
+            {
+              id: 'award-1',
+              category: 'top_designer',
+              label: 'Top Designer',
+              stars_amount: 50,
+              week_start: '2026-11-15T00:00:00+00:00',
+              week_label: 'Week of 2026-11-15',
+            },
+          ],
+    )
+    fetchPendingRewardConfirmations.mockImplementation(async () =>
+      claimed
+        ? [
+            {
+              id: 'conf-1',
+              payout_key: 'competition:2026-11-15:g0:top_designer',
+              reason: 'competition_top_designer',
+              title: 'Top Designer',
+              achievement: 'You earned the weekly Top Designer award.',
+              stars_amount: 50,
+              stars_settled_debt: 0,
+              stars_wallet_credit: 50,
+            },
+          ]
+        : [],
+    )
+    claimCompetitionAward.mockImplementation(async () => {
+      claimed = true
+      return {
         id: 'award-1',
         category: 'top_designer',
         label: 'Top Designer',
         stars_amount: 50,
         week_start: '2026-11-15T00:00:00+00:00',
-        week_label: 'Week of 2026-11-15',
-      },
-    ])
-    claimCompetitionAward.mockResolvedValue({
-      id: 'award-1',
-      category: 'top_designer',
-      label: 'Top Designer',
-      stars_amount: 50,
-      week_start: '2026-11-15T00:00:00+00:00',
-      claimed_at: '2026-11-23T00:00:00+00:00',
-      newly_credited: true,
-      already_claimed: false,
-      ai_stars: 150,
+        claimed_at: '2026-11-23T00:00:00+00:00',
+        newly_credited: true,
+        already_claimed: false,
+        ai_stars: 150,
+        stars_settled_debt: 0,
+        stars_wallet_credit: 50,
+      }
     })
-    // After claim, host refreshes — celebrate row appears from server queue.
-    fetchPendingAwardClaims
-      .mockResolvedValueOnce([
-        {
-          id: 'award-1',
-          category: 'top_designer',
-          label: 'Top Designer',
-          stars_amount: 50,
-          week_start: '2026-11-15T00:00:00+00:00',
-          week_label: 'Week of 2026-11-15',
-        },
-      ])
-      .mockResolvedValue([])
-    fetchPendingRewardConfirmations
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([
-        {
-          id: 'conf-1',
-          payout_key: 'competition:2026-11-15:g0:top_designer',
-          reason: 'competition_top_designer',
-          title: 'Top Designer',
-          achievement: 'You earned the weekly Top Designer award.',
-          stars_amount: 50,
-        },
-      ])
 
     const { WeeklyAwardClaimDialog } = await import('./WeeklyAwardClaimDialog')
     render(<WeeklyAwardClaimDialog />)
@@ -104,9 +108,11 @@ describe('WeeklyAwardClaimDialog / RewardPopupHost', () => {
         id: 'conf-streak',
         payout_key: 'streak:u1:2026-11-30:cycle1',
         reason: 'login_streak',
-        title: 'Seven-day login streak',
+        title: '7-Day Streak Completed',
         achievement: 'You visited FashionRise on 7 consecutive eligible days.',
         stars_amount: 10,
+        stars_settled_debt: 0,
+        stars_wallet_credit: 10,
       },
     ])
     acknowledgeRewardConfirmation.mockResolvedValue({
@@ -119,11 +125,9 @@ describe('WeeklyAwardClaimDialog / RewardPopupHost', () => {
     render(<RewardPopupHost />)
 
     expect(await screen.findByRole('heading', { name: /Congratulations!/i })).toBeTruthy()
-    expect(screen.getByTestId('reward-celebration-body')).toHaveTextContent(
-      /Seven-day login streak/i,
-    )
-    expect(screen.getByTestId('reward-celebration-body')).toHaveTextContent(/10 Stars/i)
-    fireEvent.click(screen.getByRole('button', { name: /Awesome/i }))
+    expect(screen.getByTestId('reward-celebration-body')).toHaveTextContent(/Streak/i)
+    expect(screen.getByTestId('reward-stars-amount')).toHaveTextContent(/\+10 Stars/)
+    fireEvent.click(screen.getByRole('button', { name: /Awesome!/i }))
     await waitFor(() =>
       expect(acknowledgeRewardConfirmation).toHaveBeenCalledWith('conf-streak'),
     )
@@ -131,6 +135,27 @@ describe('WeeklyAwardClaimDialog / RewardPopupHost', () => {
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: /Congratulations!/i })).toBeNull(),
     )
+  })
+
+  it('keeps weekly claim usable when confirmation loading fails', async () => {
+    fetchPendingAwardClaims.mockResolvedValue([
+      {
+        id: 'award-2',
+        category: 'top_supporter',
+        label: 'Top Supporter',
+        stars_amount: 20,
+        week_start: '2026-11-15T00:00:00+00:00',
+        week_label: 'Week of 2026-11-15',
+      },
+    ])
+    fetchPendingRewardConfirmations.mockRejectedValue(new Error('confirmations down'))
+
+    const { RewardPopupHost } = await import('./RewardPopupHost')
+    render(<RewardPopupHost />)
+    expect(
+      await screen.findByRole('heading', { name: /You won a weekly award/i }),
+    ).toBeTruthy()
+    expect(screen.getByTestId('weekly-award-claim-body')).toHaveTextContent(/Top Supporter/i)
   })
 
   it('renders nothing when there are no pending awards or confirmations', async () => {
