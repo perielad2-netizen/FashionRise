@@ -3,7 +3,78 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-28 22:41 Asia/Jerusalem — iOS **1.0.2/206** App Review **Waiting for Review** · Android Alpha **VC 308** (12 testers / ~Dec 11) · physical accept **ALL PASS** · docs only
+**Last updated:** 2026-11-29 03:15 Asia/Jerusalem — reward integrity audit (**read-only**) · weekly **50 paid** · streak **UI mismatch** (no missing streak ledger credit yet) · iOS App Review waiting · no wallet mutation
+
+## LIVE — Reward integrity investigation (2026-11-29 Asia/Jerusalem) — PM REVIEW BEFORE ANY RECOVERY
+
+Owner report (~**03:07** Asia/Jerusalem): weekly **50★** dialog + perceived **7-day streak** without **10★** streak credit.
+
+### Effective production gates (Settings / `.env`)
+
+| Flag | Live value |
+| --- | --- |
+| `FASHIONRISE_WEEKLY_REWARDS_ENABLED` | **true** |
+| `FASHIONRISE_WEEKLY_REWARDS_LAUNCH_WEEK_START` | **`2026-11-15`** (Sunday UTC launch boundary) |
+| `FASHIONRISE_STREAK_REWARDS_ENABLED` | **true** |
+| `FASHIONRISE_STREAK_REWARDS_START_DATE` | **`2026-11-17`** |
+| Apple purchasing/credit | **true / true** (preserved) |
+| Google purchasing/credit | **false / false** |
+| Google reconcile APPLY / interval | **true / 300** |
+
+UTC day of incident: **2026-11-29**. Streak eligibility uses **UTC calendar date** (Israel 03:07 = **01:07 UTC** — same UTC day).
+
+### Affected owner account (from award + check-in records)
+
+| Field | Value |
+| --- | --- |
+| Account | **`perielad2@gmail.com`** / `PeriShilat` · `54880c4a-1ef1-42c7-aebe-e1afd42e9aef` · `OWNER` |
+| Weekly award | Week **`2026-11-22`** · category **`top_designer`** · **50★** · key `competition:2026-11-22:g0:top_designer` |
+| Claimed | **Yes** — `claimed_at` **2026-11-29 01:05:10Z** (~03:05 Asia/Jerusalem) |
+| Payout | **Yes** — `star_payouts` row + journal `ai_stars_credited amount=50 settle_debt=0 remaining=999397 debt=0 reason=competition_top_designer` |
+| Wallet | `ai_stars=999397` · `ai_stars_iap_debt=0` (pre-claim implied **999347** +50) |
+| Streak row | `current_streak=14` · `reward_streak=6` · `last_checkin_date=2026-11-29` · `last_reward_checkin_date=2026-11-29` · `lifetime_checkins=14` |
+| Streak check-in API | `POST /competitions/streak/check-in` **200** at **01:05:06Z** (same session as claim) |
+| 10★ streak payout | **Does not exist** (and **not yet due** — see root cause) |
+
+### Fleet integrity (read-only)
+
+| Check | Result |
+| --- | --- |
+| `login_streak` rows in `star_payouts` | **0** (no user has ever been paid a streak cycle) |
+| Users with `reward_streak >= 7` | **0** |
+| Max `reward_streak` | **6** (`perielad2`) · then **5** (`perielad`, `yanivprbk`) |
+| Claimed weekly awards without payout | **0** |
+| Orphan competition payouts | **0** |
+| Duplicate `payout_key` | **0** |
+| Unclaimed weekly awards (week 2026-11-22) | **3** — `yanivprbk` top_design 50 · `perielad` community_champion 50 · `fashionriseapp` top_supporter 20 (**unclaimed ≠ missing**) |
+| Potential missing streak ★ from `floor(reward_streak/7)` | **0** |
+| Misleading UI (shows cycle day 7 while reward cycle ≠ 7) | **`perielad2` only** — UI day **7** from `current_streak=14`, reward day **6** |
+| Day-level check-in history table | **None** — do **not** fabricate missed days; cannot prove absolute calendars before `last_*` columns |
+
+Classification: weekly claim for owner = **successfully paid**. Streak 10★ = **not missing ledger credit** (ineligible until `reward_streak` hits 7). Unclaimed week awards = **outstanding obligations pending claim**, not lost Stars. No evidence of duplicate payouts.
+
+### Root cause
+
+1. **Server** pays streak Stars only when `reward_streak > 0` and `reward_streak % 7 == 0` (`login_streak.py`), gated by streak flags + start date. App-wide `current_streak` can include pre-activation / non-reward days.
+2. **API `cycle_day`** is computed from **`current_streak`**, not `reward_streak` (`cycle_day_from_streak(current)`).
+3. **UI** `CompetitionStrip` / `streakCycleDay()` displays that `cycle_day` → owner saw **Login streak 7/7** while `reward_streak=6` (one eligible day short). `days_until_reward` correctly tracks reward streak, but the strip does not.
+4. **No streak reward confirmation UI** — `AuthProvider` only silently `fetchMe()` when `rewarded_this_checkin`; weekly awards use `WeeklyAwardClaimDialog`. Missing dialog ≠ missing payout; here payout was never owed.
+5. Why `reward_streak=6` despite start date `2026-11-17` and `current_streak=14`: reward counter only advances on eligible days while the flag is on; gaps / late enable reset `reward_streak` while `current_streak` can continue. Continuous `last_reward_checkin_date` through **2026-11-29** with value **6** implies **six** consecutive eligible reward days ending today (≈ first continuous eligible day **2026-11-24**). `.env` mtime **2026-11-28 17:27Z** — exact historical enable instant not reconstructed without backups; **insufficient evidence** to invent earlier reward days.
+
+### Proposed correction (PM approve before code / any credit)
+
+**Do not** manually edit wallets · **do not** backdate activation · **do not** blind-backfill streak Stars · **do not** flip flags · **do not** change ranking/prize amounts · **do not** touch iOS App Review / Android Alpha / native builds.
+
+1. **UI/API correctness:** Server `cycle_day` (and FE fallback) must use **`reward_streak` when `rewards_enabled`**, else 0 / hide reward progress. Keep `current_streak` as separate “visit streak” if product wants both labels.
+2. **Confirmation:** On `rewarded_this_checkin && stars_awarded > 0`, show a committed-credit confirmation (toast/dialog) after `star_payouts` success + refreshed wallet — independent of weekly claim dialog.
+3. **Copy:** Make weekly vs streak rewards clearly independent in UI.
+4. **Ops:** Optional admin/read-only reward integrity view (claimed vs paid weekly; `reward_streak` vs streak payouts; unclaimed awards). Current admin financial dashboard does **not** expose these tables.
+5. **Recovery:** With current ledger, **no streak backfill is justified**. Owner should receive first **10★** on the next consecutive eligible UTC day when `reward_streak` reaches **7** (if continuous: **2026-11-30 UTC**). Unclaimed week-2026-11-22 awards remain claimable by winners — not agent credits.
+6. **Retests:** Concurrent devices / retries already guarded by `payout_key` uniqueness + row locks; add FE tests that progress uses `reward_streak`.
+
+### Safety / out of scope this pass
+
+Read-only investigation + docs only. No deployments. iOS **1.0.2/206** remains **Waiting for Review**. Android **VC 308** Alpha unchanged.
 
 ## LIVE — iOS App Review submitted (2026-11-28 Asia/Jerusalem)
 
