@@ -113,16 +113,7 @@ export function AiSpendConfirmDialog({
       <p className={styles.costRow}>
         <Star size={16} aria-hidden className={styles.star} />
         <span>
-          This uses <strong>−{cost} Stars</strong>
-          {unlimited ? (
-            <> (unlimited Stars).</>
-          ) : balance != null ? (
-            <>
-              . Balance: <strong>{balance}</strong>.
-            </>
-          ) : (
-            <>.</>
-          )}
+          This uses <strong>−{cost} Stars</strong>.
         </span>
       </p>
       {!canAfford ? (
