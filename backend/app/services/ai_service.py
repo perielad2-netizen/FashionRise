@@ -92,35 +92,39 @@ def _operation_ids_for_cancel(job: AIJob) -> list[str]:
     return out
 
 
+def _result_data_stars_debited(result: Any) -> bool:
+    return bool(isinstance(result, dict) and result.get("stars_debited") is True)
+
+
 def _magic_operation_already_charged(
     db: Session, user_id: uuid.UUID, operation_id: str
 ) -> bool:
-    """True when Stars were already taken for a successful job in this Magic op."""
+    """True when Stars were already taken for a successful job in this Magic op.
+
+    Uses column-only SELECTs so we never overwrite the caller's in-memory AIJob
+    (autoflush is False; populate_existing would pull stale ``running`` rows).
+    """
     op = (operation_id or "").strip()
     if not op:
         return False
-    rows = (
-        db.query(AIJob)
-        .filter(
+    magic_results = db.scalars(
+        select(AIJob.result_data).where(
             AIJob.user_id == user_id,
             AIJob.job_type.in_(("sketch_polish", "personal_try_on")),
             AIJob.input_data["magic_operation_id"].astext == op,
         )
-        .all()
-    )
-    if any(_job_result_stars_debited(row) for row in rows):
+    ).all()
+    if any(_result_data_stars_debited(row) for row in magic_results):
         return True
     # Smart Try On (OpenAI → FASHN Max) stores the op under smart_pipeline.
-    smart_rows = (
-        db.query(AIJob)
-        .filter(
+    smart_results = db.scalars(
+        select(AIJob.result_data).where(
             AIJob.user_id == user_id,
             AIJob.job_type == "personal_try_on",
             AIJob.input_data["smart_pipeline"]["smart_operation_id"].astext == op,
         )
-        .all()
-    )
-    return any(_job_result_stars_debited(row) for row in smart_rows)
+    ).all()
+    return any(_result_data_stars_debited(row) for row in smart_results)
 
 
 def _smart_operation_id_from_input(input_data: dict[str, Any] | None) -> str:
@@ -154,41 +158,62 @@ def _assert_magic_spend_if_needed(
     ai_stars.assert_can_spend_magic(db, user)
 
 
-def _dual_polish_fully_succeeded(db: Session, user_id: uuid.UUID, operation_id: str) -> bool:
+def _dual_polish_fully_succeeded(
+    db: Session,
+    user_id: uuid.UUID,
+    operation_id: str,
+    *,
+    in_memory_job: AIJob | None = None,
+) -> bool:
     """True when every side of a Magic operation has a completed look.
 
     Linked Front/Back must both complete before Stars debit. In-flight or failed
     siblings block the charge so a partial dual never bills the wallet.
+
+    Column-only reads keep the identity map intact. ``in_memory_job`` supplies the
+    caller's unflushed completed status when autoflush is False.
     """
     op = (operation_id or "").strip()
     if not op:
         return True
-    rows = (
-        db.query(AIJob)
-        .filter(
+    rows = db.execute(
+        select(AIJob.id, AIJob.status, AIJob.input_data).where(
             AIJob.user_id == user_id,
             AIJob.job_type == "sketch_polish",
             AIJob.input_data["magic_operation_id"].astext == op,
         )
-        .all()
-    )
+    ).all()
     if not rows:
         return False
-    linked = any(
-        _is_linked_dual_attempt(row.input_data if isinstance(row.input_data, dict) else {})
-        for row in rows
+
+    mem_id = in_memory_job.id if in_memory_job is not None else None
+    mem_status = in_memory_job.status if in_memory_job is not None else None
+    mem_input = (
+        in_memory_job.input_data
+        if in_memory_job is not None and isinstance(in_memory_job.input_data, dict)
+        else None
     )
+
+    normalized: list[tuple[Any, str, dict]] = []
+    for row_id, status, input_data in rows:
+        if mem_id is not None and row_id == mem_id:
+            status = mem_status or status
+            if mem_input is not None:
+                input_data = mem_input
+        data = input_data if isinstance(input_data, dict) else {}
+        normalized.append((row_id, str(status or ""), data))
+
+    linked = any(_is_linked_dual_attempt(data) for _, _, data in normalized)
     if not linked:
-        return all(row.status == "completed" for row in rows)
+        return all(status == "completed" for _, status, _ in normalized)
 
     completed_sides: set[str] = set()
-    for row in rows:
-        data = row.input_data if isinstance(row.input_data, dict) else {}
+    for _, status, data in normalized:
         side = data.get("studio_side")
         side_s = side.strip() if isinstance(side, str) else ""
-        if row.status in {"queued", "running"}:
+        if status in {"queued", "running", "claimed"}:
             return False
-        if row.status == "completed" and side_s in STUDIO_SIDES:
+        if status == "completed" and side_s in STUDIO_SIDES:
             completed_sides.add(side_s)
     return "front" in completed_sides and "back" in completed_sides
 
@@ -249,6 +274,15 @@ def _feature_for_ai_job(job: AIJob) -> str:
     return "magic"
 
 
+def _align_job_cancelled_no_debit(job: AIJob) -> None:
+    """Mark in-memory job cancelled so worker commit cannot resurrect ``completed``."""
+    data = dict(job.input_data) if isinstance(job.input_data, dict) else {}
+    data["cancel_requested"] = True
+    job.input_data = data
+    job.status = "failed"
+    job.error_message = job.error_message or "Cancelled by owner."
+
+
 def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     """Charge Stars only after the full user-visible AI flow succeeds.
 
@@ -274,13 +308,13 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         return
     # Re-read cancel flag after provider work — cancel is owner abandon, no charge.
     # Avoid db.refresh(job): it would wipe in-memory completed result_data.
+    # Must flip status to failed so the worker commit cannot overwrite cancel.
     fresh_input = db.scalar(select(AIJob.input_data).where(AIJob.id == job.id))
     if isinstance(fresh_input, dict) and fresh_input.get("cancel_requested") is True:
-        data = dict(job.input_data) if isinstance(job.input_data, dict) else {}
-        data["cancel_requested"] = True
-        job.input_data = data
+        _align_job_cancelled_no_debit(job)
         return
     if _job_cancel_requested(job):
+        _align_job_cancelled_no_debit(job)
         return
 
     # Social Fitting Room: credit the published look's designer (+2) when another
@@ -302,14 +336,34 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     else:
         op_str = _smart_operation_id_from_input(input_data)
 
+    # Lock order (must match cancel_ai_job): advisory → (job column re-read) → user.
+    # Do NOT db.refresh(job) or FOR UPDATE the full AIJob here — that would wipe
+    # pending in-memory result_data the worker still holds before commit.
+    # Do NOT flush() before cancel checks — that would write in-memory ``completed``
+    # over a cancel that already committed ``failed`` in another transaction.
     db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _dual_magic_lock_key(user.id)})
 
-    # Another cancel may have landed while we waited for the lock.
+    # Column-only SELECTs (autoflush=False) see other sessions' committed cancel
+    # without clobbering this worker's unflushed completed result_data.
+    fresh_status = db.scalar(select(AIJob.status).where(AIJob.id == job.id))
     fresh_input = db.scalar(select(AIJob.input_data).where(AIJob.id == job.id))
-    if isinstance(fresh_input, dict) and fresh_input.get("cancel_requested") is True:
-        data = dict(job.input_data) if isinstance(job.input_data, dict) else {}
-        data["cancel_requested"] = True
-        job.input_data = data
+    cancel_flag = (
+        isinstance(fresh_input, dict) and fresh_input.get("cancel_requested") is True
+    )
+    cancel_won = cancel_flag or fresh_status == "failed"
+    if cancel_won:
+        _align_job_cancelled_no_debit(job)
+        return
+    if job.status != "completed":
+        return
+
+    # Refresh User from DB so unlimited / balance checks are not identity-map stale.
+    user = db.scalar(
+        select(User)
+        .where(User.id == job.user_id)
+        .execution_options(populate_existing=True)
+    )
+    if user is None:
         return
 
     if op_str and _magic_operation_already_charged(db, user.id, op_str):
@@ -317,7 +371,9 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         return
 
     if job.job_type == "sketch_polish" and op_str:
-        if not _dual_polish_fully_succeeded(db, user.id, op_str):
+        if not _dual_polish_fully_succeeded(
+            db, user.id, op_str, in_memory_job=job
+        ):
             return
 
     feature = _feature_for_ai_job(job)
@@ -329,15 +385,15 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
                 db.query(AIJob)
                 .filter(
                     AIJob.user_id == user.id,
+                    AIJob.id != job.id,
                     AIJob.job_type == "sketch_polish",
                     AIJob.input_data["magic_operation_id"].astext == op_str,
                     AIJob.status == "completed",
                 )
+                .execution_options(populate_existing=True)
                 .all()
             )
             for sibling in siblings:
-                if sibling.id == job.id:
-                    continue
                 _mark_job_stars_debited(
                     sibling, charged_amount=0, charge_evidence="sibling_marker"
                 )
@@ -351,6 +407,7 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     except ForbiddenError:
         # AI already produced the look; rare race if Stars were spent elsewhere
         # between enqueue assert and completion. Deliver the look; do not fail.
+        # P4: concurrent-spend / insufficient-balance delivery risk remains here.
         return
 
     _mark_job_stars_debited(job, charged_amount=cost, charge_evidence="debited")
@@ -359,15 +416,15 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
             db.query(AIJob)
             .filter(
                 AIJob.user_id == user.id,
+                AIJob.id != job.id,
                 AIJob.job_type == "sketch_polish",
                 AIJob.input_data["magic_operation_id"].astext == op_str,
                 AIJob.status == "completed",
             )
+            .execution_options(populate_existing=True)
             .all()
         )
         for sibling in siblings:
-            if sibling.id == job.id:
-                continue
             _mark_job_stars_debited(
                 sibling, charged_amount=0, charge_evidence="sibling_marker"
             )
@@ -389,15 +446,23 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
     """
     job = get_job(db, user, job_id)
     # Serialize with debit settle on the same owner-scoped advisory lock.
+    # Lock order (must match debit_magic_stars_on_success): advisory → job → user.
     db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _dual_magic_lock_key(user.id)})
-    # Re-read authoritative rows under lock (identity map may be stale).
+    # Re-read authoritative rows under lock. populate_existing forces a fresh DB
+    # load even when the User/AIJob already sit in this session's identity map.
     job = (
         db.query(AIJob)
         .filter(AIJob.id == job.id, AIJob.user_id == user.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
         .one()
     )
-    locked_user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked_user = db.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if locked_user is None:
         raise ForbiddenError("Account not found")
 
@@ -412,6 +477,7 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
                 AIJob.input_data["magic_operation_id"].astext == op,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
             .all()
         )
         by_smart = (
@@ -423,6 +489,7 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
                 AIJob.input_data["smart_pipeline"]["smart_operation_id"].astext == op,
             )
             .with_for_update()
+            .execution_options(populate_existing=True)
             .all()
         )
         targets.extend(by_magic)

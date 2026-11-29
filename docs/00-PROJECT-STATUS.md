@@ -3,13 +3,66 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 04:25 Asia/Jerusalem — **P1 Stars cancel-refund hotfix** (BE+FE) · deploy BE→FE→orphan worker · #558 / #560 preserved
+**Last updated:** 2026-11-29 04:45 Asia/Jerusalem — **P1 Stars cancel-refund final hardening** · ORM freshness + independent-session concurrency · #559/#560/#562 reconciled · #561 untouched
 
-## P1 — Stars cancel-after-complete hotfix (2026-11-29 Asia/Jerusalem) — LIVE TARGET
+## P1 — Stars cancel-refund final hardening (2026-11-29 Asia/Jerusalem) — ENGINEERING CHECKPOINT
 
-PM accepted #560 investigation. Focused implementation on `cursor/web-stars-cancel-refund-hotfix-77c6`.
+PM accepted deployed cancel-after-success protection (#562 / `fa42267e`). This turn hardens the same rail without a new ledger/reservation architecture and without overwriting P2 Try On unify (#561 / #563).
 
-### Corrections shipped
+### Repository reconciliation
+
+| Ref | Commit | Role |
+| --- | --- | --- |
+| Production (pre-hardening) | **`fa42267e`** | Live cancel-after-complete protection (BE+FE) — **preserved** |
+| PR #562 tip (docs) | **`7d0b2528`** | Deploy evidence docs only vs `fa42267e` (no code delta) |
+| GitHub `main` | **`8bc3904a`** | Still pre-hotfix (#558) until #562 merges |
+| #560 audit | cherry-picked as `e333ad21` on hotfix branch | Historical prod evidence retained below |
+| #559 | #558 deploy-docs sibling | Do not drop; main already has #558 product code |
+| #561 / #563 | separate Try On↔Fitting Room Model B unify | **Not modified** |
+
+### Hardening changes (this tip)
+
+| Area | Change |
+| --- | --- |
+| ORM freshness | Wallet helpers (`debit_stars` / `credit_stars_split` / clawback / restore / `assert_can_spend`) use `FOR UPDATE` + `execution_options(populate_existing=True)`. |
+| Cancel locks | `cancel_ai_job`: advisory → job `FOR UPDATE` + `populate_existing` → user `FOR UPDATE` + `populate_existing` → siblings same. |
+| Debit settle | `debit_magic_stars_on_success`: same advisory first; column-only re-reads for cancel/status (no full-row refresh — preserves worker `result_data`); User `populate_existing`; dual/already-charged via column SELECTs so identity map is not clobbered. |
+| Cancel vs worker | If cancel already committed, debit aligns in-memory job to **`failed` + `cancel_requested`** so worker commit cannot resurrect `completed`. |
+| Lock order | Cancel and debit both take owner advisory **before** wallet/job row locks — no inversion. |
+| Refund evidence | Unchanged: refund only from verified `stars_charged_amount` + real charge evidence (never sibling/unlimited/legacy bare markers). |
+| P4 residual | Concurrent-spend / insufficient-balance after enqueue still delivers the look without charge (`ForbiddenError` swallowed) — **documented, not fixed** (no reservation system). |
+
+### Verification (mocked providers only)
+
+| Suite | Result |
+| --- | --- |
+| `tests/test_ai_stars.py` | **PASS** |
+| `tests/test_ai_stars_cancel_concurrency_pg.py` (new) | **PASS** — cancel-wins · completion-wins · wallet populate_existing after concurrent balance change · repeated cancel no duplicate refund · dual concurrent one charge · advisory exclusive outcome |
+| Full suite | Not run (targeted only) |
+
+### Production / merge / deploy state
+
+| Item | State |
+| --- | --- |
+| Current milestone | P1 wallet hotfix **final hardening** on `cursor/web-stars-cancel-refund-hotfix-77c6` |
+| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) |
+| Migration head | **049** (unchanged — no migration in this hardening) |
+| Safety flags | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile **on** · APPLY **true** · interval **300s** · reward boundaries unchanged · unlimited/finite overrides unchanged · APNs/FCM/Web Push/live comments unchanged · Android Alpha + Apple review undisturbed |
+| Remaining blockers | (1) Merge #562 into `main` (branch tip ahead of `8bc3904a`). (2) Owner genuine Magic −10 / Try On −10 / FR −20 acceptance — **not** waited on for this engineering checkpoint. (3) P4 concurrent-spend delivery risk. |
+| Exact next action | Merge #562 → deploy BE tip (FE unchanged if SHA-only BE) → verify health/ready/workers/alembic 049 → owner acceptance ops |
+
+### Deploy evidence — original hotfix (2026-11-29 ≈ 04:21–04:22 Asia/Jerusalem / 02:21–02:22 UTC)
+
+| Step | Evidence |
+| --- | --- |
+| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) · branch `cursor/web-stars-cancel-refund-hotfix-77c6` · code tip **`fa42267e`** |
+| BE tip | `/opt/fashionrise/src` @ **`fa42267e`** · backup `/root/fashionrise-backups/stars-cancel-hotfix-20261129T022110Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted |
+| FE tip | `/var/www/fashionrise/releases/fa42267e-stars-cancel-hotfix` · prior `8bc3904a-universal-reward-popup` · `/version.json`=`fa42267e` |
+| Orphan worker | queue idle → `systemctl stop` + `disable` `fashionrise-ai-worker.service` · `@1..3` **active** |
+| Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
+| Prod smoke | cancel on completed Fitting Room `e0b44edf-…` → status stays `completed`, Stars unchanged, `cancel_after_complete_ignored=true` (no refund) |
+
+### Corrections shipped in `fa42267e` (preserved)
 
 | Layer | Change |
 | --- | --- |
@@ -21,13 +74,13 @@ PM accepted #560 investigation. Focused implementation on `cursor/web-stars-canc
 | FE wallet | Existing `refreshUser` after billable success + token-identity stale `/me` guard preserved. |
 | Ops | Orphan `fashionrise-ai-worker.service` shares SKIP LOCKED queue with `@1..3` (no unique ownership). Drain when idle → stop/disable; keep `@1..3`. |
 
-### Tests (mocked providers; no live OpenAI/FASHN)
+### Tests at `fa42267e` (mocked providers; no live OpenAI/FASHN)
 
 `backend/tests/test_ai_stars.py` + `useStudioEditor.magicStarsRefresh.test.tsx`: Magic −10 · Try On −10 · Fitting Room −20 · close/cancel-after-complete preserves debit · legacy cancel after complete harmless · dual one charge / no double refund · unlimited no credit · legacy marker no invent-refund · cancel mid-flight no charge · finite override remains finite · FE close completed skips `cancelAiJob` · FE in-flight close still cancels. `tsc --noEmit` + prod FE build pass.
 
 ### Restrictions preserved
 
-No retro charges · no manual wallet adjust · no pricing / unlimited / reward / purchase-reconcile changes · no native builds · Apple review + Android Alpha undisturbed · #558 reward confirmations preserved.
+No retro charges · no manual wallet adjust · no pricing / unlimited / reward / purchase-reconcile changes · no native builds · Apple review + Android Alpha undisturbed · #558 reward confirmations preserved · **no durable ledger / reservation** in this P1.
 
 ### perielad2 vs fashionriseapp — cancel difference (confirmed)
 
@@ -43,21 +96,9 @@ No retro charges · no manual wallet adjust · no pricing / unlimited / reward /
 
 After BE+FE live: Magic −10 · Try On Person −10 · Fitting Room −20 · close / My Looks must **not** restore balance.
 
-### Next accounting phase (separate PR)
+### Next accounting phase (P4 / later — separate PR)
 
-Append-only `stars_wallet_transactions` ledger · concurrent-spend hardening · exact debit evidence · refund attribution · admin wallet/reward integrity monitoring — design already in §8 below; **do not** implement in this hotfix.
-
-### Deploy evidence (2026-11-29 ≈ 04:21–04:22 Asia/Jerusalem / 02:21–02:22 UTC)
-
-| Step | Evidence |
-| --- | --- |
-| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) · branch `cursor/web-stars-cancel-refund-hotfix-77c6` · tip **`fa42267e`** |
-| BE tip | `/opt/fashionrise/src` @ **`fa42267e`** · backup `/root/fashionrise-backups/stars-cancel-hotfix-20261129T022110Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted |
-| FE tip | `/var/www/fashionrise/releases/fa42267e-stars-cancel-hotfix` · prior `8bc3904a-universal-reward-popup` · `/version.json`=`fa42267e` |
-| Orphan worker | queue idle → `systemctl stop` + `disable` `fashionrise-ai-worker.service` · `@1..3` **active** · workers restarted on BE cutover |
-| Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
-| Prod smoke | cancel on completed Fitting Room `e0b44edf-…` → status stays `completed`, Stars unchanged, `cancel_after_complete_ignored=true` (no refund) |
-| Owner acceptance | Pending genuine Magic −10 / Try On −10 / Fitting Room −20 (no synthetic AI) |
+Append-only `stars_wallet_transactions` ledger · concurrent-spend / insufficient-balance reservation · exact debit evidence · refund attribution · admin wallet/reward integrity monitoring — design already in §8 below; **do not** implement in this hotfix.
 
 ---
 

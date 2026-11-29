@@ -128,6 +128,16 @@ def public_balance(user: User) -> dict[str, Any]:
     }
 
 
+def _lock_user_wallet(db: Session, user_id) -> User | None:
+    """FOR UPDATE + populate_existing so identity-map User rows are not stale."""
+    return db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def assert_can_spend(db: Session, user: User, feature: Feature | str) -> None:
     """Raise if the user cannot afford ``feature``. No-op for unlimited owners."""
     if user_has_unlimited_stars(user):
@@ -135,7 +145,7 @@ def assert_can_spend(db: Session, user: User, feature: Feature | str) -> None:
     cost = feature_cost(feature)
     if cost <= 0:
         return
-    locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
@@ -165,7 +175,7 @@ def credit_stars_split(
     if add <= 0:
         bal = int(getattr(user, "ai_stars", 0) or 0)
         return StarsCreditSplit(balance=bal, amount=0, settled_debt=0, wallet_credit=0)
-    locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
     debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
@@ -224,7 +234,7 @@ def apply_iap_clawback(
     Future credits settle debt before becoming spendable again.
     """
     need = max(0, int(stars_to_recover))
-    locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
@@ -267,7 +277,7 @@ def restore_iap_clawback(
     Never invents Stars beyond ``stars_to_restore``.
     """
     restore = max(0, int(stars_to_restore))
-    locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
@@ -309,7 +319,7 @@ def debit_stars(db: Session, user: User, feature: Feature | str) -> int:
     if cost <= 0:
         return int(getattr(user, "ai_stars", 0) or 0)
 
-    locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
