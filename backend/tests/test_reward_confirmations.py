@@ -318,4 +318,28 @@ def test_refund_debt_settlement_reflected_on_confirmation(client, db_session, mo
     assert conf.stars_amount == 10
     assert conf.stars_settled_debt == 4
     assert conf.stars_wallet_credit == 6
+    assert conf.stars_settled_debt + conf.stars_wallet_credit == conf.stars_amount
+    get_settings.cache_clear()
+
+
+def test_cycle_reward_credited_requires_payout_evidence(client, db_session, monkeypatch):
+    from app.services.login_streak import has_payout, streak_status
+
+    monkeypatch.setenv("FASHIONRISE_STREAK_REWARDS_ENABLED", "true")
+    monkeypatch.setenv("FASHIONRISE_STREAK_REWARDS_START_DATE", "2026-11-01")
+    get_settings.cache_clear()
+    register_with_invite(client, db_session, "rc_cred@example.com", "rcCred")
+    user = _user(db_session, "rc_cred@example.com", "rcCred")
+    start = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
+    day7 = start + timedelta(days=6)
+    for i in range(7):
+        status = record_daily_checkin(db_session, user, now=start + timedelta(days=i))
+    assert status.cycle_day == 7
+    assert status.rewarded_this_checkin is True
+    assert status.cycle_reward_credited is True
+    assert has_payout(db_session, f"streak:{user.id}:{day7.date().isoformat()}:cycle1")
+    # Freeze "today" to the reward day so GET-style status still sees the active cycle.
+    frozen = streak_status(db_session, user, now=day7)
+    assert frozen.cycle_day == 7
+    assert frozen.cycle_reward_credited is True
     get_settings.cache_clear()

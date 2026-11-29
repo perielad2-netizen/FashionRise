@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 03:35 Asia/Jerusalem — PR **#558** universal reward popups + seven-day streak tracker · migration **049** hardened · nginx competitions allowlist SoT · no wallet backfill · no native builds · iOS App Review / Android Alpha preserved
+**Last updated:** 2026-11-29 03:45 Asia/Jerusalem — PR **#558** PM final fixes (import dedupe · locked wallet credit split · stale queue invalidation · day-7 payout evidence · no historical weekly re-celebrate) · deploy authorized after green
 
 ## LIVE — PR #558 reward integrity + universal popups + streak tracker (2026-11-29 Asia/Jerusalem)
 

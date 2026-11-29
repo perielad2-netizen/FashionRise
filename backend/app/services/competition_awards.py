@@ -224,11 +224,9 @@ def credit_payout_idempotent(
             db.flush()
     except IntegrityError:
         return False
-    debt_before = max(0, int(getattr(user, "ai_stars_iap_debt", 0) or 0))
-    balance_before = int(getattr(user, "ai_stars", 0) or 0)
-    ai_stars.credit_stars(db, user, int(amount), reason=reason)
-    settled = max(0, debt_before - max(0, int(getattr(user, "ai_stars_iap_debt", 0) or 0)))
-    wallet_gain = max(0, int(getattr(user, "ai_stars", 0) or 0) - balance_before)
+    split = ai_stars.credit_stars_split(db, user, int(amount), reason=reason)
+    if split.settled_debt + split.wallet_credit != split.amount:
+        raise RuntimeError("Stars credit split invariant violated")
     # Universal celebrate queue — same nested transaction as payout + wallet credit.
     from app.services.reward_confirmations import enqueue_reward_confirmation
 
@@ -238,8 +236,8 @@ def credit_payout_idempotent(
         payout_key=payout_key,
         reason=reason,
         stars_amount=int(amount),
-        stars_settled_debt=settled,
-        stars_wallet_credit=wallet_gain,
+        stars_settled_debt=split.settled_debt,
+        stars_wallet_credit=split.wallet_credit,
     )
     return True
 
@@ -330,8 +328,6 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
     settled = 0
     wallet_gain = 0
     if not already_claimed:
-        debt_before = max(0, int(getattr(user, "ai_stars_iap_debt", 0) or 0))
-        balance_before = int(getattr(user, "ai_stars", 0) or 0)
         newly_credited = credit_payout_idempotent(
             db,
             user_id=user.id,
@@ -347,26 +343,18 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
         db.commit()
         db.refresh(award)
         db.refresh(user)
-        settled = max(0, debt_before - max(0, int(getattr(user, "ai_stars_iap_debt", 0) or 0)))
-        wallet_gain = max(0, int(getattr(user, "ai_stars", 0) or 0) - balance_before)
-    else:
-        # Only ensure celebrate row when matching payout evidence already exists.
-        # Do not invent confirmations for awards that never credited.
-        from app.services.reward_confirmations import enqueue_reward_confirmation
+        # Settlement figures come from the confirmation row created under locked credit.
+        from app.models.competition import RewardConfirmation
 
-        payout = db.scalar(select(StarPayout).where(StarPayout.payout_key == award.payout_key))
-        if payout is not None and payout.user_id == user.id:
-            conf = enqueue_reward_confirmation(
-                db,
-                user_id=user.id,
-                payout_key=award.payout_key,
-                reason=reason,
-                stars_amount=int(payout.amount),
-                stars_settled_debt=0,
-                stars_wallet_credit=int(payout.amount),
-            )
-            if conf is not None:
-                db.commit()
+        conf = db.scalar(
+            select(RewardConfirmation).where(RewardConfirmation.payout_key == award.payout_key)
+        )
+        if conf is not None:
+            settled = int(conf.stars_settled_debt or 0)
+            wallet_gain = int(conf.stars_wallet_credit or 0)
+    else:
+        # Already claimed via the original Receive Stars dialog — do not recreate
+        # historical celebrate rows on idempotent retries.
         db.refresh(user)
     return {
         "id": str(award.id),

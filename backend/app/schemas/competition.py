@@ -119,6 +119,8 @@ class StreakStatusRead(BaseModel):
     reward_streak: int = 0
     # 1..reward_every_days for UI (never exceeds the cycle, e.g. never 8/7).
     cycle_day: int = 0
+    # True only when a completed cycle has matching star_payouts evidence.
+    cycle_reward_credited: bool = False
 
 
 class RewardConfirmationRead(BaseModel):

@@ -65,6 +65,9 @@ export function RewardPopupHost() {
   const requestGen = useRef(0)
   const userIdRef = useRef(userId)
   const busyRef = useRef(false)
+  /** Local dismissals so stale in-flight refreshes cannot restore acked/claimed rows. */
+  const dismissedClaimsRef = useRef<Set<string>>(new Set())
+  const dismissedConfirmationsRef = useRef<Set<string>>(new Set())
   const appActive = useAppIsActive()
 
   useEffect(() => {
@@ -101,15 +104,21 @@ export function RewardPopupHost() {
     if (gen !== requestGen.current || userIdRef.current !== uid) return
 
     const claimItems: QueueItem[] = claimsOk
-      ? claims.map((award) => ({ kind: 'claim' as const, award }))
+      ? claims
+          .filter((award) => !dismissedClaimsRef.current.has(award.id))
+          .map((award) => ({ kind: 'claim' as const, award }))
       : []
     const celebrateItems: QueueItem[] = confOk
-      ? confirmations.map((confirmation) => ({ kind: 'celebrate' as const, confirmation }))
+      ? confirmations
+          .filter((confirmation) => !dismissedConfirmationsRef.current.has(confirmation.id))
+          .map((confirmation) => ({ kind: 'celebrate' as const, confirmation }))
       : []
-    // Preserve in-flight claim item if claim list refresh failed after a successful credit.
     setQueue((prev) => {
       if (!claimsOk && prev[0]?.kind === 'claim') {
-        return [...prev.filter((row) => row.kind === 'claim').slice(0, 1), ...celebrateItems]
+        const keep = prev
+          .filter((row) => row.kind === 'claim' && !dismissedClaimsRef.current.has(row.award.id))
+          .slice(0, 1)
+        return [...keep, ...celebrateItems]
       }
       return [...claimItems, ...celebrateItems]
     })
@@ -118,6 +127,8 @@ export function RewardPopupHost() {
 
   useEffect(() => {
     requestGen.current += 1
+    dismissedClaimsRef.current = new Set()
+    dismissedConfirmationsRef.current = new Set()
     setQueue([])
     setError(null)
     if (userId) void refreshQueue()
@@ -149,6 +160,9 @@ export function RewardPopupHost() {
       if (current.kind === 'claim') {
         await claimCompetitionAward(current.award.id)
         creditSucceeded = true
+        dismissedClaimsRef.current.add(current.award.id)
+        // Invalidate any in-flight pending refresh so it cannot restore this claim.
+        requestGen.current += 1
         if (userIdRef.current !== uidAtStart) return
         try {
           await refreshUser?.()
@@ -163,16 +177,23 @@ export function RewardPopupHost() {
           /* claim already committed — do not report as credit failure */
         }
       } else {
-        await acknowledgeRewardConfirmation(current.confirmation.id)
-        if (userIdRef.current !== uidAtStart) return
-        await refreshUser?.()
+        const confId = current.confirmation.id
+        await acknowledgeRewardConfirmation(confId)
+        dismissedConfirmationsRef.current.add(confId)
+        requestGen.current += 1
         if (userIdRef.current !== uidAtStart) return
         setQueue((prev) =>
           prev.filter(
-            (row) =>
-              !(row.kind === 'celebrate' && row.confirmation.id === current.confirmation.id),
+            (row) => !(row.kind === 'celebrate' && row.confirmation.id === confId),
           ),
         )
+        try {
+          await refreshUser?.()
+        } catch {
+          /* best-effort */
+        }
+        if (userIdRef.current !== uidAtStart) return
+        void refreshQueue()
       }
     } catch {
       if (userIdRef.current !== uidAtStart) return

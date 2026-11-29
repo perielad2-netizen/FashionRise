@@ -43,7 +43,6 @@ import {
   postStreakCheckIn,
 } from '@/services/competitionsApi'
 import { App } from '@capacitor/app'
-import { isNativeShell } from '@/services/native/platform'
 
 type AuthState = {
   user: User | null

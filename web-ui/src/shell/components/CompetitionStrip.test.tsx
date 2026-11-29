@@ -60,6 +60,7 @@ describe('CompetitionStrip daily login tracker', () => {
       rewards_enabled: true,
       reward_streak: 7,
       cycle_day: 7,
+      cycle_reward_credited: true,
     })
     const { CompetitionStrip } = await import('./CompetitionStrip')
     render(<CompetitionStrip />)

@@ -50,6 +50,8 @@ export type StreakStatus = {
   reward_streak?: number
   /** 1..reward_every_days progress for UI (never exceeds the cycle). */
   cycle_day?: number
+  /** True only when a completed cycle has matching star_payouts evidence. */
+  cycle_reward_credited?: boolean
 }
 
 /** Map reward-eligible days onto a 1..N cycle (never use visit-only streak when rewards are live). */
@@ -120,7 +122,10 @@ export function streakMotivationalCopy(streak: StreakStatus): string {
     return `Visit today to start your path to ${stars} Stars.`
   }
   if (done >= every) {
-    return `Reward earned — enjoy your ${stars} Stars! Come back tomorrow to start a new cycle.`
+    if (streak.cycle_reward_credited) {
+      return `Reward earned — enjoy your ${stars} Stars! Come back tomorrow to start a new cycle.`
+    }
+    return `Day ${every} complete — Stars credit is confirming. Pull to refresh if this stays.`
   }
   const left = every - done
   if (left === 1) return 'Just one more day to earn your reward!'

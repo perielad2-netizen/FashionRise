@@ -69,9 +69,26 @@ describe('streakCycleDay', () => {
     ).toMatch(/one more day/i)
     expect(
       streakMotivationalCopy(
-        streak({ rewards_enabled: true, reward_streak: 7, cycle_day: 7, reward_stars: 10 }),
+        streak({
+          rewards_enabled: true,
+          reward_streak: 7,
+          cycle_day: 7,
+          reward_stars: 10,
+          cycle_reward_credited: true,
+        }),
       ),
     ).toMatch(/Reward earned/i)
+    expect(
+      streakMotivationalCopy(
+        streak({
+          rewards_enabled: true,
+          reward_streak: 7,
+          cycle_day: 7,
+          reward_stars: 10,
+          cycle_reward_credited: false,
+        }),
+      ),
+    ).not.toMatch(/Reward earned/i)
     expect(streakMotivationalCopy(streak({ rewards_enabled: false }))).toMatch(/not active/i)
   })
 })

@@ -154,6 +154,7 @@ def get_streak(
         rewards_enabled=status.rewards_enabled,
         reward_streak=status.reward_streak,
         cycle_day=status.cycle_day,
+        cycle_reward_credited=status.cycle_reward_credited,
     )
 
 
@@ -176,4 +177,5 @@ def post_streak_checkin(
         rewards_enabled=status.rewards_enabled,
         reward_streak=status.reward_streak,
         cycle_day=status.cycle_day,
+        cycle_reward_credited=status.cycle_reward_credited,
     )
