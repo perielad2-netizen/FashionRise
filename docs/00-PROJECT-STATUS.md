@@ -47,15 +47,17 @@ After BE+FE live: Magic −10 · Try On Person −10 · Fitting Room −20 · cl
 
 Append-only `stars_wallet_transactions` ledger · concurrent-spend hardening · exact debit evidence · refund attribution · admin wallet/reward integrity monitoring — design already in §8 below; **do not** implement in this hotfix.
 
-### Deploy evidence (filled on cutover)
+### Deploy evidence (2026-11-29 ≈ 04:21–04:22 Asia/Jerusalem / 02:21–02:22 UTC)
 
 | Step | Evidence |
 | --- | --- |
-| PR | (this hotfix) |
-| BE tip | `/opt/fashionrise/src` @ hotfix SHA · `fashionrise-api` + `ai-worker@{1..3}` restarted |
-| FE tip | `/var/www/fashionrise/releases/<sha>-stars-cancel-hotfix` · `/version.json` |
-| Orphan worker | stopped + disabled · `@1..3` active · queue empty before stop |
-| Health | `/health` `/ready` ok |
+| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) · branch `cursor/web-stars-cancel-refund-hotfix-77c6` · tip **`fa42267e`** |
+| BE tip | `/opt/fashionrise/src` @ **`fa42267e`** · backup `/root/fashionrise-backups/stars-cancel-hotfix-20261129T022110Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted |
+| FE tip | `/var/www/fashionrise/releases/fa42267e-stars-cancel-hotfix` · prior `8bc3904a-universal-reward-popup` · `/version.json`=`fa42267e` |
+| Orphan worker | queue idle → `systemctl stop` + `disable` `fashionrise-ai-worker.service` · `@1..3` **active** · workers restarted on BE cutover |
+| Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
+| Prod smoke | cancel on completed Fitting Room `e0b44edf-…` → status stays `completed`, Stars unchanged, `cancel_after_complete_ignored=true` (no refund) |
+| Owner acceptance | Pending genuine Magic −10 / Try On −10 / Fitting Room −20 (no synthetic AI) |
 
 ---
 
