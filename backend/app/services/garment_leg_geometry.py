@@ -388,29 +388,11 @@ def openai_trouser_design_hints(
     *,
     sex: str | None = None,
 ) -> list[str]:
-    """Additive hints for trousers / shorts / high-slit dress. Sex flag outranks geometry."""
-    sex_n = (sex or "").strip().lower()
+    """Additive hints for trousers / shorts / high-slit dress from image-2 geometry.
 
-    # Male My Model: never emit dress/slit/one-piece gown hints for short/baggy bottoms.
-    # Charcoal-matte plates of top+baggy shorts often look like one-piece coverage and a
-    # crotch gap looks like a fashion slit (job 2a646dc6).
-    if sex_n == "male" and not geometry.looks_like_trousers:
-        short_or_baggy_hem = (
-            geometry.hem_y_frac is not None
-            and 0.45 <= float(geometry.hem_y_frac) < 0.85
-            and int(geometry.opaque_pixels) >= 800
-        )
-        leg_gap = float(geometry.two_lobe_sample_ratio) >= 0.25
-        if (
-            geometry.looks_like_high_slit_dress
-            or (short_or_baggy_hem and (leg_gap or not looks_like_one_piece_full_coverage(geometry)))
-        ):
-            return [
-                "garment type: male shorts or baggy pants as drawn — NOT a dress, skirt, gown, or slit",
-                "keep separate left and right leg openings from image 2 — do not merge into a skirt",
-                "keep the short/baggy hem length from image 2 — do not lengthen into a dress or high slit",
-                "person sex flag: male — do not feminize the outfit into a dress",
-            ]
+    Croquis sex must not dictate garment type (no anti-dress / anti-slit overrides).
+    """
+    _ = (sex or "").strip().lower()
 
     if geometry.looks_like_high_slit_dress and not geometry.looks_like_trousers:
         # Female / unset — remind the model to replace street bottoms under the dress panel.
@@ -441,15 +423,12 @@ def openai_trouser_design_hints(
                 top_frac >= 0.35
                 or not geometry.mid_body_connected
                 or geometry.has_mid_vertical_gap
-                or sex_n == "male"
             )
         ):
             return [
                 "garment type: short bottoms / shorts as drawn — not a skirt, dress, or gown",
                 "keep the short hem length from image 2 — do not lengthen into a skirt, "
                 "dress, gown, or high fashion slit",
-                "preserve the person's apparent sex and gender presentation from image 1 — "
-                "do not feminize or masculinize the outfit",
             ]
         # One-piece swimsuit / bodysuit / closed dress — coverage replacement only.
         return openai_one_piece_coverage_hints(geometry)

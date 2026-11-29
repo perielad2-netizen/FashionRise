@@ -51,6 +51,12 @@ def _enable_fitting_room(monkeypatch, *, live: bool = True):
     get_settings.cache_clear()
     monkeypatch.setenv("FITTING_ROOM_ENABLED", "true")
     monkeypatch.setenv("FITTING_ROOM_LIVE_HTTP", "true" if live else "false")
+    # FR product gates only — deliberately leave My Croquis Try On live OFF so
+    # Fitting Room cannot acquire unrelated personal Try On dependencies.
+    monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "0")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fitting-room-model-b")
     get_settings.cache_clear()
 
 
@@ -92,6 +98,10 @@ def _cleanup(monkeypatch, db_session):
     monkeypatch.delenv("FITTING_ROOM_LOOK_DIRECT_EDIT_V2_ENABLED", raising=False)
     monkeypatch.delenv("FITTING_ROOM_LOOK_IDENTITY_LOCK_ENABLED", raising=False)
     monkeypatch.delenv("FITTING_ROOM_LOOK_MATERIALIZE_ENABLED", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_ENABLED", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_SPEND_CEILING_USD", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_settings.cache_clear()
 
 
@@ -104,8 +114,6 @@ def test_model_b_flag_defaults_false():
 
 def test_model_b_prompt_includes_footwear_and_preserve_clause():
     from app.services.sunburst_try_on_prompt import (
-        MODEL_B_SUNBURST_MALE_PANTS_CLAUSE,
-        MODEL_B_SUNBURST_SEX_CLAUSE,
         MODEL_B_SUNBURST_SHORTS_CLAUSE,
         MODEL_B_SUNBURST_SKIN_TONE_CLAUSE as SKIN_TONE,
         sex_flag_design_hints,
@@ -114,9 +122,7 @@ def test_model_b_prompt_includes_footwear_and_preserve_clause():
     low = MODEL_B_SUNBURST_PROMPT.lower()
     assert "gpt-image" not in low  # prompt is garment instructions, not model id
     assert MODEL_B_SUNBURST_FOOTWEAR_CLAUSE in MODEL_B_SUNBURST_PROMPT
-    assert MODEL_B_SUNBURST_SEX_CLAUSE in MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_SHORTS_CLAUSE in MODEL_B_SUNBURST_PROMPT
-    assert MODEL_B_SUNBURST_MALE_PANTS_CLAUSE in MODEL_B_SUNBURST_PROMPT
     assert SKIN_TONE in MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_SKIN_TONE_CLAUSE == SKIN_TONE
     assert "skin tone" in low or "skin color" in low
@@ -124,17 +130,11 @@ def test_model_b_prompt_includes_footwear_and_preserve_clause():
     assert "replace the person's existing footwear" in low
     assert "if no footwear is shown in the design, preserve the original shoes" in low
     assert "preserve the person's original face" in low
-    assert "person sex flag" in low
-    assert "outranks silhouette" in low or "priority" in low
-    assert "shorts" in low and "skirt" in low
-    assert "cleavage" in low
+    # Proven Fitting Room v5 body (golden e0b44edf). Legacy Try On appendages stay empty.
     assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v5"
-    male = " ".join(sex_flag_design_hints("male")).lower()
-    assert "person sex flag: male" in male
-    assert "never a skirt" in male or "never a skirt" in male.replace("—", " ")
-    assert "cleavage" in male
-    female = " ".join(sex_flag_design_hints("female")).lower()
-    assert "person sex flag: female" in female
+    assert "shorts" in low and "skirt" in low
+    assert sex_flag_design_hints("male") == []
+    assert sex_flag_design_hints("female") == []
 
 
 def test_model_b_shared_helper_person_then_design_one_call(monkeypatch):

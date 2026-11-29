@@ -177,19 +177,19 @@ def test_try_on_prompt_matches_fitting_room_model_b_sunburst():
 
     V2.8 / V3 remain archive-only. V3 swimwear wording must never be activated
     (moderation_blocked on ordinary outfits — job 461c9419…).
+    Proven Fitting Room Model B v5 prompt; sex_flag_design_hints stay empty.
     """
     from app.services.sunburst_try_on_prompt import (
         MODEL_B_SUNBURST_FOOTWEAR_CLAUSE,
         MODEL_B_SUNBURST_PROMPT,
-        MODEL_B_SUNBURST_SEX_CLAUSE,
         MODEL_B_SUNBURST_SHORTS_CLAUSE,
+        sex_flag_design_hints,
     )
 
     assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v5"
     active = build_try_on_prompt(None)
     assert active == MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_FOOTWEAR_CLAUSE in active
-    assert MODEL_B_SUNBURST_SEX_CLAUSE in active
     assert MODEL_B_SUNBURST_SHORTS_CLAUSE in active
     # Live prompt must not carry V3 swimwear / skin-uncovering language.
     assert "swimwear" not in active.lower()
@@ -199,10 +199,9 @@ def test_try_on_prompt_matches_fitting_room_model_b_sunburst():
     assert "photorealistic" in active.lower()
     assert "fashion illustration" not in active.lower()
     assert "footwear" in active.lower() or "shoes" in active.lower()
-    assert "person sex flag" in active.lower()
-    assert "priority" in active.lower() or "outranks" in active.lower()
-    assert "cleavage" in active.lower()
-    assert "shorts or pants" in active.lower() or "baggy" in active.lower()
+    # Legacy Try On appendages must never reintroduce anti-dress injects.
+    assert sex_flag_design_hints("male") == []
+    assert sex_flag_design_hints("female") == []
     # V3 archive retained but not activated.
     assert "swimwear" in TRY_ON_PROMPT_V3.lower()
     assert "opaque" in TRY_ON_PROMPT_V3.lower()

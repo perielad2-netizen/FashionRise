@@ -218,20 +218,16 @@ def openai_upper_design_hints(
             "image 2 may sit on a dark matte for readability; the matte is NOT clothing"
         )
     if geometry.open_neckline:
-        # Male letter-print crew tops false-positive as plunging V (job 2a646dc6) and the
-        # worker then ordered cleavage — override with closed-neck contract for male.
-        if sex_n == "male":
-            hints.append(
-                "neckline: keep the drawn closed/crew neckline — do not invent a plunging V or cleavage"
-            )
-        else:
-            hints.append(
-                "neckline: deep open / plunging V as drawn — keep cleavage opening; "
-                "do not fill or raise to a high neck"
-            )
-    elif sex_n == "male":
+        # Follow image 2. Never inject closed/crew overrides from croquis sex —
+        # that poisoned strapless gowns when croquis_sex=male (job 5808573e).
         hints.append(
-            "neckline: keep the drawn neckline height from image 2 — do not deepen into cleavage"
+            "neckline: deep open / plunging V as drawn — keep cleavage opening; "
+            "do not fill or raise to a high neck"
+        )
+    else:
+        hints.append(
+            "neckline: keep the drawn neckline height from image 2 — do not invent "
+            "or deepen openings absent from the design"
         )
     if geometry.bilateral_sleeves:
         hints.append(
