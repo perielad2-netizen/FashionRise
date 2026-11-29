@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 04:48 Asia/Jerusalem — **P1 Stars cancel-refund final hardening LIVE** · BE `d11a7bab` · FE still `fa42267e` · #559/#560/#562 reconciled · #561 untouched
+**Last updated:** 2026-11-29 04:50 Asia/Jerusalem — **P1 Stars cancel-refund final hardening LIVE + #562 MERGED** · BE `d11a7bab` · FE `fa42267e` · main `73a13dfc` · #561 untouched
 
 ## P1 — Stars cancel-refund final hardening (2026-11-29 Asia/Jerusalem) — ENGINEERING CHECKPOINT
 
@@ -13,11 +13,13 @@ PM accepted deployed cancel-after-success protection (#562 / `fa42267e`). This t
 
 | Ref | Commit | Role |
 | --- | --- | --- |
-| Production (pre-hardening) | **`fa42267e`** | Live cancel-after-complete protection (BE+FE) — **preserved** |
-| PR #562 tip (docs) | **`7d0b2528`** | Deploy evidence docs only vs `fa42267e` (no code delta) |
-| GitHub `main` | **`8bc3904a`** | Still pre-hotfix (#558) until #562 merges |
-| #560 audit | cherry-picked as `e333ad21` on hotfix branch | Historical prod evidence retained below |
-| #559 | #558 deploy-docs sibling | Do not drop; main already has #558 product code |
+| Production BE (hardening) | **`d11a7bab`** | ORM freshness + cancel/debit concurrency harden — **LIVE** |
+| Production FE | **`fa42267e`** | Original cancel-after-complete FE protection — unchanged this tip |
+| PR #562 | **MERGED** → main merge commit **`73a13dfc`** (2026-11-29 04:46 Asia/Jerusalem / 02:46 UTC) | Hotfix + hardening + docs now on `main` |
+| Prior tip before harden | **`7d0b2528`** / code **`fa42267e`** | Historical deploy evidence retained |
+| Pre-merge `main` | **`8bc3904a`** | #558 baseline |
+| #560 audit | cherry-picked as `e333ad21` | Historical prod evidence retained below |
+| #559 | #558 deploy-docs sibling | Preserved historically; product code already on main via #558 |
 | #561 / #563 | separate Try On↔Fitting Room Model B unify | **Not modified** |
 
 ### Hardening changes (this tip)
@@ -44,15 +46,15 @@ PM accepted deployed cancel-after-success protection (#562 / `fa42267e`). This t
 
 | Item | State |
 | --- | --- |
-| Current milestone | P1 wallet hotfix **final hardening LIVE** on `cursor/web-stars-cancel-refund-hotfix-77c6` |
-| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) · tip **`d11a7bab`** |
+| Current milestone | P1 wallet hotfix **final hardening LIVE** + **#562 merged to main** |
+| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) **MERGED** · tip **`8934ef32`** · merge **`73a13dfc`** |
 | BE tip | `/opt/fashionrise/src` @ **`d11a7bab`** · backup `/root/fashionrise-backups/stars-cancel-harden-20261129T024507Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted · orphan worker **inactive** |
 | FE tip | Unchanged `/var/www/fashionrise/releases/fa42267e-stars-cancel-hotfix` · `/version.json`=`fa42267e` (no FE delta in hardening) |
 | Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
 | Migration head | **049** (unchanged — no migration in this hardening) |
 | Safety flags | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile **on** · APPLY **true** · interval **300s** · reward boundaries unchanged · unlimited/finite overrides unchanged · APNs/FCM/Web Push/live comments unchanged · Android Alpha + Apple review undisturbed |
-| Remaining blockers | (1) Merge #562 into `main` (`main` still `8bc3904a` until merge). (2) Owner genuine Magic −10 / Try On −10 / FR −20 acceptance — **not** waited on for this engineering checkpoint. (3) P4 concurrent-spend delivery risk. |
-| Exact next action | Merge #562 into `main` · owner acceptance ops (genuine AI only) |
+| Remaining blockers | (1) Owner genuine Magic −10 / Try On −10 / FR −20 acceptance — **not** waited on for this engineering checkpoint. (2) P4 concurrent-spend / insufficient-balance delivery risk (no reservation). |
+| Exact next action | Owner acceptance ops (genuine AI only) · P2 Try On unify (#561/#563) remains separate for PM review |
 
 ### Deploy evidence — original hotfix (2026-11-29 ≈ 04:21–04:22 Asia/Jerusalem / 02:21–02:22 UTC)
 
