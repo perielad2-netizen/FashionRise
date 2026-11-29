@@ -1199,16 +1199,16 @@ def enqueue_personal_try_on(
     if existing is not None:
         return existing
 
-    # Magic wallet gate — Stars debit only after the final look succeeds
-    # (OpenAI, FASHN, or Max). Intermediate garment-realism does not charge.
+    # Try On Person wallet gate — Stars debit only after the final look succeeds
+    # (OpenAI, FASHN, or Max). Intermediate garment-realism / Magic prep do not charge.
     from app.core.errors import ForbiddenError as StarsForbidden
-    from app.services.ai_service import _assert_magic_spend_if_needed
+    from app.services.ai_service import _assert_try_on_person_spend_if_needed
 
     durable = (smart_operation_id or "").strip() or (key or "").strip()
     if not durable:
         durable = str(uuid.uuid4())
     try:
-        stars_res_key = _assert_magic_spend_if_needed(
+        stars_res_key = _assert_try_on_person_spend_if_needed(
             db,
             user,
             durable_id=durable,
@@ -1324,12 +1324,15 @@ def enqueue_personal_try_on(
         res_key=stars_res_key,
         durable_id=durable,
     )
-    # Public GA: do NOT freeze model_b_look_required here. The worker reuses a
-    # matching Magic plate when available and falls through to ordinary Try On
-    # otherwise. Strict required + no-fallback flags are for explicit validation
-    # jobs only (set on input by the validation path, never for normal enqueue).
-    # Reservation estimate above still floors at the Model B soft cost when the
-    # feature is available so a plate hit does not exceed max_exposure.
+    # OpenAI Try On Person always uses the Fitting Room Model B path when the
+    # feature is live: require a matching Magic plate (FE runs Magic prep first).
+    # No raw-sketch fallthrough — that produced inconsistent stockings/lace results.
+    if provider_name == TRY_ON_PROVIDER_OPENAI and try_on_model_b_look_available_for_user(
+        user
+    ):
+        input_data["model_b_look_required"] = True
+        input_data["no_automatic_paid_fallback"] = True
+        input_data["shared_look_renderer_planned"] = True
     if fashn_prep_meta is not None:
         input_data["fashn_prep"] = fashn_prep_meta
     if approved_frozen is not None:
@@ -1563,12 +1566,11 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
         meta: dict[str, Any]
         used_shared_model_b = False
         settings = get_settings()
-        # Shared Model B look path: person photo + polished Magic illustration.
-        # Prefer when flag (+ optional allowlist) is on AND an exact plate exists.
-        # Missing plate: ordinary Try On continues (do not block users).
-        # Explicit ``model_b_look_required`` (validation jobs) still fail closed.
+        # Shared Model B look path: person photo + polished Magic illustration
+        # (same Fitting Room renderer). Required when flag (+ allowlist) is on.
+        # Missing plate fails closed — FE must run Fashion Magic prep first.
         # Never publishes Social / never designer reward. Shared-path provider
-        # failure must NOT fall through to FASHN Max / realism / retry.
+        # failure must NOT fall through to FASHN Max / realism / raw sketch.
         explicit_model_b_required = bool(data.get("model_b_look_required"))
         prefer_shared_model_b = provider_name == TRY_ON_PROVIDER_OPENAI and (
             explicit_model_b_required or try_on_model_b_look_available_for_user(user)
@@ -1613,41 +1615,22 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
                 content_fingerprint=fp_need,
                 preferred_side="front",
             )
-            # No plate: public GA falls through to ordinary Try On. Explicit
-            # validation jobs (model_b_look_required) stay fail-closed. Private
-            # two-stage Magic prep stays disabled.
+            # No plate: fail closed. FE runs Fashion Magic prep (stars-exempt) then retries.
             if plate is None:
-                if explicit_model_b_required:
-                    if bool(getattr(settings, "try_on_person_private_magic_prep_enabled", False)):
-                        return _fail(
-                            "Private Magic preparation for Try On Person is not implemented "
-                            "as an available two-stage feature. Run Fashion Magic first so a "
-                            "matching polished plate exists, then Try On Person.",
-                            settle_release=True,
-                            error_code="PRIVATE_MAGIC_PREP_DISABLED",
-                            result_extra={
-                                "shared_look_renderer": True,
-                                "no_automatic_paid_fallback": True,
-                                "designer_reward_eligible": False,
-                                "social_published": False,
-                            },
-                        )
-                    return _fail(
-                        "Try On Person Model B requires an exact matching polished Magic "
-                        "front plate for this design freeze. No provider call was made.",
-                        settle_release=True,
-                        error_code="MAGIC_LOOK_PLATE_REQUIRED",
-                        result_extra={
-                            "shared_look_renderer": True,
-                            "no_automatic_paid_fallback": True,
-                            "designer_reward_eligible": False,
-                            "social_published": False,
-                            "model_b_look_required": True,
-                        },
-                    )
-                # Opportunistic reuse only — continue with existing Try On workflow.
-                pass
-            elif plate is not None:
+                return _fail(
+                    "Try On Person needs a matching Fashion Magic look first. "
+                    "No provider call was made.",
+                    settle_release=True,
+                    error_code="MAGIC_LOOK_PLATE_REQUIRED",
+                    result_extra={
+                        "shared_look_renderer": True,
+                        "no_automatic_paid_fallback": True,
+                        "designer_reward_eligible": False,
+                        "social_published": False,
+                        "model_b_look_required": True,
+                    },
+                )
+            else:
                 needed = estimate_model_b_sunburst_look_cents()
                 # Jobs queued before rollout may carry a lower soft estimate — still
                 # require max_exposure to cover the shared sunburst floor before dispatch.
@@ -2070,6 +2053,8 @@ def try_on_preflight_public(*, user: User | None = None) -> dict[str, Any]:
             adults_ok = pcs._latest_adults_attestation(_db, user) is not None
         finally:
             _db.close()
+    from app.services.ai_stars import try_on_person_cost
+
     return {
         "enabled": bool(settings.my_croquis_ai_enabled and settings.my_croquis_ai_spend_ceiling_usd > 0),
         "live_http": bool(settings.my_croquis_ai_live_http),
@@ -2079,6 +2064,10 @@ def try_on_preflight_public(*, user: User | None = None) -> dict[str, Any]:
         "prompt_version": TRY_ON_PROMPT_VERSION,
         "estimate_cents": estimate_try_on_cost_cents(),
         "max_exposure_cents": int(settings.my_croquis_ai_max_exposure_cents or 0),
+        "stars_cost": try_on_person_cost(),
+        "model_b_look_available": bool(
+            user is not None and try_on_model_b_look_available_for_user(user)
+        ),
         "adults_attestation_valid": bool(adults_ok),
         "fashn_enabled": bool(settings.fashn_try_on_enabled),
         "fashn_configured": fashn_ready,

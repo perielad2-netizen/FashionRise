@@ -44,6 +44,7 @@ from app.services.try_on_magic_look import find_valid_magic_look_plate
 def unify_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("AI_STARS_STARTING_BALANCE", "50")
     monkeypatch.setenv("AI_STARS_MAGIC_COST", "10")
+    monkeypatch.setenv("AI_STARS_TRY_ON_PERSON_COST", "20")
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_ENABLED", "true")
     monkeypatch.setenv(
         "TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "look_owner@example.com"
@@ -388,20 +389,18 @@ def test_allowlist_empty_authorizes_everyone_when_enabled(monkeypatch):
     assert personal_try_on.try_on_model_b_look_available_for_user(user) is True
 
 
-def test_public_ga_enqueue_must_not_freeze_model_b_required(monkeypatch):
-    """Regression: enqueue must not stamp model_b_look_required for GA users.
+def test_public_ga_enqueue_stamps_model_b_required_when_available(monkeypatch):
+    """OpenAI Try On Person stamps model_b_look_required when Model B is live.
 
-    That flag is fail-closed validation-only. Public jobs prefer Magic at
-    execution when a plate exists; missing plate must use ordinary Try On.
+    Missing Magic plate fails closed — FE runs Fashion Magic prep first.
     """
     import inspect
 
     src = inspect.getsource(personal_try_on)
-    # The enqueue builder lives in this module; ensure the GA auto-stamp block
-    # is gone (worker still reads explicit model_b_look_required when present).
-    assert 'input_data["model_b_look_required"] = True' not in src
+    assert 'input_data["model_b_look_required"] = True' in src
     assert "explicit_model_b_required = bool(data.get(\"model_b_look_required\"))" in src
     assert "try_on_model_b_look_available_for_user(user)" in src
+    assert "MAGIC_LOOK_PLATE_REQUIRED" in src
 
 
 def test_allowlist_empty_still_gated_by_feature_flag(monkeypatch):
@@ -634,24 +633,24 @@ def test_worker_eligible_owner_exact_plate_one_edit_and_charge(db_session, unify
     db_session.commit()
     db_session.refresh(user)
     db_session.refresh(job)
-    assert user.ai_stars == 40
-    assert (job.result_data or {}).get("stars_charged_amount") == 10
+    assert user.ai_stars == 30
+    assert (job.result_data or {}).get("stars_charged_amount") == 20
     assert (job.result_data or {}).get("stars_charge_evidence") == "debited"
 
-    # Repeated settlement is idempotent — still exactly one 10-Star charge.
+    # Repeated settlement is idempotent — still exactly one 20-Star charge.
     debit_magic_stars_on_success(db_session, job)
     db_session.commit()
     db_session.refresh(user)
-    assert user.ai_stars == 40
+    assert user.ai_stars == 30
 
-    # Cancel after completion leaves balance at 40 (P1: no refund).
+    # Cancel after completion leaves balance at 30 (P1: no refund).
     from app.services.ai_service import cancel_ai_job
 
     cancel_ai_job(db_session, user, job.id)
     db_session.commit()
     db_session.refresh(user)
     db_session.refresh(job)
-    assert user.ai_stars == 40
+    assert user.ai_stars == 30
     assert job.status == "completed"
 
 
@@ -880,10 +879,10 @@ def test_smart_fallback_blocked_after_shared_model_b_failure():
     )
 
 
-def test_worker_missing_plate_falls_through_without_explicit_required(
+def test_worker_missing_plate_fails_closed_when_model_b_available(
     db_session, unify_env, monkeypatch
 ):
-    """Public GA: no matching Magic plate → ordinary Try On, not a hard fail."""
+    """Public GA: no matching Magic plate → fail closed (FE must run Magic prep)."""
     monkeypatch.setenv("TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST", "")
     get_settings.cache_clear()
     user = _seed_user(db_session, email="anyone@example.com", username="anyone", balance=50)
@@ -902,10 +901,6 @@ def test_worker_missing_plate_falls_through_without_explicit_required(
     version = MagicMock()
     version.status = "accepted"
     provider = MagicMock()
-    provider.generate.return_value = (
-        b"\x89PNG_LEGACY",
-        {"provider": "openai_images_edit", "model": "gpt-image"},
-    )
     with ExitStack() as stack:
         for p in _geometry_patches():
             stack.enter_context(p)
@@ -942,24 +937,14 @@ def test_worker_missing_plate_falls_through_without_explicit_required(
                 return_value=provider,
             )
         )
-        stack.enter_context(
-            patch(
-                "app.services.personal_try_on.LocalStorageBackend.save_file",
-                return_value="/media/ai/legacy.png",
-            )
-        )
-        stack.enter_context(
-            patch(
-                "app.services.personal_try_on.soft_try_on_structure_review",
-                return_value={"state": "not_applicable"},
-            )
-        )
         result = personal_try_on.complete_try_on_job(db_session, job)
         db_session.commit()
     shared.assert_not_called()
-    provider.generate.assert_called_once()
-    assert result.get("shared_look_renderer") is not True
-    assert result.get("error_code") is None
+    provider.generate.assert_not_called()
+    assert result.get("error_code") == "MAGIC_LOOK_PLATE_REQUIRED"
+    assert result.get("no_automatic_paid_fallback") is True
+    db_session.refresh(reservation)
+    assert reservation.status == RESERVATION_RELEASED
 
 
 def test_worker_missing_plate_aborts_before_provider(db_session, unify_env):

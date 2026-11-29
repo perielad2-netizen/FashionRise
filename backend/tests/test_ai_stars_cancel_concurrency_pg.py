@@ -24,6 +24,7 @@ from app.services import ai_service, ai_stars
 def stars_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("AI_STARS_STARTING_BALANCE", "10")
     monkeypatch.setenv("AI_STARS_MAGIC_COST", "10")
+    monkeypatch.setenv("AI_STARS_TRY_ON_PERSON_COST", "20")
     monkeypatch.setenv("AI_STARS_FITTING_ROOM_COST", "20")
     monkeypatch.setenv("AI_STARS_UNLIMITED_EMAILS", "")
     monkeypatch.setenv("AI_STARS_FINITE_OVERRIDE_EMAILS", "")
@@ -181,10 +182,10 @@ def test_completion_wins_before_cancel_independent_sessions(engine, stars_env):
         user = verify.get(User, user_id)
         job = verify.get(AIJob, job_id)
         assert user is not None and job is not None
-        assert user.ai_stars == 40
+        assert user.ai_stars == 30
         assert job.status == "completed"
         assert (job.result_data or {}).get("stars_debited") is True
-        assert (job.result_data or {}).get("stars_charged_amount") == 10
+        assert (job.result_data or {}).get("stars_charged_amount") == 20
         assert (job.result_data or {}).get("stars_refunded_on_cancel") is not True
         assert (job.result_data or {}).get("cancel_after_complete_ignored") is True
         assert (job.result_data or {}).get("summary") == "look ready"
@@ -250,16 +251,16 @@ def test_repeated_cancel_after_complete_no_duplicate_refund(engine, stars_env):
         result_data={
             "summary": "ready",
             "stars_debited": True,
-            "stars_charged_amount": 10,
+            "stars_charged_amount": 20,
             "stars_charge_evidence": "debited",
         },
     )
-    # Reduce wallet to match a prior debit.
+    # Reduce wallet to match a prior debit (50 − 20 try-on).
     boot = SessionLocal()
     try:
         u = boot.get(User, user_id)
         assert u is not None
-        u.ai_stars = 40
+        u.ai_stars = 30
         boot.commit()
     finally:
         boot.close()
@@ -278,7 +279,7 @@ def test_repeated_cancel_after_complete_no_duplicate_refund(engine, stars_env):
         user = verify.get(User, user_id)
         job = verify.get(AIJob, job_id)
         assert user is not None and job is not None
-        assert user.ai_stars == 40
+        assert user.ai_stars == 30
         assert job.status == "completed"
         assert (job.result_data or {}).get("stars_refunded_on_cancel") is not True
     finally:
@@ -428,7 +429,7 @@ def test_advisory_race_cancel_vs_debit_exclusive_outcome(engine, stars_env):
         job = verify.get(AIJob, job_id)
         assert user is not None and job is not None
         if job.status == "completed":
-            assert user.ai_stars == 40
+            assert user.ai_stars == 30
             assert (job.result_data or {}).get("stars_debited") is True
             assert (job.input_data or {}).get("cancel_requested") is not True
         else:

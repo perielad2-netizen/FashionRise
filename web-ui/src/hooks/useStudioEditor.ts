@@ -87,6 +87,7 @@ import {
   listAcceptedGarmentRealismJobs,
   prepareFashnGarmentReference,
   setTryOnExperimentVerdict,
+  toApiContentFingerprint,
   type AcceptedGarmentRealismJob,
   type FashnGarmentPrepareResult,
   type FashnRealisticPiece,
@@ -2174,8 +2175,11 @@ export function useStudioEditor() {
         }
 
         // #178/#179 — smart public Try On: OpenAI first; Max only on eligible technical failure.
+        // Model B path: Fashion Magic plate first (stars-exempt prep), then Fitting Room
+        // Model B dress on the Create Model photo — same renderer as Fitting Room.
         const smartOpId = newSmartOperationId()
         const maxFallbackReady = Boolean(preflight.smart_try_on_max_fallback_available)
+        const useModelBLook = preflight.model_b_look_available !== false
         setMagicPhase('submitting')
         setMagicStatusHint(SMART_TRY_ON_STATUS)
         // Adults-beta is account-level for the current notice version (not time-bound).
@@ -2194,11 +2198,67 @@ export function useStudioEditor() {
             return
           }
         }
+        const contentFingerprint = draftContentFingerprint(docAtStart)
+        const designId = designIdRef.current
+        const sourceRevision = docAtStart.clientRevision
+
+        if (useModelBLook) {
+          setMagicStatusHint('Preparing your look…')
+          const magicOpId =
+            typeof crypto !== 'undefined' && 'randomUUID' in crypto
+              ? crypto.randomUUID()
+              : `try_on_prep_${Date.now()}`
+          const [magicCap, fabricSwatch] = await Promise.all([
+            captureSketchForMagic({
+              strokes: frontBag.strokes,
+              fills: frontBag.fills,
+              referenceUrl: referenceUrlForDocument(docAtStart, 'front'),
+              referenceOpacity: docAtStart.dimmed ? 0.4 : 1,
+            }),
+            captureFabricSwatchForMagic(frontBag.fills),
+          ])
+          if (controller.signal.aborted) return
+          const apiFp =
+            (await toApiContentFingerprint(contentFingerprint)) || contentFingerprint.slice(0, 64)
+          const prepIdem = `try_on_prep:${String(designId ?? 'none').slice(0, 36)}:${sourceRevision}:${apiFp}:f`.slice(
+            0,
+            128,
+          )
+          const prepJob = await enqueueSketchPolish({
+            imageBase64: magicCap.dataUrl,
+            ...(fabricSwatch ? { fabricSwatchBase64: fabricSwatch.dataUrl } : {}),
+            notes: 'polish concept',
+            designId,
+            magic_operation_id: magicOpId,
+            studio_side: 'front',
+            reference_model_id: docAtStart.model,
+            idempotency_key: prepIdem,
+            shared_garment_spec: buildSharedGarmentSpec(docAtStart, 'polish concept'),
+            source_revision: sourceRevision,
+            content_fingerprint: contentFingerprint,
+            try_on_prep: true,
+            signal: controller.signal,
+          })
+          setMagicPhase('polling')
+          setMagicStatusHint('Preparing your look…')
+          const prepSettled = await settleMagicJobWithImage(prepJob.id, controller.signal)
+          if (controller.signal.aborted) return
+          if (prepSettled.look.status !== 'completed') {
+            setMagicPhase('failed')
+            setMagicError(
+              prepSettled.look.summary || 'Could not prepare the look for Try On Person.',
+            )
+            setMagicStatusHint(null)
+            return
+          }
+        }
+
+        setMagicPhase('submitting')
+        setMagicStatusHint(SMART_TRY_ON_STATUS)
         const idempotencyKey =
           typeof crypto !== 'undefined' && 'randomUUID' in crypto
             ? `try_on:${crypto.randomUUID()}`
             : `try_on:${Date.now()}`
-        const contentFingerprint = draftContentFingerprint(docAtStart)
         const designHints = buildTryOnDesignHints({
           strokes: frontBag.strokes,
           fills: frontBag.fills,
@@ -2208,8 +2268,8 @@ export function useStudioEditor() {
           croquisVersion,
           garmentImageBase64: garment.dataUrl,
           idempotencyKey,
-          designId: designIdRef.current,
-          sourceRevision: docAtStart.clientRevision,
+          designId,
+          sourceRevision,
           contentFingerprint,
           consentAcknowledged: true,
           consentVersion: preflight.consent_version,
@@ -2227,8 +2287,8 @@ export function useStudioEditor() {
           smartStage: 'openai',
           frontJobId: job.id,
           openaiJobId: job.id,
-          designId: designIdRef.current,
-          sourceRevision: docAtStart.clientRevision,
+          designId,
+          sourceRevision,
           contentFingerprint,
           updatedAt: new Date().toISOString(),
         })
@@ -2520,7 +2580,7 @@ export function useStudioEditor() {
         magicInFlightRef.current = false
       }
     },
-    [revokeMagicUrls, user?.id],
+    [referenceUrlForDocument, revokeMagicUrls, user?.id],
   )
 
   const cancelMagicDestination = useCallback(() => {

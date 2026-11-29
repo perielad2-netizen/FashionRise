@@ -9,7 +9,6 @@ import {
 } from 'lucide-react'
 import type { SaveStatus } from '@/lib/draftDocument'
 import { useAuth } from '@/services/auth/AuthProvider'
-import { AiSpendConfirmDialog } from '@/shell/components/AiSpendConfirmDialog'
 import { StarsShopModal } from '@/shell/components/StarsShopModal'
 import styles from './WorkspaceHeader.module.css'
 
@@ -57,10 +56,8 @@ export function WorkspaceHeader({
   const { user } = useAuth()
   const starsUnlimited = Boolean(user?.ai_stars_unlimited)
   const starsBalance = starsUnlimited ? null : Number(user?.ai_stars ?? 0)
-  const magicCost = 10
   const [menuOpen, setMenuOpen] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
-  const [magicSpendOpen, setMagicSpendOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -83,7 +80,6 @@ export function WorkspaceHeader({
   useEffect(() => {
     if (!magicBusy && !magicPanelOpen) return
     setMenuOpen(false)
-    setMagicSpendOpen(false)
   }, [magicBusy, magicPanelOpen])
 
   const statusClass =
@@ -155,13 +151,7 @@ export function WorkspaceHeader({
         <button
           type="button"
           className={magicEnabled ? styles.magicReady : styles.magicSoon}
-          onClick={() => {
-            if (!magicEnabled) {
-              onMagic()
-              return
-            }
-            setMagicSpendOpen(true)
-          }}
+          onClick={() => onMagic()}
           disabled={magicEnabled && magicBusy}
           aria-busy={magicEnabled && magicBusy}
           title={
@@ -169,14 +159,11 @@ export function WorkspaceHeader({
               ? 'Magic is not available in this beta'
               : magicBusy
                 ? 'Magic is already running'
-                : `Turn your sketch into a finished fashion look (−${magicCost} Stars)`
+                : 'Fashion Magic or Try On Person — Stars charged when the look finishes'
           }
         >
           <Sparkles size={15} />
           Magic
-          {magicEnabled && !starsUnlimited ? (
-            <span className={styles.soon}>−{magicCost}</span>
-          ) : null}
           {magicEnabled ? null : <span className={styles.soon}>Soon</span>}
         </button>
         {onSaveDesign ? (
@@ -253,21 +240,6 @@ export function WorkspaceHeader({
       </div>
       ) : null}
 
-      <AiSpendConfirmDialog
-        open={magicSpendOpen}
-        feature="magic"
-        cost={magicCost}
-        balance={starsBalance}
-        unlimited={starsUnlimited}
-        busy={magicBusy}
-        description="Fashion Magic and Try On Person use Stars from your wallet."
-        onCancel={() => setMagicSpendOpen(false)}
-        onApproved={() => {
-          setMagicSpendOpen(false)
-          onMagic()
-        }}
-        onOpenShop={() => setShopOpen(true)}
-      />
       <StarsShopModal open={shopOpen} onClose={() => setShopOpen(false)} />
     </div>
   )

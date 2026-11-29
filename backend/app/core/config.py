@@ -300,9 +300,10 @@ class Settings(BaseSettings):
     # Empty = everyone when the flag is on. Non-empty = only listed users.
     fitting_room_look_model_b_sunburst_owner_allowlist: str = ""
     # Private Try On Person → shared Model B look renderer (reuse polished Magic).
-    # Fail closed until PM activates after paid validation. When on + a valid
-    # owned Magic plate matches the design freeze, Try On uses person + Magic
-    # plate (no Social publish, no designer reward). Stars stay Magic-bucket 10.
+    # When on + a valid owned Magic plate matches the design freeze, Try On uses
+    # person + Magic plate (same Fitting Room Model B path). No Social publish,
+    # no designer reward. Stars: try_on_person bucket (default 20). Missing plate
+    # fails closed — FE runs Fashion Magic prep first (stars-exempt) then Try On.
     try_on_person_model_b_look_enabled: bool = False
     # Optional restriction for shared Model B Magic-plate reuse.
     # Comma-separated emails / usernames / user ids.
@@ -312,10 +313,8 @@ class Settings(BaseSettings):
     # Soft reservation estimate (cents) for gpt-image-2.6-sunburst high 1024x1536.
     # Distinct from usage-derived actual_cost_cents. Floor applied in estimator.
     try_on_person_model_b_look_estimate_cents: int = 12
-    # Private Magic polish intermediate when no valid plate exists. Separate
-    # commercial gate — NOT implemented as an available two-stage feature.
-    # Keep false; enabling only returns a clear disabled error until PM prices
-    # Magic+Model B staging. Do not treat as live two-stage rendering.
+    # Legacy flag — FE now orchestrates Magic prep before Try On. Kept for ops
+    # compatibility; worker no longer auto-runs private polish inside try-on.
     try_on_person_private_magic_prep_enabled: bool = False
 
     # FASHN Virtual Try-On (optional specialist path — OpenAI try-on remains default).
@@ -435,6 +434,8 @@ class Settings(BaseSettings):
     ai_stars_croquis_cost: int = 10
     ai_stars_pdf_cost: int = 50
     ai_stars_fabric_cost: int = 5
+    # Try On Person — flat Stars per successful look (Magic prep + Model B fit).
+    ai_stars_try_on_person_cost: int = 20
     # AI Fitting Room — flat Stars per successful try-on (1+ garments in the image = same cost).
     ai_stars_fitting_room_cost: int = 20
     # Comma-separated emails with endless Stars (never debit).

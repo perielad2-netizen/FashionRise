@@ -29,6 +29,8 @@ _DATA_URL = f"data:image/png;base64,{_TINY_PNG}"
 def stars_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("AI_STARS_STARTING_BALANCE", "10")
     monkeypatch.setenv("AI_STARS_MAGIC_COST", "10")
+    monkeypatch.setenv("AI_STARS_TRY_ON_PERSON_COST", "20")
+    monkeypatch.setenv("AI_STARS_FITTING_ROOM_COST", "20")
     monkeypatch.setenv(
         "AI_STARS_UNLIMITED_EMAILS",
         "perielad@gmail.com,perielad2@gmail.com",
@@ -441,19 +443,11 @@ def test_dual_magic_waits_for_both_sides_before_debit(db_session, stars_env, mon
     assert (back.result_data or {}).get("stars_debited") is True
 
 
-def test_try_on_success_debits_magic_stars_once(db_session, stars_env):
-    """Final Try On / FASHN look success bills Magic Stars; realism must not."""
-    user = User(
-        email="tryon_stars@example.com",
-        username="tryon_stars",
-        hashed_password="x",
-        is_admin=False,
-        is_active=True,
+def test_try_on_success_debits_try_on_person_stars_once(db_session, stars_env):
+    """Final Try On look success bills Try On Person Stars (20); realism must not."""
+    user = _seed_finite_user(
+        db_session, email="tryon_stars@example.com", username="tryon_stars", balance=50
     )
-    ai_stars.apply_new_user_stars(user)
-    db_session.add(user)
-    db_session.commit()
-    db_session.refresh(user)
 
     smart_op = str(uuid.uuid4())
     realism = AIJob(
@@ -486,15 +480,16 @@ def test_try_on_success_debits_magic_stars_once(db_session, stars_env):
     ai_service.debit_magic_stars_on_success(db_session, realism)
     db_session.commit()
     db_session.refresh(user)
-    assert user.ai_stars == 10
+    assert user.ai_stars == 50
     assert (realism.result_data or {}).get("stars_debited") is not True
 
     ai_service.debit_magic_stars_on_success(db_session, try_on)
     db_session.commit()
     db_session.refresh(user)
     db_session.refresh(try_on)
-    assert user.ai_stars == 0
+    assert user.ai_stars == 30
     assert (try_on.result_data or {}).get("stars_debited") is True
+    assert (try_on.result_data or {}).get("stars_charged_amount") == 20
 
     # Max sibling under the same smart op must not bill again.
     max_job = AIJob(
@@ -511,12 +506,12 @@ def test_try_on_success_debits_magic_stars_once(db_session, stars_env):
     db_session.add(max_job)
     db_session.commit()
     # Restore balance to prove second debit is skipped even if Stars remain.
-    user.ai_stars = 10
+    user.ai_stars = 50
     db_session.commit()
     ai_service.debit_magic_stars_on_success(db_session, max_job)
     db_session.commit()
     db_session.refresh(user)
-    assert user.ai_stars == 10
+    assert user.ai_stars == 50
 
 
 def test_cancel_before_settle_skips_stars_debit(db_session, stars_env, monkeypatch):
@@ -704,9 +699,9 @@ def test_magic_success_debits_exactly_10(db_session, stars_env, monkeypatch):
     assert (job.result_data or {}).get("stars_charge_evidence") == "debited"
 
 
-def test_try_on_person_success_debits_exactly_10(db_session, stars_env):
+def test_try_on_person_success_debits_exactly_20(db_session, stars_env):
     user = _seed_finite_user(
-        db_session, email="tryon10@example.com", username="tryon10", balance=50
+        db_session, email="tryon20@example.com", username="tryon20", balance=50
     )
     job = AIJob(
         id=uuid.uuid4(),
@@ -722,8 +717,8 @@ def test_try_on_person_success_debits_exactly_10(db_session, stars_env):
     db_session.commit()
     db_session.refresh(user)
     db_session.refresh(job)
-    assert user.ai_stars == 40
-    assert (job.result_data or {}).get("stars_charged_amount") == 10
+    assert user.ai_stars == 30
+    assert (job.result_data or {}).get("stars_charged_amount") == 20
 
 
 def test_fitting_room_success_debits_exactly_20(db_session, stars_env):
@@ -806,7 +801,7 @@ def test_legacy_cancel_after_complete_no_misleading_error(db_session, stars_env)
         result_data={
             "summary": "ready",
             "stars_debited": True,
-            "stars_charged_amount": 10,
+            "stars_charged_amount": 20,
             "stars_charge_evidence": "debited",
         },
     )
@@ -1020,7 +1015,7 @@ def test_finite_override_remains_finite(db_session, stars_env, monkeypatch):
     ai_service.debit_magic_stars_on_success(db_session, job)
     db_session.commit()
     db_session.refresh(user)
-    assert user.ai_stars == 40
+    assert user.ai_stars == 30
     ai_service.cancel_ai_job(db_session, user, job.id)
     db_session.refresh(user)
-    assert user.ai_stars == 40
+    assert user.ai_stars == 30

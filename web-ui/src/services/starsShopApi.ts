@@ -40,6 +40,7 @@ export type StarsWallet = {
     croquis: number
     pdf: number
     fabric: number
+    try_on_person?: number
     fitting_room?: number
   }
 }

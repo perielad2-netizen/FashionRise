@@ -136,7 +136,7 @@ describe('WorkspaceHeader Magic recovery', () => {
     expect(screen.queryByRole('menuitem', { name: /Export/i })).toBeNull()
   })
 
-  it('Magic opens a Stars approval dialog before starting', () => {
+  it('Magic starts immediately (Stars charged when the look finishes)', () => {
     const onMagic = vi.fn()
     render(
       <WorkspaceHeader
@@ -152,8 +152,7 @@ describe('WorkspaceHeader Magic recovery', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /^Magic/i }))
-    expect(onMagic).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /Approve −10/i }))
     expect(onMagic).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: /Approve/i })).toBeNull()
   })
 })

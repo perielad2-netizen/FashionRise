@@ -1,7 +1,7 @@
 """Per-user AI Stars wallet — spend gate for FashionRise AI features.
 
 Costs (defaults):
-  magic=10, croquis=10, pdf=50, fabric=5, fitting_room=20
+  magic=10, croquis=10, pdf=50, fabric=5, try_on_person=20, fitting_room=20
 New accounts start with ``AI_STARS_STARTING_BALANCE`` (default 10).
 Owner emails in ``AI_STARS_UNLIMITED_EMAILS`` never debit, unless listed in
 ``AI_STARS_FINITE_OVERRIDE_EMAILS`` (temporary purchase-test override).
@@ -22,13 +22,14 @@ from app.models.user import User
 
 _log = logging.getLogger(__name__)
 
-Feature = Literal["magic", "croquis", "pdf", "fabric", "fitting_room"]
+Feature = Literal["magic", "croquis", "pdf", "fabric", "try_on_person", "fitting_room"]
 
 _FEATURE_LABELS: dict[str, str] = {
     "magic": "Magic",
     "croquis": "Create Croquis",
     "pdf": "Create PDF",
     "fabric": "Create Fabric",
+    "try_on_person": "Try On Person",
     "fitting_room": "Fitting Room",
 }
 
@@ -44,6 +45,7 @@ def feature_cost(feature: Feature | str) -> int:
         "croquis": int(settings.ai_stars_croquis_cost),
         "pdf": int(settings.ai_stars_pdf_cost),
         "fabric": int(settings.ai_stars_fabric_cost),
+        "try_on_person": int(settings.ai_stars_try_on_person_cost),
         "fitting_room": int(settings.ai_stars_fitting_room_cost),
     }
     return max(0, mapping.get(str(feature), 0))
@@ -51,6 +53,11 @@ def feature_cost(feature: Feature | str) -> int:
 
 def magic_cost() -> int:
     return feature_cost("magic")
+
+
+def try_on_person_cost() -> int:
+    """Flat Stars per successful Try On Person look (Magic prep + Model B fit)."""
+    return feature_cost("try_on_person")
 
 
 def fitting_room_cost() -> int:
@@ -64,6 +71,7 @@ def cost_catalog() -> dict[str, int]:
         "croquis": feature_cost("croquis"),
         "pdf": feature_cost("pdf"),
         "fabric": feature_cost("fabric"),
+        "try_on_person": feature_cost("try_on_person"),
         "fitting_room": feature_cost("fitting_room"),
     }
 
@@ -685,6 +693,14 @@ def assert_can_spend_magic(db: Session, user: User) -> None:
 
 def debit_magic_stars(db: Session, user: User, **kwargs: Any) -> int:
     return debit_stars(db, user, "magic", **kwargs)
+
+
+def assert_can_spend_try_on_person(db: Session, user: User) -> None:
+    assert_can_spend(db, user, "try_on_person")
+
+
+def debit_try_on_person_stars(db: Session, user: User, **kwargs: Any) -> int:
+    return debit_stars(db, user, "try_on_person", **kwargs)
 
 
 def assert_can_spend_fitting_room(db: Session, user: User) -> None:
