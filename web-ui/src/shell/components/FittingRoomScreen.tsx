@@ -546,7 +546,9 @@ export function FittingRoomScreen({ userId, onBackToStudio }: Props) {
 
   const cancelRunning = () => {
     abortRef.current?.abort()
-    const jobId = runningJobIdRef.current || resultJobId
+    // Only cancel the in-flight job. Never POST cancel for a completed preview
+    // (resultJobId) — that used to refund Stars after successful Fitting Room.
+    const jobId = phase === 'running' ? runningJobIdRef.current : null
     runningJobIdRef.current = null
     if (jobId) {
       void import('@/services/ai/magicApi').then(({ cancelAiJob }) =>

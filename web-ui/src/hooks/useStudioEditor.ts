@@ -1475,12 +1475,21 @@ export function useStudioEditor() {
   const closeMagicPanel = useCallback(() => {
     magicAbortRef.current?.abort()
     magicAbortRef.current = null
-    void requestCancelInFlightAiJobs()
+    // Completed / failed / idle results are financially final — never POST cancel
+    // (legacy Android VC 308 / iOS 206 + older web still send cancel on close;
+    // backend also ignores post-complete cancel, but FE must stop new clients).
+    const inFlight =
+      magicPhase === 'capturing' ||
+      magicPhase === 'submitting' ||
+      magicPhase === 'polling'
+    if (inFlight) {
+      void requestCancelInFlightAiJobs()
+    }
     setMagicOpen(false)
     setMagicPhase('idle')
     setMagicError(null)
     setMagicStatusHint(null)
-  }, [requestCancelInFlightAiJobs])
+  }, [magicPhase, requestCancelInFlightAiJobs])
 
   /** Authoritative Stars balance after a billable Magic debit commits — never invent a local delta. */
   const refreshStarsAfterBillableMagicSuccess = useCallback(() => {
