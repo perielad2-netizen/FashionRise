@@ -182,6 +182,57 @@ def test_finite_override_disables_unlimited_for_purchase_tester(
     assert ai_stars.user_has_unlimited_stars(other) is True
 
 
+def test_reconcile_finite_override_clears_stale_db_flag(db_session, stars_env, monkeypatch):
+    """Stale User.ai_stars_unlimited=True is persisted False under finite override.
+
+    Effective spend already ignores the flag; clearing keeps /auth/me + ORM aligned
+    so a failed client refresh cannot resurrect Unlimited chrome for purchase testers.
+    Authorized unlimited accounts (no override) are untouched.
+    """
+    monkeypatch.setenv("AI_STARS_FINITE_OVERRIDE_EMAILS", "perielad2@gmail.com")
+    get_settings.cache_clear()
+
+    finite = User(
+        email="perielad2@gmail.com",
+        username="peri2_reconcile",
+        hashed_password="x",
+        is_admin=True,
+        is_active=True,
+        ai_stars_unlimited=True,
+        ai_stars=999_367,
+    )
+    keep = User(
+        email="perielad@gmail.com",
+        username="peri_keep_unlimited",
+        hashed_password="x",
+        is_admin=False,
+        is_active=True,
+        ai_stars_unlimited=True,
+        ai_stars=999_999,
+    )
+    db_session.add_all([finite, keep])
+    db_session.commit()
+    db_session.refresh(finite)
+    db_session.refresh(keep)
+
+    assert ai_stars.user_has_unlimited_stars(finite) is False
+    assert ai_stars.reconcile_finite_override_db_flag(db_session, finite) is True
+    db_session.commit()
+    db_session.refresh(finite)
+    assert finite.ai_stars_unlimited is False
+    assert finite.ai_stars == 999_367
+    assert finite.is_admin is True
+
+    # Second call is a no-op once the flag is already clear.
+    assert ai_stars.reconcile_finite_override_db_flag(db_session, finite) is False
+
+    # Authorized unlimited (not on finite override) keeps DB flag.
+    assert ai_stars.user_has_unlimited_stars(keep) is True
+    assert ai_stars.reconcile_finite_override_db_flag(db_session, keep) is False
+    db_session.refresh(keep)
+    assert keep.ai_stars_unlimited is True
+
+
 def test_clearing_finite_override_restores_unlimited(db_session, stars_env, monkeypatch):
     monkeypatch.setenv("AI_STARS_FINITE_OVERRIDE_EMAILS", "perielad2@gmail.com")
     get_settings.cache_clear()

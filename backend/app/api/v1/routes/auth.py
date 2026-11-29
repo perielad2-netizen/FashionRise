@@ -229,7 +229,12 @@ def refresh_token(request: Request, data: RefreshRequest, db: Session = Depends(
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: CurrentUser) -> UserRead:
+def me(user: CurrentUser, db: Session = Depends(get_db)) -> UserRead:
+    # Persist finite-override correction so ORM/UserRead never advertise a stale
+    # unlimited=True for purchase-test accounts (effective spend already finite).
+    if ai_stars.reconcile_finite_override_db_flag(db, user):
+        db.commit()
+        db.refresh(user)
     data = UserRead.model_validate(user)
     # Always publish the *effective* unlimited flag (finite override wins over DB).
     return data.model_copy(

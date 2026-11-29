@@ -44,13 +44,21 @@ import {
 } from '@/services/competitionsApi'
 import { App } from '@capacitor/app'
 
+type WalletSnapshot = {
+  ai_stars?: number | null
+  ai_stars_unlimited?: boolean | null
+}
+
 type AuthState = {
   user: User | null
   bootstrapping: boolean
   login: (payload: LoginPayload) => Promise<void>
   register: (payload: RegisterPayload) => Promise<RegisterResult>
   logout: () => void
-  refreshUser: () => Promise<void>
+  /** Returns true when /auth/me was applied. False on transient failure. */
+  refreshUser: () => Promise<boolean>
+  /** Patch Stars fields from a billable API response (no network). */
+  applyWalletSnapshot: (snap: WalletSnapshot) => void
   isAuthenticated: boolean
   googleOAuthAvailable: boolean
   registrationStatus: RegistrationStatus | null
@@ -141,9 +149,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }, [])
 
-  const refreshUser = useCallback(async () => {
+  const applyWalletSnapshot = useCallback((snap: WalletSnapshot) => {
+    setUser((prev) => {
+      if (!prev) return prev
+      const next = { ...prev }
+      if (typeof snap.ai_stars === 'number' && Number.isFinite(snap.ai_stars)) {
+        next.ai_stars = Math.max(0, Math.floor(snap.ai_stars))
+      }
+      if (typeof snap.ai_stars_unlimited === 'boolean') {
+        next.ai_stars_unlimited = snap.ai_stars_unlimited
+      }
+      return next
+    })
+  }, [])
+
+  const refreshUser = useCallback(async (): Promise<boolean> => {
     const tokenAtStart = tokenStore.get()
-    if (!tokenAtStart) return
+    if (!tokenAtStart) return false
     try {
       const me = await fetchMe()
       // Drop stale /me after logout or account switch — never paint another user's wallet.
@@ -154,12 +176,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tokenNow.accessToken !== tokenAtStart.accessToken ||
         tokenNow.refreshToken !== tokenAtStart.refreshToken
       ) {
-        return
+        // Token rotated mid-flight — still apply when same account id.
+        let applied = false
+        setUser((prev) => {
+          if (!prev || prev.id !== me.id) return prev
+          applied = true
+          bindFabricCacheToUser(me.id)
+          return me
+        })
+        return applied
       }
       bindFabricCacheToUser(me.id)
       setUser(me)
+      return true
     } catch {
-      /* keep existing session identity on transient /me failures */
+      /* transient /me failures (API restart 502) — caller may retry */
+      return false
     }
   }, [])
 
@@ -314,6 +346,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       refreshUser,
+      applyWalletSnapshot,
       isAuthenticated: Boolean(user),
       googleOAuthAvailable,
       registrationStatus,
@@ -326,6 +359,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       register,
       logout,
       refreshUser,
+      applyWalletSnapshot,
       googleOAuthAvailable,
       registrationStatus,
       passwordResetAvailable,

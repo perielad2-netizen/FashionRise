@@ -69,7 +69,17 @@ def ai_generate_fabric(
         color_hex=body.color_hex,
         name=body.name,
     )
-    return fabric_asset_to_read(row)
+    from app.services import ai_stars
+
+    # Keep finite-override DB flag aligned (stale unlimited=True misleads clients).
+    if ai_stars.reconcile_finite_override_db_flag(db, user):
+        db.commit()
+    bal = ai_stars.public_balance(user)
+    return fabric_asset_to_read(
+        row,
+        ai_stars=int(bal["ai_stars"]),
+        ai_stars_unlimited=bool(bal["ai_stars_unlimited"]),
+    )
 
 
 @router.get("/{asset_id}", response_model=FabricAssetRead)

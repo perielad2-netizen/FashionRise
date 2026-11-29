@@ -27,7 +27,7 @@ export type AiStarCosts = {
  * (falls back to known production defaults while loading).
  */
 export function useAiStarsWallet() {
-  const { user, refreshUser } = useAuth()
+  const { user, refreshUser, applyWalletSnapshot } = useAuth()
   const unlimited = Boolean(user?.ai_stars_unlimited)
   const balance = unlimited ? null : Number(user?.ai_stars ?? 0)
   const [costs, setCosts] = useState<AiStarCosts>({ ...DEFAULT_AI_STAR_COSTS })
@@ -63,5 +63,6 @@ export function useAiStarsWallet() {
     loaded,
     reload,
     refreshUser,
+    applyWalletSnapshot,
   }
 }

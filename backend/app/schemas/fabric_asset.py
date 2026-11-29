@@ -23,6 +23,10 @@ class FabricAssetRead(BaseModel):
         description="Short textile description for Magic / Try On when source=ai.",
     )
     color_hex: str | None = None
+    # Populated on AI generate so the client can update the wallet without a
+    # follow-up /auth/me (which can 502 during API restarts).
+    ai_stars: int | None = None
+    ai_stars_unlimited: bool | None = None
 
 
 class AiFabricCreateRequest(BaseModel):
@@ -31,7 +35,12 @@ class AiFabricCreateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=80)
 
 
-def fabric_asset_to_read(row) -> FabricAssetRead:
+def fabric_asset_to_read(
+    row,
+    *,
+    ai_stars: int | None = None,
+    ai_stars_unlimited: bool | None = None,
+) -> FabricAssetRead:
     return FabricAssetRead(
         id=row.id,
         name=row.name,
@@ -44,4 +53,6 @@ def fabric_asset_to_read(row) -> FabricAssetRead:
         source=getattr(row, "source", None) or "upload",
         prompt_short=getattr(row, "prompt_short", None),
         color_hex=getattr(row, "color_hex", None),
+        ai_stars=ai_stars,
+        ai_stars_unlimited=ai_stars_unlimited,
     )

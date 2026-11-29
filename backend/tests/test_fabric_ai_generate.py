@@ -104,6 +104,10 @@ def test_ai_generate_debits_and_commits_stars(client, db_session, monkeypatch):
 
     get_settings.cache_clear()
     assert res.status_code == 201, res.text
+    body = res.json()
+    # Wallet snapshot on the spend response — client need not wait on /auth/me.
+    assert body["ai_stars"] == start - cost
+    assert body["ai_stars_unlimited"] is False
     # Fabric persist commit + Stars debit commit (at least 2 after setup).
     assert commit_count["n"] >= 2
 

@@ -13,6 +13,9 @@ export type FabricAsset = {
   source?: 'upload' | 'ai' | string
   prompt_short?: string | null
   color_hex?: string | null
+  /** Present on AI generate — post-debit wallet snapshot. */
+  ai_stars?: number | null
+  ai_stars_unlimited?: boolean | null
 }
 
 export type AiFabricMissingDetail = {

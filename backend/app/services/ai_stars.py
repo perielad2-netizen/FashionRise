@@ -108,6 +108,35 @@ def user_has_unlimited_stars(user: User | Any) -> bool:
     return email_has_unlimited_stars(email)
 
 
+def reconcile_finite_override_db_flag(db: Session, user: User) -> bool:
+    """Clear stale ``User.ai_stars_unlimited`` when finite override is in effect.
+
+    Does **not** change privileges: effective spend already treats override emails
+    as finite. Persisting ``False`` keeps ORM/UserRead paths aligned with
+    ``user_has_unlimited_stars`` so clients never see a stale unlimited flag
+    after a failed ``/auth/me`` refresh. Returns True when a row was updated.
+    """
+    email = str(getattr(user, "email", "") or "")
+    if not email_has_finite_override(email):
+        return False
+    if not bool(getattr(user, "ai_stars_unlimited", False)):
+        return False
+    locked = _lock_user_wallet(db, user.id)
+    if locked is None:
+        return False
+    if not bool(locked.ai_stars_unlimited):
+        user.ai_stars_unlimited = False
+        return False
+    locked.ai_stars_unlimited = False
+    user.ai_stars_unlimited = False
+    _log.info(
+        "ai_stars_finite_override_flag_cleared user_id=%s email=%s",
+        user.id,
+        email.strip().lower(),
+    )
+    return True
+
+
 def apply_new_user_stars(user: User) -> None:
     """Set starting wallet on a newly created User (before commit)."""
     user.ai_stars = starting_balance()

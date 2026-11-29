@@ -123,7 +123,7 @@ export function FittingRoomScreen({ userId, onBackToStudio }: Props) {
   /** Wait modal stays open after success so the preview appears in-place (no scroll hunt). */
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
   const [waitTick, setWaitTick] = useState(0)
-  const { balance, unlimited, costs } = useAiStarsWallet()
+  const { balance, unlimited, costs, refreshUser, applyWalletSnapshot } = useAiStarsWallet()
 
   const waitMessages = useMemo(
     () => [
@@ -469,6 +469,8 @@ export function FittingRoomScreen({ userId, onBackToStudio }: Props) {
       setPhase('done')
       setStatusMsg('Preview ready — saved to your Fitting Room results.')
       runningJobIdRef.current = null
+      const { refreshWalletAfterSpend } = await import('@/lib/refreshWalletAfterSpend')
+      await refreshWalletAfterSpend({ refreshUser, applyWalletSnapshot })
       try {
         await persistResult(
           settled.id,

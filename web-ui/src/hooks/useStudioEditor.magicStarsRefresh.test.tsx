@@ -27,10 +27,12 @@ const authStore = vi.hoisted(() => {
   }
   let user: User = { id: 'u1', username: 'demo', ai_stars: 1_000_089 }
   const listeners = new Set<() => void>()
+  const applyWalletSnapshot = vi.fn()
   const refreshUser = vi.fn(async () => {
     // Server-authoritative post-debit balance — never invent a local −10.
     user = { ...user, ai_stars: 1_000_079 }
     listeners.forEach((l) => l())
+    return true
   })
   return {
     getSnapshot: () => user,
@@ -45,13 +47,16 @@ const authStore = vi.hoisted(() => {
     reset: () => {
       user = { id: 'u1', username: 'demo', ai_stars: 1_000_089 }
       refreshUser.mockReset()
+      applyWalletSnapshot.mockReset()
       refreshUser.mockImplementation(async () => {
         user = { ...user, ai_stars: 1_000_079 }
         listeners.forEach((l) => l())
+        return true
       })
       listeners.forEach((l) => l())
     },
     refreshUser,
+    applyWalletSnapshot,
   }
 })
 
@@ -90,6 +95,7 @@ vi.mock('@/services/auth/AuthProvider', () => ({
       user,
       logout: vi.fn(),
       refreshUser: authStore.refreshUser,
+      applyWalletSnapshot: authStore.applyWalletSnapshot,
       isAuthenticated: Boolean(user),
       bootstrapping: false,
     }
