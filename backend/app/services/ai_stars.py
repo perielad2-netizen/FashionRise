@@ -709,11 +709,25 @@ def recover_abandoned_reservations(
 def link_reservation_to_job(
     db: Session, *, idempotency_key: str, ai_job_id: Any
 ) -> None:
-    """Attach the AI job id to an existing hold after enqueue creates the job."""
+    """Attach the AI job id to an existing hold after enqueue creates the job.
+
+    On smart-fallback / authorized retry, move the link from a terminal prior job
+    onto the new active job so recovery inspects the live attempt.
+    """
+    from app.models.ai_job import AIJob
     from app.services import stars_wallet_accounting as ledger
 
     res = ledger.find_reservation_by_idempotency(db, idempotency_key)
-    if res is None or res.ai_job_id is not None:
+    if res is None:
         return
+    if res.ai_job_id is not None and res.ai_job_id != ai_job_id:
+        prev = db.get(AIJob, res.ai_job_id)
+        if prev is not None and str(prev.status or "") in {
+            "queued",
+            "claimed",
+            "running",
+        }:
+            # Keep pointing at the genuinely active attempt.
+            return
     res.ai_job_id = ai_job_id
     db.add(res)

@@ -67,6 +67,29 @@ def find_reservation_by_idempotency(
     )
 
 
+def lock_reservation_by_idempotency(
+    db: Session, idempotency_key: str
+) -> StarsWalletReservation | None:
+    """Re-read a reservation under FOR UPDATE (caller must hold the wallet lock)."""
+    return db.scalar(
+        select(StarsWalletReservation)
+        .where(StarsWalletReservation.idempotency_key == idempotency_key)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def lock_reservation_by_id(
+    db: Session, reservation_id: uuid.UUID
+) -> StarsWalletReservation | None:
+    return db.scalar(
+        select(StarsWalletReservation)
+        .where(StarsWalletReservation.id == reservation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def _append_txn(
     db: Session,
     *,
@@ -400,6 +423,126 @@ class ReservationResult:
     revision: int
 
 
+def _write_hold_ledger(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    res: StarsWalletReservation,
+    need: int,
+    unlimited: bool,
+    hold_idempotency_key: str,
+    meta: dict[str, Any] | None = None,
+) -> LedgerMutationResult:
+    return record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="reservation_hold",
+        amount_signed=0,
+        new_balance=int(locked.ai_stars or 0),
+        new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+        idempotency_key=hold_idempotency_key,
+        feature=str(res.feature),
+        advertised_cost=need,
+        charged_amount=0,
+        logical_operation_id=res.logical_operation_id,
+        related_ai_job_id=res.ai_job_id,
+        related_reservation_id=res.id,
+        exemption_reason=(
+            "unlimited" if unlimited else ("zero_cost" if need <= 0 else None)
+        ),
+        reason="reservation_hold",
+        meta=meta or ({"unlimited": unlimited} if unlimited else {"held_amount": need}),
+    )
+
+
+def reacquire_released_reservation(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    reservation: StarsWalletReservation,
+    amount: int,
+    unlimited: bool = False,
+    ai_job_id: uuid.UUID | None = None,
+) -> ReservationResult:
+    """Restore a released/expired hold for authorized retry / smart fallback.
+
+    Same idempotency_key is preserved so stamped jobs keep settling against one
+    logical reservation identity. Appends a new ``reservation_hold`` ledger row.
+    """
+    # Re-read under row lock — never reopen a captured delivery.
+    fresh = lock_reservation_by_id(db, reservation.id)
+    if fresh is None:
+        raise ForbiddenError("Stars reservation not found")
+    if fresh.status == "held":
+        return ReservationResult(
+            reservation=fresh,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=unlimited or fresh.amount == 0,
+            revision=wallet_revision(locked),
+        )
+    if fresh.status == "captured":
+        return ReservationResult(
+            reservation=fresh,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=False,
+            revision=wallet_revision(locked),
+        )
+    if fresh.status not in {"released", "expired"}:
+        raise ForbiddenError("Stars reservation cannot be reacquired")
+
+    need = max(0, int(amount))
+    if not unlimited and need > 0:
+        avail = available_stars(db, locked)
+        if avail < need:
+            raise ForbiddenError(
+                f"Not enough Stars for {fresh.feature} (need {need}, available {avail}). "
+                "Buy a Stars package when the shop opens, or use your starter Stars."
+            )
+
+    fresh.status = "held"
+    fresh.amount = 0 if unlimited else need
+    fresh.released_at = None
+    fresh.captured_at = None
+    fresh.ledger_settle_txn_id = None
+    if ai_job_id is not None:
+        fresh.ai_job_id = ai_job_id
+    db.add(fresh)
+    # autoflush is False in app sessions — persist held status before callers continue.
+    db.flush()
+
+    reacq_key = f"reservation_hold:{fresh.idempotency_key}:reacq:{uuid.uuid4().hex[:12]}"
+    mut = _write_hold_ledger(
+        db,
+        locked,
+        user,
+        res=fresh,
+        need=int(fresh.amount),
+        unlimited=unlimited,
+        hold_idempotency_key=reacq_key,
+        meta={"reacquired": True, "held_amount": int(fresh.amount)},
+    )
+    fresh.ledger_hold_txn_id = mut.txn.id if mut.txn else None
+    _log.info(
+        "stars_reservation_reacquired user_id=%s amount=%s feature=%s key=%s",
+        locked.id,
+        fresh.amount,
+        fresh.feature,
+        fresh.idempotency_key,
+    )
+    return ReservationResult(
+        reservation=fresh,
+        available_after=available_stars(db, locked),
+        already_held=False,
+        unlimited=unlimited or fresh.amount == 0,
+        revision=mut.revision,
+    )
+
+
 def reserve_stars(
     db: Session,
     locked: User,
@@ -412,16 +555,32 @@ def reserve_stars(
     ai_job_id: uuid.UUID | None = None,
     unlimited: bool = False,
 ) -> ReservationResult:
-    """Hold Stars against available balance (does not reduce ``ai_stars`` yet)."""
-    existing = find_reservation_by_idempotency(db, idempotency_key)
+    """Hold Stars against available balance (does not reduce ``ai_stars`` yet).
+
+    Idempotent on ``idempotency_key`` while ``held`` / ``captured``. Authorized
+    retry and smart-fallback paths that share the same key reacquire a prior
+    ``released`` / ``expired`` hold instead of inventing a new identity.
+    """
+    existing = lock_reservation_by_idempotency(db, idempotency_key)
     if existing is not None:
-        return ReservationResult(
-            reservation=existing,
-            available_after=available_stars(db, locked),
-            already_held=True,
-            unlimited=unlimited,
-            revision=wallet_revision(locked),
-        )
+        if existing.status in {"held", "captured"}:
+            return ReservationResult(
+                reservation=existing,
+                available_after=available_stars(db, locked),
+                already_held=True,
+                unlimited=unlimited or existing.amount == 0,
+                revision=wallet_revision(locked),
+            )
+        if existing.status in {"released", "expired"}:
+            return reacquire_released_reservation(
+                db,
+                locked,
+                user,
+                reservation=existing,
+                amount=amount,
+                unlimited=unlimited,
+                ai_job_id=ai_job_id,
+            )
 
     need = max(0, int(amount))
     if unlimited or need <= 0:
@@ -439,25 +598,14 @@ def reserve_stars(
         db.add(res)
         db.flush()
         hold_key = f"reservation_hold:{idempotency_key}"
-        mut = record_and_mutate(
+        mut = _write_hold_ledger(
             db,
             locked,
             user,
-            txn_type="reservation_hold",
-            amount_signed=0,
-            new_balance=int(locked.ai_stars or 0),
-            new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
-            idempotency_key=hold_key,
-            feature=str(feature),
-            advertised_cost=need,
-            charged_amount=0,
-            logical_operation_id=logical_operation_id,
-            related_ai_job_id=ai_job_id,
-            related_reservation_id=res.id,
-            exemption_reason="unlimited" if unlimited else "zero_cost",
-            reason="reservation_hold",
-            skip_balance_write=False,
-            meta={"unlimited": unlimited},
+            res=res,
+            need=need,
+            unlimited=unlimited,
+            hold_idempotency_key=hold_key,
         )
         # Revision bumped by record_and_mutate even for zero-amount holds so FE can order.
         res.ledger_hold_txn_id = mut.txn.id if mut.txn else None
@@ -490,23 +638,14 @@ def reserve_stars(
     db.add(res)
     db.flush()
     hold_key = f"reservation_hold:{idempotency_key}"
-    mut = record_and_mutate(
+    mut = _write_hold_ledger(
         db,
         locked,
         user,
-        txn_type="reservation_hold",
-        amount_signed=0,  # hold does not move balance; availability shrinks via reservation
-        new_balance=int(locked.ai_stars or 0),
-        new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
-        idempotency_key=hold_key,
-        feature=str(feature),
-        advertised_cost=need,
-        charged_amount=0,
-        logical_operation_id=logical_operation_id,
-        related_ai_job_id=ai_job_id,
-        related_reservation_id=res.id,
-        reason="reservation_hold",
-        meta={"held_amount": need},
+        res=res,
+        need=need,
+        unlimited=False,
+        hold_idempotency_key=hold_key,
     )
     res.ledger_hold_txn_id = mut.txn.id if mut.txn else None
     _log.info(
@@ -534,7 +673,9 @@ def release_reservation(
     reservation: StarsWalletReservation,
     reason: str = "released",
 ) -> ReservationResult:
-    if reservation.status in {"released", "expired"}:
+    # Always re-read under row lock so capture racing recovery cannot be undone.
+    fresh = lock_reservation_by_id(db, reservation.id)
+    if fresh is None:
         return ReservationResult(
             reservation=reservation,
             available_after=available_stars(db, locked),
@@ -542,19 +683,32 @@ def release_reservation(
             unlimited=reservation.amount == 0,
             revision=wallet_revision(locked),
         )
-    if reservation.status == "captured":
+    if fresh.status in {"released", "expired"}:
+        return ReservationResult(
+            reservation=fresh,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=fresh.amount == 0,
+            revision=wallet_revision(locked),
+        )
+    if fresh.status == "captured":
         # Never refund a captured (delivered) charge via release.
         return ReservationResult(
-            reservation=reservation,
+            reservation=fresh,
             available_after=available_stars(db, locked),
             already_held=True,
             unlimited=False,
             revision=wallet_revision(locked),
         )
 
-    reservation.status = "released"
-    reservation.released_at = _utcnow()
-    release_key = f"reservation_release:{reservation.idempotency_key}"
+    fresh.status = "released"
+    fresh.released_at = _utcnow()
+    db.add(fresh)
+    db.flush()
+    # Unique per release attempt so a later reacquire+release can settle again.
+    release_key = (
+        f"reservation_release:{fresh.idempotency_key}:{uuid.uuid4().hex[:12]}"
+    )
     mut = record_and_mutate(
         db,
         locked,
@@ -564,21 +718,23 @@ def release_reservation(
         new_balance=int(locked.ai_stars or 0),
         new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
         idempotency_key=release_key,
-        feature=reservation.feature,
-        advertised_cost=int(reservation.amount),
+        feature=fresh.feature,
+        advertised_cost=int(fresh.amount),
         charged_amount=0,
-        logical_operation_id=reservation.logical_operation_id,
-        related_ai_job_id=reservation.ai_job_id,
-        related_reservation_id=reservation.id,
-        related_txn_id=reservation.ledger_hold_txn_id,
+        logical_operation_id=fresh.logical_operation_id,
+        related_ai_job_id=fresh.ai_job_id,
+        related_reservation_id=fresh.id,
+        related_txn_id=fresh.ledger_hold_txn_id,
         reason=reason,
     )
-    reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+    fresh.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+    db.add(fresh)
+    db.flush()
     return ReservationResult(
-        reservation=reservation,
+        reservation=fresh,
         available_after=available_stars(db, locked),
         already_held=False,
-        unlimited=reservation.amount == 0,
+        unlimited=fresh.amount == 0,
         revision=mut.revision,
     )
 
@@ -592,6 +748,10 @@ def capture_reservation(
     unlimited: bool = False,
 ) -> LedgerMutationResult:
     """Convert a held reservation into a durable debit (or exemption)."""
+    fresh = lock_reservation_by_id(db, reservation.id)
+    if fresh is None:
+        raise ForbiddenError("Stars reservation not found")
+    reservation = fresh
     if reservation.status == "captured":
         existing = find_txn_by_idempotency(
             db, f"reservation_capture:{reservation.idempotency_key}"
@@ -634,6 +794,8 @@ def capture_reservation(
         reservation.status = "captured"
         reservation.captured_at = _utcnow()
         reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+        db.add(reservation)
+        db.flush()
         return mut
 
     if bal < cost:
@@ -664,6 +826,8 @@ def capture_reservation(
     reservation.status = "captured"
     reservation.captured_at = _utcnow()
     reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+    db.add(reservation)
+    db.flush()
     return mut
 
 
@@ -671,6 +835,92 @@ def feature_cost_safe(feature: str) -> int:
     from app.services import ai_stars
 
     return int(ai_stars.feature_cost(feature))
+
+
+def _linked_ai_jobs_for_reservation(db: Session, res: StarsWalletReservation) -> list[Any]:
+    """All AI jobs that share this reservation identity (dual / smart / retries)."""
+    from app.models.ai_job import AIJob
+
+    by_id: dict[uuid.UUID, Any] = {}
+    if res.ai_job_id is not None:
+        linked = db.get(AIJob, res.ai_job_id)
+        if linked is not None:
+            by_id[linked.id] = linked
+
+    stamped = db.scalars(
+        select(AIJob).where(
+            AIJob.user_id == res.user_id,
+            AIJob.input_data[STARS_RESERVATION_KEY_FIELD].astext == res.idempotency_key,
+        )
+    ).all()
+    for job in stamped:
+        by_id[job.id] = job
+
+    # Dual Magic / smart siblings share logical_operation_id even when only one
+    # side was linked on the reservation row.
+    op = (res.logical_operation_id or "").strip()
+    if op:
+        by_magic = db.scalars(
+            select(AIJob).where(
+                AIJob.user_id == res.user_id,
+                AIJob.job_type.in_(
+                    ("sketch_polish", "personal_try_on", "fitting_room_try_on")
+                ),
+                AIJob.input_data["magic_operation_id"].astext == op,
+            )
+        ).all()
+        for job in by_magic:
+            by_id[job.id] = job
+        by_smart = db.scalars(
+            select(AIJob).where(
+                AIJob.user_id == res.user_id,
+                AIJob.job_type == "personal_try_on",
+                AIJob.input_data["smart_pipeline"]["smart_operation_id"].astext == op,
+            )
+        ).all()
+        for job in by_smart:
+            by_id[job.id] = job
+    return list(by_id.values())
+
+
+def _jobs_indicate_safe_release(jobs: list[Any]) -> tuple[bool, str]:
+    """Decide whether a held reservation is safe to release given all linked jobs.
+
+    Never releases while any linked job is genuinely active (queued/claimed/running).
+    """
+    if not jobs:
+        return True, "abandoned_missing_job"
+
+    active = {"queued", "claimed", "running"}
+    if any(str(j.status or "") in active for j in jobs):
+        return False, "active_linked_job"
+
+    terminal_fail = {"failed", "cancelled"}
+
+    # Any successful settled delivery → orphan hold may be released (capture
+    # already spent the Stars, or legacy debit stamped stars_debited).
+    for job in jobs:
+        if str(job.status or "") != "completed":
+            continue
+        result = job.result_data if isinstance(job.result_data, dict) else {}
+        if result.get("stars_debited") is True:
+            return True, "abandoned_already_settled"
+
+    # All linked jobs terminal without settlement (failed/cancelled) → release.
+    if all(str(j.status or "") in terminal_fail for j in jobs):
+        return True, "abandoned_failed_job"
+
+    # Dual / smart: one side completed unsettle + other side(s) failed — operation
+    # can never fully succeed, so the hold is abandoned.
+    statuses = [str(j.status or "") for j in jobs]
+    if any(s == "completed" for s in statuses) and any(
+        s in terminal_fail for s in statuses
+    ):
+        if all(s in terminal_fail or s == "completed" for s in statuses):
+            return True, "abandoned_partial_failed_op"
+
+    # All completed without debit yet — leave for live settle path.
+    return False, "awaiting_settlement"
 
 
 def recover_abandoned_stars_reservations(
@@ -681,18 +931,16 @@ def recover_abandoned_stars_reservations(
 ) -> int:
     """Release stranded holds after crash / abandoned sync work.
 
-    Covers all billable features:
-    - AI jobs (magic / try-on / fitting / croquis): release when terminal failed
-      or completed-with-settlement but hold still ``held``.
-    - Fabric (no job): release held rows older than TTL.
-    - PDF techpack runs: release when run is failed / reconciliation / missing.
+    Safety rules (PM):
+    - Re-read reservation status under the wallet + row lock before any release.
+    - Consider **all** linked jobs (stamped key, ai_job_id, logical op siblings).
+    - Never release ``captured`` reservations.
+    - Never release while any linked job is genuinely active.
     """
     from datetime import timedelta
 
-    from app.models.ai_job import AIJob
-
     cutoff = _utcnow() - timedelta(seconds=max(60, int(older_than_seconds)))
-    held = (
+    candidates = (
         db.query(StarsWalletReservation)
         .filter(
             StarsWalletReservation.status == "held",
@@ -703,8 +951,8 @@ def recover_abandoned_stars_reservations(
         .all()
     )
     released = 0
-    for res in held:
-        user = db.get(User, res.user_id)
+    for candidate in candidates:
+        user = db.get(User, candidate.user_id)
         if user is None:
             continue
         locked = db.scalar(
@@ -715,42 +963,22 @@ def recover_abandoned_stars_reservations(
         )
         if locked is None:
             continue
+
+        # Critical: re-read status under locks — a concurrent capture must win.
+        res = lock_reservation_by_id(db, candidate.id)
+        if res is None or res.status != "held":
+            continue
+
         should_release = False
         reason = "abandoned_recovery"
 
-        job = None
-        if res.ai_job_id is not None:
-            job = db.get(AIJob, res.ai_job_id)
-        if job is None and res.feature in {"magic", "fitting_room", "croquis"}:
-            # Fallback: find job that stamped this exact reservation key.
-            job = db.scalars(
-                select(AIJob)
-                .where(
-                    AIJob.user_id == res.user_id,
-                    AIJob.input_data[STARS_RESERVATION_KEY_FIELD].astext
-                    == res.idempotency_key,
-                )
-                .order_by(AIJob.created_at.desc())
-                .limit(1)
-            ).first()
-        if job is not None or res.ai_job_id is not None:
-            if job is None:
-                should_release = True
-                reason = "abandoned_missing_job"
-            elif job.status in {"failed", "cancelled"}:
-                should_release = True
-                reason = "abandoned_failed_job"
-            elif job.status == "completed":
-                result = job.result_data if isinstance(job.result_data, dict) else {}
-                if result.get("stars_debited") is True:
-                    should_release = True
-                    reason = "abandoned_already_settled"
-            # queued/claimed/running — leave for the live worker unless extremely old
-            elif job.status in {"queued", "claimed", "running"}:
-                stale = _utcnow() - timedelta(seconds=max(7200, int(older_than_seconds) * 2))
-                if res.created_at < stale:
-                    should_release = True
-                    reason = "abandoned_stale_inflight"
+        jobs = _linked_ai_jobs_for_reservation(db, res)
+        if jobs or res.ai_job_id is not None or res.feature in {
+            "magic",
+            "fitting_room",
+            "croquis",
+        }:
+            should_release, reason = _jobs_indicate_safe_release(jobs)
         elif res.feature == "fabric":
             should_release = True
             reason = "abandoned_fabric_hold"
@@ -775,17 +1003,19 @@ def recover_abandoned_stars_reservations(
                 if req.get("stars_debited") is True:
                     should_release = True
                     reason = "abandoned_already_settled_pdf"
+            # Active / in-progress PDF — never release.
         else:
-            # Unknown feature without job — fail closed by releasing old holds.
             should_release = True
             reason = "abandoned_orphan_hold"
 
         if not should_release:
             continue
-        release_reservation(
+        # release_reservation re-checks captured under row lock again.
+        outcome = release_reservation(
             db, locked, user, reservation=res, reason=reason
         )
-        released += 1
+        if outcome.reservation.status == "released" and not outcome.already_held:
+            released += 1
     if released:
         _log.info("stars_reservation_recovery released=%s", released)
     return released
