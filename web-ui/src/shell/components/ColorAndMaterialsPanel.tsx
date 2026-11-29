@@ -58,7 +58,7 @@ export function ColorAndMaterialsPanel({
   onToggleEyedropper,
   onNotice,
 }: Props) {
-  const { balance, unlimited, costs } = useAiStarsWallet()
+  const { balance, unlimited, costs, refreshUser } = useAiStarsWallet()
   const fabricCost = costs.fabric
   const [spendOpen, setSpendOpen] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
@@ -280,6 +280,8 @@ export function ColorAndMaterialsPanel({
       setMyFabrics((prev) => [created, ...prev.filter((f) => f.id !== created.id)])
       const style = uploadedFabricStyle(created.id, scale)
       if (style) onFillStyle(style)
+      // Stars debit lands on success — refresh auth wallet so header balance updates.
+      void refreshUser()
       onNotice?.(
         `AI fabric “${created.name}” saved. Tap Fill inside a closed region.`,
       )
