@@ -141,33 +141,41 @@ def _smart_operation_id_from_input(input_data: dict[str, Any] | None) -> str:
     return ""
 
 
-def _stars_reservation_key_magic(user_id: uuid.UUID, operation_id: str | None) -> str:
-    op = (operation_id or "").strip() or "none"
-    return f"stars_res:magic:{user_id}:{op}"
+def _stars_reservation_key_magic(user_id: uuid.UUID, durable_id: str) -> str:
+    """Unique hold key for one Magic / Try On logical operation (never ``:none``)."""
+    from app.services.stars_wallet_accounting import reservation_key
+
+    return reservation_key(feature="magic", user_id=user_id, durable_id=durable_id)
 
 
 def _assert_magic_spend_if_needed(
     db: Session,
     user: User,
     *,
+    durable_id: str,
     operation_id: str | None = None,
-) -> None:
-    """Gate enqueue on affordability and hold Stars (P4 reservation).
+) -> str:
+    """Gate enqueue and hold Stars (P4). Returns the reservation idempotency key.
 
-    Charge/capture happens only after full-flow success. If this Magic / smart
-    Try On operation was already charged, skip so a failed sibling can continue
-    without another 10 Stars hold.
+    ``durable_id`` must uniquely identify this billable operation (Magic op id,
+    smart op id, job id, or client idempotency key). Dual Magic / smart fallback
+    siblings share the same durable id intentionally.
     """
-    if operation_id and _magic_operation_already_charged(db, user.id, operation_id):
-        return
-    # Reserve (idempotent) so concurrent ops cannot spend the same available Stars.
+    did = (durable_id or "").strip()
+    if not did:
+        raise ForbiddenError("Stars reservation requires a durable operation identity")
+    op = (operation_id or did).strip()
+    if op and _magic_operation_already_charged(db, user.id, op):
+        return _stars_reservation_key_magic(user.id, did)
+    res_key = _stars_reservation_key_magic(user.id, did)
     ai_stars.reserve_stars_for_feature(
         db,
         user,
         "magic",
-        idempotency_key=_stars_reservation_key_magic(user.id, operation_id),
-        logical_operation_id=(operation_id or None),
+        idempotency_key=res_key,
+        logical_operation_id=op or did,
     )
+    return res_key
 
 
 def _dual_polish_fully_succeeded(
@@ -295,6 +303,74 @@ def _align_job_cancelled_no_debit(job: AIJob) -> None:
     job.error_message = job.error_message or "Cancelled by owner."
 
 
+def _durable_id_from_job_input(job: AIJob, op_str: str) -> str:
+    """Stable identity for the Stars hold that backed this job."""
+    if op_str.strip():
+        return op_str.strip()
+    input_data = job.input_data if isinstance(job.input_data, dict) else {}
+    for key in ("stars_reservation_durable_id", "magic_operation_id"):
+        raw = input_data.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    return str(job.id)
+
+
+def _reservation_key_for_job(job: AIJob, user_id: uuid.UUID, op_str: str) -> str:
+    if job.job_type == "fitting_room_try_on":
+        return f"stars_res:fitting_room:{user_id}:{job.id}"
+    return _stars_reservation_key_magic(user_id, _durable_id_from_job_input(job, op_str))
+
+
+def release_job_stars_hold(db: Session, job: AIJob, *, reason: str = "job_failed") -> None:
+    """Release any outstanding Stars hold for a failed / cancelled AI job."""
+    if job.job_type not in {
+        "sketch_polish",
+        "personal_try_on",
+        "fitting_room_try_on",
+    }:
+        return
+    user = db.get(User, job.user_id)
+    if user is None:
+        return
+    input_data = job.input_data if isinstance(job.input_data, dict) else {}
+    op_str = ""
+    if job.job_type == "sketch_polish":
+        op_raw = input_data.get("magic_operation_id")
+        op_str = op_raw.strip() if isinstance(op_raw, str) else ""
+    else:
+        op_str = _smart_operation_id_from_input(input_data)
+    # Dual Magic / smart: only release when no sibling is still in-flight.
+    if op_str and job.job_type in {"sketch_polish", "personal_try_on"}:
+        active = (
+            db.query(AIJob)
+            .filter(
+                AIJob.user_id == job.user_id,
+                AIJob.id != job.id,
+                AIJob.status.in_(("queued", "claimed", "running")),
+            )
+            .filter(
+                (AIJob.input_data["magic_operation_id"].astext == op_str)
+                | (
+                    AIJob.input_data["smart_pipeline"]["smart_operation_id"].astext
+                    == op_str
+                )
+            )
+            .count()
+        )
+        if active > 0:
+            return
+    try:
+        ai_stars.release_stars_reservation(
+            db,
+            user,
+            idempotency_key=_reservation_key_for_job(job, user.id, op_str),
+            reason=reason,
+        )
+    except Exception:  # noqa: BLE001 — never block failure settlement
+        _log = __import__("logging").getLogger(__name__)
+        _log.exception("stars hold release failed job_id=%s", job.id)
+
+
 def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     """Charge Stars only after the full user-visible AI flow succeeds.
 
@@ -308,6 +384,8 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     - Smart OpenAI → FASHN Max: one charge when the delivered attempt succeeds.
     - Fitting Room (``fitting_room_try_on``): flat ``fitting_room`` Stars cost
       (default 20) once per successful preview — not per garment in the image.
+    - Settlement is fail-closed: capture/debit failure raises so the worker cannot
+      publish a completed unpaid look (P1 cancel still aligns to failed, no charge).
     """
     if job.status != "completed":
         return
@@ -324,9 +402,11 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     fresh_input = db.scalar(select(AIJob.input_data).where(AIJob.id == job.id))
     if isinstance(fresh_input, dict) and fresh_input.get("cancel_requested") is True:
         _align_job_cancelled_no_debit(job)
+        release_job_stars_hold(db, job, reason="cancel_before_settle")
         return
     if _job_cancel_requested(job):
         _align_job_cancelled_no_debit(job)
+        release_job_stars_hold(db, job, reason="cancel_before_settle")
         return
 
     # Social Fitting Room: credit the published look's designer (+2) when another
@@ -347,6 +427,8 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         op_str = op_raw.strip() if isinstance(op_raw, str) else ""
     else:
         op_str = _smart_operation_id_from_input(input_data)
+    durable = _durable_id_from_job_input(job, op_str)
+    res_key = _reservation_key_for_job(job, user.id, op_str)
 
     # Lock order (must match cancel_ai_job): advisory → (job column re-read) → user.
     # Do NOT db.refresh(job) or FOR UPDATE the full AIJob here — that would wipe
@@ -365,6 +447,7 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     cancel_won = cancel_flag or fresh_status == "failed"
     if cancel_won:
         _align_job_cancelled_no_debit(job)
+        release_job_stars_hold(db, job, reason="cancel_won_under_lock")
         return
     if job.status != "completed":
         return
@@ -390,37 +473,39 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
 
     feature = _feature_for_ai_job(job)
     cost = ai_stars.feature_cost(feature)
-    if ai_stars.user_has_unlimited_stars(user):
-        # Capture zero-amount / unlimited reservation when present.
-        if job.job_type != "fitting_room_try_on":
-            try:
-                ai_stars.capture_stars_reservation(
-                    db,
-                    user,
-                    idempotency_key=_stars_reservation_key_magic(user.id, op_str or None),
-                )
-            except ForbiddenError:
-                ai_stars.debit_magic_stars(
-                    db,
-                    user,
-                    idempotency_key=f"debit:magic:job:{job.id}",
-                    logical_operation_id=op_str or None,
-                    related_ai_job_id=job.id,
-                )
-        else:
-            try:
-                ai_stars.capture_stars_reservation(
-                    db,
-                    user,
-                    idempotency_key=f"stars_res:fitting_room:{user.id}:{job.id}",
-                )
-            except ForbiddenError:
+
+    def _settle_capture_or_debit(*, unlimited: bool) -> None:
+        try:
+            ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+            return
+        except ForbiddenError:
+            # Re-check cancel under lock — P1: abandon wins, no charge.
+            fi = db.scalar(select(AIJob.input_data).where(AIJob.id == job.id))
+            fs = db.scalar(select(AIJob.status).where(AIJob.id == job.id))
+            if (isinstance(fi, dict) and fi.get("cancel_requested") is True) or fs == "failed":
+                _align_job_cancelled_no_debit(job)
+                return
+            # Legacy jobs without a hold — debit with durable job key.
+            if job.job_type == "fitting_room_try_on":
                 ai_stars.debit_fitting_room_stars(
                     db,
                     user,
                     idempotency_key=f"debit:fitting_room:job:{job.id}",
                     related_ai_job_id=job.id,
                 )
+            else:
+                ai_stars.debit_magic_stars(
+                    db,
+                    user,
+                    idempotency_key=f"debit:magic:job:{job.id}",
+                    logical_operation_id=durable,
+                    related_ai_job_id=job.id,
+                )
+
+    if ai_stars.user_has_unlimited_stars(user):
+        _settle_capture_or_debit(unlimited=True)
+        if job.status != "completed":
+            return
         _mark_job_stars_debited(job, charged_amount=0, charge_evidence="unlimited_exempt")
         if job.job_type == "sketch_polish" and op_str:
             siblings = (
@@ -441,34 +526,10 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
                 )
         return
 
-    try:
-        if job.job_type == "fitting_room_try_on":
-            res_key = f"stars_res:fitting_room:{user.id}:{job.id}"
-            try:
-                ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
-            except ForbiddenError:
-                ai_stars.debit_fitting_room_stars(
-                    db,
-                    user,
-                    idempotency_key=f"debit:fitting_room:job:{job.id}",
-                    related_ai_job_id=job.id,
-                )
-        else:
-            res_key = _stars_reservation_key_magic(user.id, op_str or None)
-            try:
-                ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
-            except ForbiddenError:
-                # Legacy jobs enqueued before P4 — debit directly with job idempotency.
-                ai_stars.debit_magic_stars(
-                    db,
-                    user,
-                    idempotency_key=f"debit:magic:job:{job.id}",
-                    logical_operation_id=op_str or None,
-                    related_ai_job_id=job.id,
-                )
-    except ForbiddenError:
-        # Reservation should have prevented this. If hold was released by cancel,
-        # deliver without charge (P1: never charge after legitimate abandon).
+    # Fail closed: any settlement ForbiddenError propagates to the worker, which
+    # marks the job failed — never publish a completed unpaid delivery.
+    _settle_capture_or_debit(unlimited=False)
+    if job.status != "completed":
         return
 
     _mark_job_stars_debited(job, charged_amount=cost, charge_evidence="debited")
@@ -618,7 +679,13 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
             continue
         try:
             ai_stars.credit_stars(
-                db, locked_user, amount, reason="ai_cancel_refund"
+                db,
+                locked_user,
+                amount,
+                reason="ai_cancel_refund",
+                idempotency_key=f"cancel_refund:{locked_user.id}:{refund_key}:{row.id}",
+                related_ai_job_id=row.id,
+                logical_operation_id=refund_key,
             )
             user.ai_stars = locked_user.ai_stars
             user.ai_stars_iap_debt = locked_user.ai_stars_iap_debt
@@ -1093,7 +1160,16 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
                 operation_id=op_str,
             )
             if is_new:
-                _assert_magic_spend_if_needed(db, user, operation_id=op_str)
+                durable = op_str or (
+                    idem if isinstance(idem, str) and idem.strip() else ""
+                )
+                if not durable:
+                    durable = str(uuid.uuid4())
+                    input_data["stars_reservation_durable_id"] = durable
+                    job.input_data = input_data
+                _assert_magic_spend_if_needed(
+                    db, user, durable_id=durable, operation_id=op_str or None
+                )
                 db.add(job)
                 db.commit()
                 db.refresh(job)
@@ -1125,8 +1201,24 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
             input_data=input_data,
         )
         op_single = input_data.get("magic_operation_id")
-        op_single_str = op_single.strip() if isinstance(op_single, str) else None
-        _assert_magic_spend_if_needed(db, user, operation_id=op_single_str)
+        op_single_str = op_single.strip() if isinstance(op_single, str) else ""
+        durable_single = op_single_str or (
+            idem.strip() if isinstance(idem, str) and idem.strip() else ""
+        )
+        if not durable_single:
+            durable_single = str(uuid.uuid4())
+            input_data["stars_reservation_durable_id"] = durable_single
+            data = AIJobCreate(
+                design_id=data.design_id,
+                job_type=data.job_type,
+                input_data=input_data,
+            )
+        _assert_magic_spend_if_needed(
+            db,
+            user,
+            durable_id=durable_single,
+            operation_id=op_single_str or None,
+        )
     job = AIJob(
         user_id=user.id,
         design_id=data.design_id,
@@ -1326,8 +1418,10 @@ def enqueue_dual_sketch_polish(
     )
 
     if front_is_new or back_is_new:
-        # Affordability gate only — Stars debit on first successful side.
-        _assert_magic_spend_if_needed(db, user, operation_id=op_str)
+        # One shared hold for dual Front/Back — durable id is magic_operation_id.
+        _assert_magic_spend_if_needed(
+            db, user, durable_id=op_str, operation_id=op_str
+        )
     if front_is_new:
         db.add(front_job)
     if back_is_new:

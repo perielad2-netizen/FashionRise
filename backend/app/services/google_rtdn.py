@@ -501,7 +501,11 @@ def _clawback_purchase(
         return
 
     from_balance, added_debt, balance_after, debt_after = ai_stars.apply_iap_clawback(
-        db, user, stars_to_recover=need
+        db,
+        user,
+        stars_to_recover=need,
+        idempotency_key=f"clawback:android:{locked_purchase.transaction_id}:{kind}:{row.id}",
+        related_purchase_id=locked_purchase.id,
     )
     locked_purchase.stars_clawed_back = clawed + need
     locked_purchase.status = STATUS_REVOKED if kind == "VOIDED" else STATUS_REFUNDED

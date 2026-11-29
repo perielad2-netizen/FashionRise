@@ -138,11 +138,46 @@ def reconcile_finite_override_db_flag(db: Session, user: User) -> bool:
 
 
 def apply_new_user_stars(user: User) -> None:
-    """Set starting wallet on a newly created User (before commit)."""
+    """Set starting wallet on a newly created User (before flush/commit)."""
     user.ai_stars = starting_balance()
     user.ai_stars_unlimited = email_has_unlimited_stars(user.email or "")
     if user.ai_stars_unlimited:
         user.ai_stars = max(user.ai_stars, 999_999)
+    # Revision stays 0 until ``record_new_user_opening_balance`` after flush.
+
+
+def record_new_user_opening_balance(db: Session, user: User) -> None:
+    """Write the verified starter-Stars opening ledger row (after user.id exists)."""
+    from app.services import stars_wallet_accounting as ledger
+
+    if user.id is None:
+        raise ForbiddenError("Cannot record opening balance before user id is assigned")
+    key = f"opening_balance:new_user:{user.id}"
+    if ledger.find_txn_by_idempotency(db, key) is not None:
+        return
+    locked = _lock_user_wallet(db, user.id)
+    if locked is None:
+        raise ForbiddenError("Account not found")
+    bal = int(locked.ai_stars or 0)
+    debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
+    ledger.record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="opening_balance",
+        amount_signed=0,
+        new_balance=bal,
+        new_debt=debt,
+        idempotency_key=key,
+        advertised_cost=bal,
+        charged_amount=0,
+        reason="new_user_starter_stars",
+        meta={
+            "source": "apply_new_user_stars",
+            "ai_stars_unlimited": bool(user_has_unlimited_stars(user)),
+            "starter": starting_balance(),
+        },
+    )
 
 
 def public_balance(user: User, *, available: int | None = None) -> dict[str, Any]:
@@ -252,7 +287,12 @@ def credit_stars_split(
     new_balance = int(locked.ai_stars or 0) + remainder
     assert settle + remainder == add
 
-    key = idempotency_key or f"credit:{reason}:{user.id}:{add}:{debt}:{int(locked.ai_stars or 0)}"
+    if not idempotency_key:
+        raise ForbiddenError(
+            "Stars credit requires a stable source-event idempotency key "
+            "(purchase id, payout_key, grant key, or job id) — never balance-derived"
+        )
+    key = ledger.require_idempotency_key(idempotency_key, label="credit")
     mut = ledger.record_and_mutate(
         db,
         locked,
@@ -354,13 +394,20 @@ def apply_iap_clawback(
     locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
+    if not idempotency_key:
+        raise ForbiddenError(
+            "Stars clawback requires a stable source-event idempotency key "
+            "(notification / adjustment id)"
+        )
     balance = int(locked.ai_stars or 0)
     debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
-    from_balance = min(balance, need)
+    # Preserve active holds so capture cannot fail into unpaid delivery.
+    held = ledger.held_stars(db, locked.id)
+    from_balance = min(max(0, balance - held), need)
     added_debt = need - from_balance
     new_balance = balance - from_balance
     new_debt = debt + added_debt
-    key = idempotency_key or f"clawback:{user.id}:{need}:{related_iap_adjustment_id}"
+    key = ledger.require_idempotency_key(idempotency_key, label="clawback")
     mut = ledger.record_and_mutate(
         db,
         locked,
@@ -375,7 +422,12 @@ def apply_iap_clawback(
         related_iap_adjustment_id=related_iap_adjustment_id,
         related_purchase_id=related_purchase_id,
         reason="iap_clawback",
-        meta={"from_balance": from_balance, "added_debt": added_debt, "need": need},
+        meta={
+            "from_balance": from_balance,
+            "added_debt": added_debt,
+            "need": need,
+            "held_preserved": held,
+        },
     )
     _log.info(
         "ai_stars_iap_clawback user_id=%s need=%s from_balance=%s debt_add=%s remaining=%s debt=%s",
@@ -410,11 +462,16 @@ def restore_iap_clawback(
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
     debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
+    if not idempotency_key:
+        raise ForbiddenError(
+            "Stars restore requires a stable source-event idempotency key "
+            "(notification / adjustment id)"
+        )
     debt_reduced = min(debt, restore)
     remainder = restore - debt_reduced
     new_debt = debt - debt_reduced
     new_balance = balance + remainder
-    key = idempotency_key or f"restore:{user.id}:{restore}:{related_iap_adjustment_id}"
+    key = ledger.require_idempotency_key(idempotency_key, label="restore")
     mut = ledger.record_and_mutate(
         db,
         locked,
@@ -461,12 +518,17 @@ def debit_stars(
     """
     from app.services import stars_wallet_accounting as ledger
 
+    if not idempotency_key:
+        raise ForbiddenError(
+            "Stars debit requires a stable source-event idempotency key "
+            "(reservation capture key or job/run id)"
+        )
+    key = ledger.require_idempotency_key(idempotency_key, label="debit")
     cost = feature_cost(feature)
     if user_has_unlimited_stars(user):
         locked = _lock_user_wallet(db, user.id)
         if locked is None:
             return int(getattr(user, "ai_stars", 0) or 0)
-        key = idempotency_key or f"exemption:{feature}:{user.id}:{related_ai_job_id}"
         ledger.record_and_mutate(
             db,
             locked,
@@ -500,9 +562,6 @@ def debit_stars(
             "Buy a Stars package when the shop opens, or use your starter Stars."
         )
     new_balance = balance - cost
-    key = idempotency_key or (
-        f"debit:{feature}:{user.id}:{related_ai_job_id}:{logical_operation_id}"
-    )
     mut = ledger.record_and_mutate(
         db,
         locked,

@@ -171,19 +171,27 @@ def create_ai_fabric_asset(
             ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
             ai_stars.reconcile_finite_override_db_flag(db, user)
             db.commit()
-        except ForbiddenError:
-            # Tile already generated; rare race — keep the fabric, skip wallet debit.
+        except ForbiddenError as settle_exc:
+            # Fail closed: never publish a fabric without settlement.
             logger.warning(
-                "fabric_ai stars capture skipped after success user_id=%s", user.id
+                "fabric_ai stars capture failed after tile user_id=%s — discarding",
+                user.id,
             )
             try:
+                db.delete(row)
                 ai_stars.release_stars_reservation(
                     db, user, idempotency_key=res_key, reason="capture_failed"
                 )
                 db.commit()
             except Exception:  # noqa: BLE001
                 db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Stars settlement failed; fabric was not published.",
+            ) from settle_exc
         return row
+    except HTTPException:
+        raise
     except Exception:
         try:
             ai_stars.release_stars_reservation(

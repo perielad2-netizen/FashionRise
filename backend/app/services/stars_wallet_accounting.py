@@ -162,6 +162,23 @@ class LedgerMutationResult:
     already_applied: bool = False
 
 
+def require_idempotency_key(idempotency_key: str | None, *, label: str) -> str:
+    key = (idempotency_key or "").strip()
+    if not key:
+        raise ForbiddenError(f"Stars {label} requires a stable source-event idempotency key")
+    if key.endswith(":none") or ":none:" in key or key.endswith(":None"):
+        raise ForbiddenError(f"Stars {label} idempotency key must not use a shared :none identity")
+    return key
+
+
+def reservation_key(*, feature: str, user_id: uuid.UUID, durable_id: str) -> str:
+    """Build a unique reservation key. ``durable_id`` must identify one billable op."""
+    did = (durable_id or "").strip()
+    if not did or did.lower() == "none":
+        raise ForbiddenError("Stars reservation requires a durable operation identity")
+    return f"stars_res:{feature}:{user_id}:{did}"
+
+
 def record_and_mutate(
     db: Session,
     locked: User,
@@ -188,8 +205,13 @@ def record_and_mutate(
     meta: dict[str, Any] | None = None,
     skip_balance_write: bool = False,
 ) -> LedgerMutationResult:
-    """Idempotent mutate + ledger append under an already-locked wallet row."""
-    existing = find_txn_by_idempotency(db, idempotency_key)
+    """Idempotent mutate + ledger append under an already-locked wallet row.
+
+    Wallet column update and ledger insert share one SAVEPOINT so an idempotency
+    conflict rolls both back together (no orphan balance write).
+    """
+    key = require_idempotency_key(idempotency_key, label=txn_type)
+    existing = find_txn_by_idempotency(db, key)
     if existing is not None:
         return LedgerMutationResult(
             balance=int(locked.ai_stars or 0),
@@ -201,19 +223,24 @@ def record_and_mutate(
 
     bal_before = int(locked.ai_stars or 0)
     debt_before = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
-    if skip_balance_write:
-        rev = apply_wallet_update(
-            db, locked, user, new_balance=bal_before, new_debt=debt_before
-        )
-        bal_after, debt_after = bal_before, debt_before
-    else:
-        rev = apply_wallet_update(
-            db, locked, user, new_balance=new_balance, new_debt=new_debt
-        )
-        bal_after, debt_after = int(new_balance), int(new_debt)
+    bal_after = bal_before if skip_balance_write else int(new_balance)
+    debt_after = debt_before if skip_balance_write else int(new_debt)
 
     try:
         with db.begin_nested():
+            # Re-check inside savepoint against concurrent inserters.
+            existing_inner = find_txn_by_idempotency(db, key)
+            if existing_inner is not None:
+                return LedgerMutationResult(
+                    balance=int(locked.ai_stars or 0),
+                    debt=int(getattr(locked, "ai_stars_iap_debt", 0) or 0),
+                    revision=wallet_revision(locked),
+                    txn=existing_inner,
+                    already_applied=True,
+                )
+            rev = apply_wallet_update(
+                db, locked, user, new_balance=bal_after, new_debt=debt_after
+            )
             txn = _append_txn(
                 db,
                 locked=locked,
@@ -224,7 +251,7 @@ def record_and_mutate(
                 debt_before=debt_before,
                 debt_after=debt_after,
                 wallet_revision_after=rev,
-                idempotency_key=idempotency_key,
+                idempotency_key=key,
                 feature=feature,
                 advertised_cost=advertised_cost,
                 charged_amount=charged_amount,
@@ -241,12 +268,26 @@ def record_and_mutate(
                 meta=meta,
             )
     except IntegrityError:
-        existing = find_txn_by_idempotency(db, idempotency_key)
+        # Savepoint rolled back — re-load wallet columns from DB into identity map.
+        fresh = db.scalar(
+            select(User)
+            .where(User.id == locked.id)
+            .execution_options(populate_existing=True)
+        )
+        if fresh is not None:
+            user.ai_stars = int(fresh.ai_stars or 0)
+            user.ai_stars_iap_debt = max(
+                0, int(getattr(fresh, "ai_stars_iap_debt", 0) or 0)
+            )
+            user.ai_stars_wallet_revision = wallet_revision(fresh)
+        existing = find_txn_by_idempotency(db, key)
         if existing is not None:
             return LedgerMutationResult(
-                balance=int(locked.ai_stars or 0),
-                debt=int(getattr(locked, "ai_stars_iap_debt", 0) or 0),
-                revision=wallet_revision(locked),
+                balance=int(getattr(fresh or locked, "ai_stars", 0) or 0),
+                debt=max(
+                    0, int(getattr(fresh or locked, "ai_stars_iap_debt", 0) or 0)
+                ),
+                revision=wallet_revision(fresh or locked),
                 txn=existing,
                 already_applied=True,
             )
@@ -255,10 +296,57 @@ def record_and_mutate(
     return LedgerMutationResult(
         balance=bal_after,
         debt=debt_after,
-        revision=rev,
+        revision=wallet_revision(locked),
         txn=txn,
         already_applied=False,
     )
+
+
+def reconcile_wallet_to_ledger(db: Session, user_id: uuid.UUID) -> dict[str, Any]:
+    """Exact balance/debt check: last ledger row afters must match ``users`` columns."""
+    locked = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise ForbiddenError("Account not found")
+    last = db.scalar(
+        select(StarsWalletTransaction)
+        .where(StarsWalletTransaction.user_id == user_id)
+        .order_by(
+            StarsWalletTransaction.wallet_revision_after.desc(),
+            StarsWalletTransaction.created_at.desc(),
+        )
+        .limit(1)
+    )
+    bal = int(locked.ai_stars or 0)
+    debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
+    rev = wallet_revision(locked)
+    if last is None:
+        return {
+            "ok": bal == 0 and debt == 0 and rev == 0,
+            "balance": bal,
+            "debt": debt,
+            "revision": rev,
+            "ledger": None,
+        }
+    ok = (
+        int(last.balance_after) == bal
+        and int(last.debt_after) == debt
+        and int(last.wallet_revision_after) == rev
+    )
+    return {
+        "ok": ok,
+        "balance": bal,
+        "debt": debt,
+        "revision": rev,
+        "ledger_balance_after": int(last.balance_after),
+        "ledger_debt_after": int(last.debt_after),
+        "ledger_revision": int(last.wallet_revision_after),
+        "ledger_idempotency_key": last.idempotency_key,
+    }
 
 
 @dataclass(frozen=True)

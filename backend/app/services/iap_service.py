@@ -510,7 +510,12 @@ def _persist_credit(
 
     try:
         balance = ai_stars.credit_stars(
-            db, user, stars, reason=f"iap:{platform}:{product_id}"
+            db,
+            user,
+            stars,
+            reason=f"iap:{platform}:{product_id}",
+            idempotency_key=f"iap:credit:{platform}:{transaction_id}",
+            related_purchase_id=row.id,
         )
         if platform == "ios":
             apple_asn.attach_unmatched_takebacks_to_purchase(

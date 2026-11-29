@@ -202,14 +202,26 @@ def test_refund_partial_spend_creates_debt(db_session, monkeypatch):
     assert int(user.ai_stars_iap_debt) == 450
 
     # Subsequent legitimate credit settles debt first.
-    bal = ai_stars.credit_stars(db_session, user, 100, reason="test_settle")
+    bal = ai_stars.credit_stars(
+        db_session,
+        user,
+        100,
+        reason="test_settle",
+        idempotency_key=f"test-settle-1:{user.id}",
+    )
     db_session.commit()
     db_session.refresh(user)
     assert bal == 0
     assert int(user.ai_stars) == 0
     assert int(user.ai_stars_iap_debt) == 350
 
-    bal2 = ai_stars.credit_stars(db_session, user, 400, reason="test_settle2")
+    bal2 = ai_stars.credit_stars(
+        db_session,
+        user,
+        400,
+        reason="test_settle2",
+        idempotency_key=f"test-settle-2:{user.id}",
+    )
     db_session.commit()
     db_session.refresh(user)
     assert bal2 == 50

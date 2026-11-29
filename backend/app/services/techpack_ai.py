@@ -2080,8 +2080,21 @@ def debit_pdf_stars_on_success(db: Session, run_id: uuid.UUID) -> None:
                 "pdf",
                 idempotency_key=f"debit:pdf:run:{run.id}",
             )
-    except ForbiddenError:
-        return
+    except ForbiddenError as settle_exc:
+        # Fail closed — do not mark completed PDF as settled without charge.
+        req["stars_settle_failed"] = True
+        run.request = req
+        run.status = "failed"
+        run.error_message = "Stars settlement failed; PDF was not published."
+        db.add(run)
+        ai_stars.release_stars_reservation(
+            db,
+            user,
+            idempotency_key=f"stars_res:pdf:{user.id}:{run.id}",
+            reason="capture_failed",
+        )
+        db.commit()
+        raise settle_exc
     req["stars_debited"] = True
     run.request = req
     db.add(run)
@@ -2116,6 +2129,16 @@ def _fail_run_preserve_cost(
     result["actual_cost_usd_cents"] = run_row.cost_usd_cents
     run_row.result = result
     db.add(run_row)
+    user = db.get(User, run_row.user_id)
+    if user is not None:
+        from app.services import ai_stars as _stars
+
+        _stars.release_stars_reservation(
+            db,
+            user,
+            idempotency_key=f"stars_res:pdf:{user.id}:{run_row.id}",
+            reason="techpack_failed",
+        )
     db.commit()
 
 

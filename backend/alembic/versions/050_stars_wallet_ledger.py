@@ -236,8 +236,30 @@ def upgrade() -> None:
         """
     )
 
+    # Append-only enforcement — ledger rows may never be updated or deleted.
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION stars_wallet_transactions_append_only()
+        RETURNS trigger AS $$
+        BEGIN
+          RAISE EXCEPTION 'stars_wallet_transactions is append-only';
+        END;
+        $$ LANGUAGE plpgsql;
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_stars_wallet_transactions_append_only
+        BEFORE UPDATE OR DELETE ON stars_wallet_transactions
+        FOR EACH ROW
+        EXECUTE PROCEDURE stars_wallet_transactions_append_only();
+        """
+    )
+
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS trg_stars_wallet_transactions_append_only ON stars_wallet_transactions")
+    op.execute("DROP FUNCTION IF EXISTS stars_wallet_transactions_append_only()")
     op.drop_index(
         "ix_stars_wallet_transactions_user_created",
         table_name="stars_wallet_transactions",

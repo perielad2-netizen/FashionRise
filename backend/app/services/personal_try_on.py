@@ -1204,10 +1204,14 @@ def enqueue_personal_try_on(
     from app.core.errors import ForbiddenError as StarsForbidden
     from app.services.ai_service import _assert_magic_spend_if_needed
 
+    durable = (smart_operation_id or "").strip() or (key or "").strip()
+    if not durable:
+        durable = str(uuid.uuid4())
     try:
         _assert_magic_spend_if_needed(
             db,
             user,
+            durable_id=durable,
             operation_id=(smart_operation_id or "").strip() or None,
         )
     except StarsForbidden as exc:
@@ -2275,12 +2279,12 @@ def enqueue_garment_realism(
     if existing is not None:
         return existing
 
-    # Affordability only — Stars wait for the final FASHN / Try On look success.
+    # Affordability only — do NOT reserve; Stars wait for the final look success.
     from app.core.errors import ForbiddenError as StarsForbidden
-    from app.services.ai_service import _assert_magic_spend_if_needed
+    from app.services import ai_stars as _stars_gate
 
     try:
-        _assert_magic_spend_if_needed(db, user, operation_id=None)
+        _stars_gate.assert_can_spend_magic(db, user)
     except StarsForbidden as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 

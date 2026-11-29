@@ -930,8 +930,24 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
                         related_ai_job_id=job.id,
                     )
                 result_data["stars_debited"] = True
-            except ForbiddenError:
-                pass
+            except ForbiddenError as settle_exc:
+                # Fail closed — never complete croquis without Stars settlement.
+                job.status = "failed"
+                job.error_message = "Stars settlement failed; look was not published."
+                result_data["stars_debited"] = False
+                result_data["stars_settle_failed"] = True
+                ai_stars.release_stars_reservation(
+                    db,
+                    owner,
+                    idempotency_key=f"stars_res:croquis:{owner.id}:{job.id}",
+                    reason="capture_failed",
+                )
+                if version_row is not None and version_row.status == VERSION_STATUS_AWAITING_REVIEW:
+                    version_row.status = VERSION_STATUS_FAILED
+                    db.add(version_row)
+                logger.warning(
+                    "croquis stars settle failed job_id=%s: %s", job.id, settle_exc
+                )
         if cancelled and owner is not None:
             ai_stars.release_stars_reservation(
                 db,
@@ -947,6 +963,7 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
         # fence already marked provider_called (LIVE_HTTP refuse, CrashBeforeSubmit,
         # or definitive HTTP 4xx rejection with no generated image).
         # Ambiguous post-submit failures MUST use ProviderOutcomeUnknownError.
+        from app.services import ai_stars
         from app.services.personal_croquis_provider import user_safe_provider_rejection_message
 
         version = db.get(PersonalCroquisVersion, version_id)
@@ -968,6 +985,14 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
             reservation.actual_cost_cents = 0
             reservation.error_detail = detail
             db.add(reservation)
+        owner_rel = db.get(User, job.user_id) if job.user_id else None
+        if owner_rel is not None:
+            ai_stars.release_stars_reservation(
+                db,
+                owner_rel,
+                idempotency_key=f"stars_res:croquis:{owner_rel.id}:{job.id}",
+                reason="croquis_provider_unavailable",
+            )
         db.add(job)
         db.commit()
     except (ProviderOutcomeUnknownError, TimeoutError) as exc:
@@ -1013,6 +1038,19 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
         job.claim_token = None
         if reservation is not None:
             db.add(reservation)
+        # Release Stars hold on definite pre-provider failure; keep hold under
+        # reconciliation so a later capture/manual settle remains possible.
+        if reservation is None or reservation.status == RESERVATION_RELEASED:
+            from app.services import ai_stars as _stars_rel
+
+            owner_rel = db.get(User, job.user_id) if job.user_id else None
+            if owner_rel is not None:
+                _stars_rel.release_stars_reservation(
+                    db,
+                    owner_rel,
+                    idempotency_key=f"stars_res:croquis:{owner_rel.id}:{job.id}",
+                    reason="croquis_failed",
+                )
         db.add(job)
         db.commit()
 
