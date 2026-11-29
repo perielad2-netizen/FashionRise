@@ -375,4 +375,100 @@ describe('AuthProvider account switching', () => {
       expect(screen.getByTestId('stars')).not.toHaveTextContent('1000089')
     })
   })
+
+  describe('applyWalletSnapshot identity + ordering', () => {
+    function WalletProbe() {
+      const { user, applyWalletSnapshot } = useAuth()
+      return (
+        <div>
+          <div data-testid="user-id">{user?.id ?? 'none'}</div>
+          <div data-testid="stars">{user?.ai_stars ?? 'none'}</div>
+          <button
+            type="button"
+            onClick={() =>
+              applyWalletSnapshot({
+                userId: 'user-a',
+                ai_stars: 999362,
+                ai_stars_unlimited: false,
+                capturedAt: 2_000,
+              })
+            }
+          >
+            snap-a
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              applyWalletSnapshot({
+                userId: 'user-b',
+                ai_stars: 1,
+                ai_stars_unlimited: false,
+                capturedAt: 9_000,
+              })
+            }
+          >
+            snap-other
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              applyWalletSnapshot({
+                userId: 'user-a',
+                ai_stars: 999367,
+                ai_stars_unlimited: false,
+                capturedAt: 1_000,
+              })
+            }
+          >
+            snap-stale
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              applyWalletSnapshot({
+                userId: 'user-a',
+                ai_stars: 999352,
+                ai_stars_unlimited: false,
+                capturedAt: 3_000,
+              })
+            }
+          >
+            snap-newer
+          </button>
+        </div>
+      )
+    }
+
+    it('applies same-account snapshot and rejects other-account / older captures', async () => {
+      tokenStore.get.mockReturnValue({ accessToken: 'tok-a', refreshToken: 'ref-a' })
+      api.restoreSession.mockResolvedValue({ ...userA, ai_stars: 999367 })
+
+      render(
+        <AuthProvider>
+          <WalletProbe />
+        </AuthProvider>,
+      )
+      await waitFor(() => expect(screen.getByTestId('user-id')).toHaveTextContent('user-a'))
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'snap-a' }).click()
+      })
+      expect(screen.getByTestId('stars')).toHaveTextContent('999362')
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'snap-other' }).click()
+      })
+      expect(screen.getByTestId('stars')).toHaveTextContent('999362')
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'snap-stale' }).click()
+      })
+      expect(screen.getByTestId('stars')).toHaveTextContent('999362')
+
+      await act(async () => {
+        screen.getByRole('button', { name: 'snap-newer' }).click()
+      })
+      expect(screen.getByTestId('stars')).toHaveTextContent('999352')
+    })
+  })
 })

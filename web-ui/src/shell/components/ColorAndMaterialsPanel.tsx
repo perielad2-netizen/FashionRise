@@ -58,7 +58,7 @@ export function ColorAndMaterialsPanel({
   onToggleEyedropper,
   onNotice,
 }: Props) {
-  const { balance, unlimited, costs, refreshUser, applyWalletSnapshot } = useAiStarsWallet()
+  const { userId, balance, unlimited, costs, refreshUser, applyWalletSnapshot } = useAiStarsWallet()
   const fabricCost = costs.fabric
   const [spendOpen, setSpendOpen] = useState(false)
   const [shopOpen, setShopOpen] = useState(false)
@@ -283,13 +283,19 @@ export function ColorAndMaterialsPanel({
       // Stars debit lands on success — apply response wallet then retry /me
       // (API restarts can 502 a single refresh; snapshot keeps the header honest).
       const { refreshWalletAfterSpend } = await import('@/lib/refreshWalletAfterSpend')
-      await refreshWalletAfterSpend(
-        { refreshUser, applyWalletSnapshot },
-        {
-          ai_stars: created.ai_stars,
-          ai_stars_unlimited: created.ai_stars_unlimited,
-        },
-      )
+      if (userId) {
+        await refreshWalletAfterSpend(
+          { refreshUser, applyWalletSnapshot },
+          {
+            userId,
+            ai_stars: created.ai_stars,
+            ai_stars_unlimited: created.ai_stars_unlimited,
+            capturedAt: Date.now(),
+          },
+        )
+      } else {
+        await refreshWalletAfterSpend({ refreshUser, applyWalletSnapshot })
+      }
       onNotice?.(
         `AI fabric “${created.name}” saved. Tap Fill inside a closed region.`,
       )

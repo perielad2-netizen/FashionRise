@@ -1170,8 +1170,9 @@ def enqueue_personal_try_on(
         }
     else:
         estimate = estimate_try_on_cost_cents()
-        # Owner-allowlisted shared Model B reuse: reserve at least the sunburst floor
-        # (soft estimate — not a billed max). Covers jobs that will take the shared path.
+        # When Model B reuse is available, reserve at least the sunburst floor
+        # (soft estimate — not a billed max) so a plate hit is covered. Does not
+        # force the shared path — worker still falls through without a plate.
         if (
             provider_name == TRY_ON_PROVIDER_OPENAI
             and try_on_model_b_look_available_for_user(user)
@@ -1313,15 +1314,12 @@ def enqueue_personal_try_on(
         "mode": "try_on_person",
         "design_hints": hints,
     }
-    # Bounded private Model B validation: require Magic plate; block automatic
-    # paid fallbacks (Max / realism / raw-sketch) for this job end-to-end.
-    if (
-        provider_name == TRY_ON_PROVIDER_OPENAI
-        and try_on_model_b_look_available_for_user(user)
-    ):
-        input_data["model_b_look_required"] = True
-        input_data["no_automatic_paid_fallback"] = True
-        input_data["shared_look_renderer_planned"] = True
+    # Public GA: do NOT freeze model_b_look_required here. The worker reuses a
+    # matching Magic plate when available and falls through to ordinary Try On
+    # otherwise. Strict required + no-fallback flags are for explicit validation
+    # jobs only (set on input by the validation path, never for normal enqueue).
+    # Reservation estimate above still floors at the Model B soft cost when the
+    # feature is available so a plate hit does not exceed max_exposure.
     if fashn_prep_meta is not None:
         input_data["fashn_prep"] = fashn_prep_meta
     if approved_frozen is not None:
