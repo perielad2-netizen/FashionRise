@@ -63,6 +63,8 @@ vi.mock('@/services/competitionsApi', () => ({
     reward_stars: 10,
     rewards_enabled: false,
   })),
+  notifyRewardPopupsRefresh: vi.fn(),
+  notifyStreakStatusRefresh: vi.fn(),
 }))
 
 import { AuthProvider, useAuth } from '@/services/auth/AuthProvider'

@@ -30,6 +30,8 @@ class StreakStatus:
     reward_streak: int = 0
     # 1..STREAK_REWARD_DAYS progress inside the current reward cycle (never 8/7).
     cycle_day: int = 0
+    # True only when the completed cycle has a matching star_payouts row.
+    cycle_reward_credited: bool = False
 
 
 def utc_today(now: datetime | None = None) -> date:
@@ -96,6 +98,24 @@ def effective_reward_streak(row: LoginStreak, today: date) -> int:
     return current
 
 
+def _cycle_reward_credited(
+    db: Session,
+    *,
+    user_id,
+    reward_streak: int,
+    last_reward_checkin_date: date | None,
+    rewards_live: bool,
+) -> bool:
+    """Day-7 success copy requires matching payout evidence — never infer."""
+    if not rewards_live or reward_streak <= 0 or reward_streak % STREAK_REWARD_DAYS != 0:
+        return False
+    if last_reward_checkin_date is None:
+        return False
+    period = reward_streak // STREAK_REWARD_DAYS
+    payout_key = f"streak:{user_id}:{last_reward_checkin_date.isoformat()}:cycle{period}"
+    return has_payout(db, payout_key)
+
+
 def streak_status(db: Session, user: User, *, now: datetime | None = None) -> StreakStatus:
     from app.services.fashionrise_reward_gates import streak_day_is_reward_eligible
 
@@ -104,6 +124,8 @@ def streak_status(db: Session, user: User, *, now: datetime | None = None) -> St
     current = effective_streak(row, today)
     rewards_live = streak_day_is_reward_eligible(today)
     reward_current = effective_reward_streak(row, today) if rewards_live else 0
+    # Progress shown to users must match reward eligibility, not visit streak.
+    progress_source = reward_current if rewards_live else 0
     return StreakStatus(
         current_streak=current,
         last_checkin_date=row.last_checkin_date,
@@ -113,7 +135,14 @@ def streak_status(db: Session, user: User, *, now: datetime | None = None) -> St
         stars_awarded=0,
         rewards_enabled=rewards_live,
         reward_streak=reward_current,
-        cycle_day=cycle_day_from_streak(current),
+        cycle_day=cycle_day_from_streak(progress_source),
+        cycle_reward_credited=_cycle_reward_credited(
+            db,
+            user_id=user.id,
+            reward_streak=reward_current,
+            last_reward_checkin_date=row.last_reward_checkin_date,
+            rewards_live=rewards_live,
+        ),
     )
 
 
@@ -148,6 +177,7 @@ def record_daily_checkin(
             rewards_enabled=status.rewards_enabled,
             reward_streak=status.reward_streak,
             cycle_day=status.cycle_day,
+            cycle_reward_credited=status.cycle_reward_credited,
         )
 
     if last is not None and (today - last).days == 1:
@@ -190,6 +220,14 @@ def record_daily_checkin(
             stars = STREAK_REWARD_STARS
 
     db.commit()
+    reward_out = new_reward_streak if rewards_live else 0
+    credited = bool(rewarded) or _cycle_reward_credited(
+        db,
+        user_id=user.id,
+        reward_streak=reward_out,
+        last_reward_checkin_date=row.last_reward_checkin_date if rewards_live else None,
+        rewards_live=rewards_live,
+    )
     return StreakStatus(
         current_streak=new_streak,
         last_checkin_date=today,
@@ -198,8 +236,9 @@ def record_daily_checkin(
         rewarded_this_checkin=rewarded,
         stars_awarded=stars,
         rewards_enabled=rewards_live,
-        reward_streak=new_reward_streak if rewards_live else 0,
-        cycle_day=cycle_day_from_streak(new_streak),
+        reward_streak=reward_out,
+        cycle_day=cycle_day_from_streak(reward_out if rewards_live else 0),
+        cycle_reward_credited=credited,
     )
 
 

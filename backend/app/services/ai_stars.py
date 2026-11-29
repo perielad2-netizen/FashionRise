@@ -10,6 +10,7 @@ Owner emails in ``AI_STARS_UNLIMITED_EMAILS`` never debit, unless listed in
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from sqlalchemy import select, update
@@ -146,16 +147,24 @@ def assert_can_spend(db: Session, user: User, feature: Feature | str) -> None:
         )
 
 
-def credit_stars(db: Session, user: User, amount: int, *, reason: str = "iap") -> int:
-    """Credit Stars after verified purchase. Settles outstanding IAP refund debt first.
+@dataclass(frozen=True)
+class StarsCreditSplit:
+    """Authoritative settlement from the locked wallet row at credit time."""
 
-    Policy: ``ai_stars`` never goes negative. ``ai_stars_iap_debt`` tracks Stars Apple
-    refunded that were already spent. New credits offset debt before increasing balance.
-    Returns the new spendable balance (not including debt).
-    """
+    balance: int
+    amount: int
+    settled_debt: int
+    wallet_credit: int
+
+
+def credit_stars_split(
+    db: Session, user: User, amount: int, *, reason: str = "iap"
+) -> StarsCreditSplit:
+    """Credit Stars under FOR UPDATE. Settled debt + wallet credit always equals amount."""
     add = max(0, int(amount))
     if add <= 0:
-        return int(getattr(user, "ai_stars", 0) or 0)
+        bal = int(getattr(user, "ai_stars", 0) or 0)
+        return StarsCreditSplit(balance=bal, amount=0, settled_debt=0, wallet_credit=0)
     locked = db.scalar(select(User).where(User.id == user.id).with_for_update())
     if locked is None:
         raise ForbiddenError("Account not found")
@@ -164,6 +173,7 @@ def credit_stars(db: Session, user: User, amount: int, *, reason: str = "iap") -
     new_debt = debt - settle
     remainder = add - settle
     new_balance = int(locked.ai_stars or 0) + remainder
+    assert settle + remainder == add
     db.execute(
         update(User)
         .where(User.id == locked.id)
@@ -182,7 +192,22 @@ def credit_stars(db: Session, user: User, amount: int, *, reason: str = "iap") -
         new_debt,
         reason,
     )
-    return new_balance
+    return StarsCreditSplit(
+        balance=new_balance,
+        amount=add,
+        settled_debt=settle,
+        wallet_credit=remainder,
+    )
+
+
+def credit_stars(db: Session, user: User, amount: int, *, reason: str = "iap") -> int:
+    """Credit Stars after verified purchase. Settles outstanding IAP refund debt first.
+
+    Policy: ``ai_stars`` never goes negative. ``ai_stars_iap_debt`` tracks Stars Apple
+    refunded that were already spent. New credits offset debt before increasing balance.
+    Returns the new spendable balance (not including debt).
+    """
+    return credit_stars_split(db, user, amount, reason=reason).balance
 
 
 def apply_iap_clawback(

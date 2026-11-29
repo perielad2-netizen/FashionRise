@@ -80,6 +80,8 @@ class ClaimAwardResultRead(BaseModel):
     newly_credited: bool = False
     already_claimed: bool = False
     ai_stars: int = 0
+    stars_settled_debt: int = 0
+    stars_wallet_credit: int = 0
 
 
 class CategoryBoardEntryRead(BaseModel):
@@ -117,3 +119,24 @@ class StreakStatusRead(BaseModel):
     reward_streak: int = 0
     # 1..reward_every_days for UI (never exceeds the cycle, e.g. never 8/7).
     cycle_day: int = 0
+    # True only when a completed cycle has matching star_payouts evidence.
+    cycle_reward_credited: bool = False
+
+
+class RewardConfirmationRead(BaseModel):
+    id: str
+    payout_key: str
+    reason: str
+    title: str
+    achievement: str
+    stars_amount: int
+    stars_settled_debt: int = 0
+    stars_wallet_credit: int = 0
+    created_at: str | None = None
+    acknowledged_at: str | None = None
+
+
+class RewardConfirmationAckRead(BaseModel):
+    id: str
+    acknowledged_at: str | None = None
+    ai_stars: int = 0

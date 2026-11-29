@@ -74,6 +74,8 @@ vi.mock('@/services/competitionsApi', () => ({
     reward_stars: 10,
     rewards_enabled: false,
   })),
+  notifyRewardPopupsRefresh: vi.fn(),
+  notifyStreakStatusRefresh: vi.fn(),
   fetchStreakStatus: vi.fn(),
   fetchCompetitionStatus: vi.fn(),
   fetchCompetitionAwards: vi.fn(),

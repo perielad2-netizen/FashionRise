@@ -179,6 +179,44 @@ class StarPayout(Base):
     )
 
 
+class RewardConfirmation(Base):
+    """Server-persisted congratulatory popup after a Stars payout commits.
+
+    Distinct from competition claim (pre-credit). Rows are created only once a
+    ``star_payouts`` credit succeeds, then survive app close / device switch
+    until the user acknowledges the dialog.
+    """
+
+    __tablename__ = "reward_confirmations"
+    __table_args__ = (
+        UniqueConstraint("payout_key", name="uq_reward_confirmations_payout_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    payout_key: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    reason: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    achievement: Mapped[str] = mapped_column(String(280), nullable=False)
+    stars_amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Refund-debt settlement split (authoritative at credit time).
+    stars_settled_debt: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    stars_wallet_credit: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class LoginStreak(Base):
     __tablename__ = "login_streaks"
 

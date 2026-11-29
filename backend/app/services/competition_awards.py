@@ -224,7 +224,21 @@ def credit_payout_idempotent(
             db.flush()
     except IntegrityError:
         return False
-    ai_stars.credit_stars(db, user, int(amount), reason=reason)
+    split = ai_stars.credit_stars_split(db, user, int(amount), reason=reason)
+    if split.settled_debt + split.wallet_credit != split.amount:
+        raise RuntimeError("Stars credit split invariant violated")
+    # Universal celebrate queue — same nested transaction as payout + wallet credit.
+    from app.services.reward_confirmations import enqueue_reward_confirmation
+
+    enqueue_reward_confirmation(
+        db,
+        user_id=user_id,
+        payout_key=payout_key,
+        reason=reason,
+        stars_amount=int(amount),
+        stars_settled_debt=split.settled_debt,
+        stars_wallet_credit=split.wallet_credit,
+    )
     return True
 
 
@@ -310,13 +324,16 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
 
     already_claimed = award.claimed_at is not None
     newly_credited = False
+    reason = f"competition_{award.category}"
+    settled = 0
+    wallet_gain = 0
     if not already_claimed:
         newly_credited = credit_payout_idempotent(
             db,
             user_id=user.id,
             amount=int(award.stars_amount),
             payout_key=award.payout_key,
-            reason=f"competition_{award.category}",
+            reason=reason,
         )
         payout = db.scalar(select(StarPayout).where(StarPayout.payout_key == award.payout_key))
         if payout is None:
@@ -325,6 +342,19 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
         db.add(award)
         db.commit()
         db.refresh(award)
+        db.refresh(user)
+        # Settlement figures come from the confirmation row created under locked credit.
+        from app.models.competition import RewardConfirmation
+
+        conf = db.scalar(
+            select(RewardConfirmation).where(RewardConfirmation.payout_key == award.payout_key)
+        )
+        if conf is not None:
+            settled = int(conf.stars_settled_debt or 0)
+            wallet_gain = int(conf.stars_wallet_credit or 0)
+    else:
+        # Already claimed via the original Receive Stars dialog — do not recreate
+        # historical celebrate rows on idempotent retries.
         db.refresh(user)
     return {
         "id": str(award.id),
@@ -336,6 +366,8 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
         "newly_credited": bool(newly_credited),
         "already_claimed": already_claimed,
         "ai_stars": int(user.ai_stars or 0),
+        "stars_settled_debt": int(settled),
+        "stars_wallet_credit": int(wallet_gain if newly_credited else 0),
     }
 
 

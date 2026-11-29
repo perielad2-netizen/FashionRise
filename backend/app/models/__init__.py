@@ -48,6 +48,7 @@ from app.models.competition import (
     CompetitionGroupMember,
     CompetitionWeek,
     LoginStreak,
+    RewardConfirmation,
     StarPayout,
 )
 from app.models.account_classification_event import AccountClassificationEvent
@@ -107,6 +108,7 @@ __all__ = [
     "GooglePlayReconcileRun",
     "GarmentTemplate",
     "LoginStreak",
+    "RewardConfirmation",
     "MagicLookMeta",
     "MaterialDefinition",
     "PersonalCroquis",

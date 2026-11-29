@@ -18,9 +18,12 @@ from app.schemas.competition import (
     CompetitionAwardRead,
     CompetitionStatusRead,
     PendingAwardClaimRead,
+    RewardConfirmationAckRead,
+    RewardConfirmationRead,
     StreakStatusRead,
 )
 from app.services import competition_awards, competition_service, login_streak
+from app.services import reward_confirmations
 from app.services.competition_awards import CATEGORY_LABELS
 from app.services.competition_clock import competition_week_start, ensure_utc, week_key
 from app.services.login_streak import STREAK_REWARD_DAYS, STREAK_REWARD_STARS
@@ -102,6 +105,37 @@ def claim_award(
     return ClaimAwardResultRead.model_validate(result)
 
 
+@router.get("/rewards/confirmations/pending", response_model=list[RewardConfirmationRead])
+def pending_reward_confirmations(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[RewardConfirmationRead]:
+    """Post-credit congratulate queue (survives app close / device switch)."""
+    rows = reward_confirmations.list_pending_confirmations(db, user)
+    return [
+        RewardConfirmationRead.model_validate(reward_confirmations.confirmation_to_dict(row))
+        for row in rows
+    ]
+
+
+@router.post(
+    "/rewards/confirmations/{confirmation_id}/ack",
+    response_model=RewardConfirmationAckRead,
+)
+def acknowledge_reward_confirmation(
+    confirmation_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> RewardConfirmationAckRead:
+    """Mark a celebrate dialog as seen (idempotent)."""
+    row = reward_confirmations.acknowledge_confirmation(db, user, confirmation_id)
+    return RewardConfirmationAckRead(
+        id=str(row.id),
+        acknowledged_at=row.acknowledged_at.isoformat() if row.acknowledged_at else None,
+        ai_stars=int(user.ai_stars or 0),
+    )
+
+
 @router.get("/streak", response_model=StreakStatusRead)
 def get_streak(
     db: Session = Depends(get_db),
@@ -120,6 +154,7 @@ def get_streak(
         rewards_enabled=status.rewards_enabled,
         reward_streak=status.reward_streak,
         cycle_day=status.cycle_day,
+        cycle_reward_credited=status.cycle_reward_credited,
     )
 
 
@@ -142,4 +177,5 @@ def post_streak_checkin(
         rewards_enabled=status.rewards_enabled,
         reward_streak=status.reward_streak,
         cycle_day=status.cycle_day,
+        cycle_reward_credited=status.cycle_reward_credited,
     )
