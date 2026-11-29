@@ -304,8 +304,10 @@ class Settings(BaseSettings):
     # owned Magic plate matches the design freeze, Try On uses person + Magic
     # plate (no Social publish, no designer reward). Stars stay Magic-bucket 10.
     try_on_person_model_b_look_enabled: bool = False
-    # Owner-only rollout allowlist for private Model B look reuse validation.
-    # Comma-separated emails / usernames / user ids. Empty = nobody (never GA).
+    # Optional restriction for shared Model B Magic-plate reuse.
+    # Comma-separated emails / usernames / user ids.
+    # Empty = everyone when the feature flag is on (public GA).
+    # Non-empty = only listed users (ops can shrink without flipping the flag).
     try_on_person_model_b_look_owner_allowlist: str = ""
     # Soft reservation estimate (cents) for gpt-image-2.6-sunburst high 1024x1536.
     # Distinct from usage-derived actual_cost_cents. Floor applied in estimator.

@@ -79,6 +79,8 @@ describe('apiRequest refresh-on-401 (V2-0012 / V2-0013)', () => {
       refreshToken: 'refresh-2',
     })
     expect(fetchMock).toHaveBeenCalledTimes(3)
+    const firstInit = fetchMock.mock.calls[0][1] as RequestInit
+    expect(firstInit.cache).toBe('no-store')
     const retryAuth = (fetchMock.mock.calls[2][1] as RequestInit).headers as Record<string, string>
     expect(retryAuth.Authorization).toBe('Bearer new-access')
   })

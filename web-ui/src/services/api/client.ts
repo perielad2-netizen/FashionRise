@@ -152,6 +152,9 @@ async function authorizedFetch(path: string, options: FetchAuthOptions = {}): Pr
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       signal: options.signal,
+      // Wallet/session GETs must never reuse a cached /auth/me from another
+      // account or a pre-debit response (SW / browser HTTP cache).
+      cache: 'no-store',
     })
   } catch {
     throw new ApiError('Unable to reach FashionRise. Check that the API is running.', 0, null)
