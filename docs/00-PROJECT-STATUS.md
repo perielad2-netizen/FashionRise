@@ -3,9 +3,63 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 04:15 Asia/Jerusalem — **P1 Stars wallet / AI usage integrity audit** (read-only) · STOP for PM before corrections · #558 deploy undisturbed
+**Last updated:** 2026-11-29 04:25 Asia/Jerusalem — **P1 Stars cancel-refund hotfix** (BE+FE) · deploy BE→FE→orphan worker · #558 / #560 preserved
 
-## P1 — Stars wallet & AI usage integrity audit (2026-11-29 Asia/Jerusalem) — STOP FOR PM
+## P1 — Stars cancel-after-complete hotfix (2026-11-29 Asia/Jerusalem) — LIVE TARGET
+
+PM accepted #560 investigation. Focused implementation on `cursor/web-stars-cancel-refund-hotfix-77c6`.
+
+### Corrections shipped
+
+| Layer | Change |
+| --- | --- |
+| BE `cancel_ai_job` | Completed successful deliveries are financially final — cancel is harmless/idempotent, **no Stars refund**, assets/status preserved. Serialize with `pg_advisory_xact_lock` + `FOR UPDATE`; re-read job+wallet under lock. |
+| BE charge evidence | `stars_charged_amount` + `stars_charge_evidence` (`debited` / `sibling_marker` / `unlimited_exempt` / `already_charged`). Refunds only from verified positive charged amount — never invent from current prices or bare legacy markers. Dual/smart: one refund max per logical op. |
+| BE unlimited | Unlimited exemptions mark `unlimited_exempt` with amount 0 — cancel never credits. |
+| FE `closeMagicPanel` | Cancel only when `capturing` / `submitting` / `polling`. Completed / My Looks / close → local close only. |
+| FE Fitting Room | `cancelRunning` cancels in-flight job only — never `resultJobId` after done. |
+| FE wallet | Existing `refreshUser` after billable success + token-identity stale `/me` guard preserved. |
+| Ops | Orphan `fashionrise-ai-worker.service` shares SKIP LOCKED queue with `@1..3` (no unique ownership). Drain when idle → stop/disable; keep `@1..3`. |
+
+### Tests (mocked providers; no live OpenAI/FASHN)
+
+`backend/tests/test_ai_stars.py` + `useStudioEditor.magicStarsRefresh.test.tsx`: Magic −10 · Try On −10 · Fitting Room −20 · close/cancel-after-complete preserves debit · legacy cancel after complete harmless · dual one charge / no double refund · unlimited no credit · legacy marker no invent-refund · cancel mid-flight no charge · finite override remains finite · FE close completed skips `cancelAiJob` · FE in-flight close still cancels. `tsc --noEmit` + prod FE build pass.
+
+### Restrictions preserved
+
+No retro charges · no manual wallet adjust · no pricing / unlimited / reward / purchase-reconcile changes · no native builds · Apple review + Android Alpha undisturbed · #558 reward confirmations preserved.
+
+### perielad2 vs fashionriseapp — cancel difference (confirmed)
+
+| Check | Result |
+| --- | --- |
+| Account config | **Not** the cause of cancel-after-success. perielad2 is finite via override; fashionriseapp is normal finite. Both can be charged. |
+| Job types | Same `sketch_polish` / `personal_try_on` paths. Fitting Room on perielad2 **never** posts cancel after complete (debit sticks) — FR close path did not call cancel. |
+| API sequence | perielad2: complete → image fetch → `POST …/cancel` within seconds (closeMagicPanel / View in My Looks). fashionriseapp Magic `0b619e19-…`: complete + `stars_debited`, **no cancel**. |
+| Client builds | Same web tip / native 308 & 206 can send cancel; difference is **navigation / panel-close client state**, not wallet class. Dual Magic shows paired sibling cancel timestamps. |
+| Hotfix scope | BE protects **every** user regardless of FE; FE stops new web clients from sending the bad cancel. |
+
+### Production acceptance (owner genuine ops only — no synthetic AI)
+
+After BE+FE live: Magic −10 · Try On Person −10 · Fitting Room −20 · close / My Looks must **not** restore balance.
+
+### Next accounting phase (separate PR)
+
+Append-only `stars_wallet_transactions` ledger · concurrent-spend hardening · exact debit evidence · refund attribution · admin wallet/reward integrity monitoring — design already in §8 below; **do not** implement in this hotfix.
+
+### Deploy evidence (filled on cutover)
+
+| Step | Evidence |
+| --- | --- |
+| PR | (this hotfix) |
+| BE tip | `/opt/fashionrise/src` @ hotfix SHA · `fashionrise-api` + `ai-worker@{1..3}` restarted |
+| FE tip | `/var/www/fashionrise/releases/<sha>-stars-cancel-hotfix` · `/version.json` |
+| Orphan worker | stopped + disabled · `@1..3` active · queue empty before stop |
+| Health | `/health` `/ready` ok |
+
+---
+
+## P1 — Stars wallet & AI usage integrity audit (2026-11-29 Asia/Jerusalem) — STOP FOR PM (accepted)
 
 Read-only production investigation. **No wallet mutations, pricing changes, unlimited/finite config changes, synthetic jobs, native builds, or purchase-semantics edits.** Apple purch/credit ON; Google purch/credit OFF; reconcile APPLY **true** / **300s** preserved. Coordinate with #558 without unrelated changes.
 

@@ -297,4 +297,72 @@ describe('useStudioEditor Magic Stars balance refresh', () => {
     expect(authStore.refreshUser).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByTestId('stars-balance')).toHaveTextContent('1000079'))
   })
+
+  it('closes a completed Magic result without posting cancel (preserves debit)', async () => {
+    settleMagicJobWithImage.mockImplementation(async () => ({
+      jobId: 'job-magic-1',
+      look: {
+        jobId: 'job-magic-1',
+        status: 'completed',
+        summary: 'ok',
+        bullets: [],
+        hasImage: false,
+      },
+      lookObjectUrl: null,
+    }))
+
+    const { result } = renderHook(() => useStudioEditor(), { wrapper })
+    await waitFor(() => expect(result.current.ready).toBe(true))
+
+    act(() => {
+      result.current.onStrokeComplete(strokeF)
+    })
+    await waitFor(() => expect(result.current.strokes.map((s) => s.id)).toEqual(['f1']))
+
+    await act(async () => {
+      result.current.onMagic()
+    })
+    await waitFor(() => expect(result.current.magicPhase).toBe('ready'))
+    cancelAiJob.mockClear()
+
+    await act(async () => {
+      result.current.closeMagicPanel()
+    })
+
+    expect(cancelAiJob).not.toHaveBeenCalled()
+    expect(result.current.magicOpen).toBe(false)
+    expect(result.current.magicPhase).toBe('idle')
+  })
+
+  it('still posts cancel when abandoning an in-flight Magic wait', async () => {
+    settleMagicJobWithImage.mockImplementation(async (_id: string, signal?: AbortSignal) => {
+      return await new Promise((_resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        if (signal?.aborted) {
+          onAbort()
+          return
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    })
+
+    const { result } = renderHook(() => useStudioEditor(), { wrapper })
+    await waitFor(() => expect(result.current.ready).toBe(true))
+
+    act(() => {
+      result.current.onStrokeComplete(strokeF)
+    })
+    await waitFor(() => expect(result.current.strokes.map((s) => s.id)).toEqual(['f1']))
+
+    await act(async () => {
+      result.current.onMagic()
+    })
+    await waitFor(() => expect(result.current.magicPhase).toBe('polling'))
+
+    await act(async () => {
+      result.current.closeMagicPanel()
+    })
+
+    await waitFor(() => expect(cancelAiJob).toHaveBeenCalled())
+  })
 })

@@ -588,3 +588,374 @@ def test_cancel_mid_provider_skips_stars(db_session, stars_env, monkeypatch):
     assert (job.input_data or {}).get("cancel_requested") is True
     assert user.ai_stars == 10
     assert (job.result_data or {}).get("stars_debited") is not True
+
+
+def _seed_finite_user(db_session, *, email: str, username: str, balance: int) -> User:
+    user = User(
+        email=email,
+        username=username,
+        hashed_password="x",
+        is_admin=False,
+        is_active=True,
+        ai_stars=balance,
+        ai_stars_unlimited=False,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def test_magic_success_debits_exactly_10(db_session, stars_env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-magic-10")
+    get_settings.cache_clear()
+    user = _seed_finite_user(
+        db_session, email="magic10@example.com", username="magic10", balance=50
+    )
+    op = str(uuid.uuid4())
+    job = ai_service.enqueue_job(
+        db_session,
+        user,
+        AIJobCreate(
+            job_type="sketch_polish",
+            input_data={
+                "image_base64": _DATA_URL,
+                "magic_operation_id": op,
+                "reference_model_id": "female",
+            },
+        ),
+    )
+    with patch(
+        "app.services.sketch_openai.complete_sketch_job",
+        return_value={"summary": "look ready", "image_base64": _DATA_URL},
+    ):
+        run_magic_worker_tick(db_session, limit=2)
+    db_session.refresh(job)
+    db_session.refresh(user)
+    assert job.status == "completed"
+    assert user.ai_stars == 40
+    assert (job.result_data or {}).get("stars_debited") is True
+    assert (job.result_data or {}).get("stars_charged_amount") == 10
+    assert (job.result_data or {}).get("stars_charge_evidence") == "debited"
+
+
+def test_try_on_person_success_debits_exactly_10(db_session, stars_env):
+    user = _seed_finite_user(
+        db_session, email="tryon10@example.com", username="tryon10", balance=50
+    )
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="personal_try_on",
+        status="completed",
+        input_data={"magic_operation_id": str(uuid.uuid4())},
+        result_data={"summary": "ready"},
+    )
+    db_session.add(job)
+    db_session.commit()
+    ai_service.debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.refresh(job)
+    assert user.ai_stars == 40
+    assert (job.result_data or {}).get("stars_charged_amount") == 10
+
+
+def test_fitting_room_success_debits_exactly_20(db_session, stars_env):
+    user = _seed_finite_user(
+        db_session, email="fit20@example.com", username="fit20", balance=50
+    )
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="fitting_room_try_on",
+        status="completed",
+        input_data={},
+        result_data={"summary": "ready"},
+    )
+    db_session.add(job)
+    db_session.commit()
+    ai_service.debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.refresh(job)
+    assert user.ai_stars == 30
+    assert (job.result_data or {}).get("stars_charged_amount") == 20
+
+
+def test_cancel_after_completed_magic_preserves_debit(db_session, stars_env, monkeypatch):
+    """Legacy clients (Android VC 308 / iOS 206) may POST cancel after close."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-cancel-after")
+    get_settings.cache_clear()
+    user = _seed_finite_user(
+        db_session, email="cancel_done@example.com", username="cancel_done", balance=50
+    )
+    op = str(uuid.uuid4())
+    job = ai_service.enqueue_job(
+        db_session,
+        user,
+        AIJobCreate(
+            job_type="sketch_polish",
+            input_data={
+                "image_base64": _DATA_URL,
+                "magic_operation_id": op,
+                "reference_model_id": "female",
+            },
+        ),
+    )
+    with patch(
+        "app.services.sketch_openai.complete_sketch_job",
+        return_value={"summary": "look ready", "image_base64": _DATA_URL},
+    ):
+        run_magic_worker_tick(db_session, limit=2)
+    db_session.refresh(job)
+    db_session.refresh(user)
+    assert user.ai_stars == 40
+    assert job.status == "completed"
+    result_before = dict(job.result_data or {})
+
+    cancelled = ai_service.cancel_ai_job(db_session, user, job.id)
+    db_session.refresh(user)
+    db_session.refresh(job)
+    assert cancelled.status == "completed"
+    assert user.ai_stars == 40
+    assert (job.result_data or {}).get("cancel_after_complete_ignored") is True
+    assert (job.result_data or {}).get("stars_refunded_on_cancel") is not True
+    assert (job.result_data or {}).get("stars_debited") is True
+    # Assets preserved
+    assert (job.result_data or {}).get("image_base64") == result_before.get("image_base64") or (
+        job.result_data or {}
+    ).get("summary") == "look ready"
+
+
+def test_legacy_cancel_after_complete_no_misleading_error(db_session, stars_env):
+    user = _seed_finite_user(
+        db_session, email="legacy_ok@example.com", username="legacy_ok", balance=30
+    )
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="personal_try_on",
+        status="completed",
+        input_data={},
+        result_data={
+            "summary": "ready",
+            "stars_debited": True,
+            "stars_charged_amount": 10,
+            "stars_charge_evidence": "debited",
+        },
+    )
+    db_session.add(job)
+    db_session.commit()
+    out = ai_service.cancel_ai_job(db_session, user, job.id)
+    assert out.status == "completed"
+    assert out.error_message is None or out.error_message == ""
+    db_session.refresh(user)
+    assert user.ai_stars == 30
+
+
+def test_dual_magic_one_charge_and_cancel_after_complete_no_double_refund(
+    db_session, stars_env
+):
+    user = _seed_finite_user(
+        db_session, email="dual_op@example.com", username="dual_op", balance=50
+    )
+    op = str(uuid.uuid4())
+    front = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="sketch_polish",
+        status="completed",
+        input_data={
+            "magic_operation_id": op,
+            "studio_side": "front",
+            "linked_dual_attempt": True,
+        },
+        result_data={"summary": "front"},
+    )
+    back = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="sketch_polish",
+        status="queued",
+        input_data={
+            "magic_operation_id": op,
+            "studio_side": "back",
+            "linked_dual_attempt": True,
+        },
+        result_data={},
+    )
+    db_session.add_all([front, back])
+    db_session.commit()
+
+    ai_service.debit_magic_stars_on_success(db_session, front)
+    db_session.commit()
+    # Front alone incomplete for dual — no charge yet.
+    db_session.refresh(user)
+    assert user.ai_stars == 50
+
+    back.status = "completed"
+    back.result_data = {"summary": "back"}
+    db_session.commit()
+    ai_service.debit_magic_stars_on_success(db_session, back)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.refresh(front)
+    db_session.refresh(back)
+    assert user.ai_stars == 40
+    evidences = {
+        (front.result_data or {}).get("stars_charge_evidence"),
+        (back.result_data or {}).get("stars_charge_evidence"),
+    }
+    assert "debited" in evidences
+    assert "sibling_marker" in evidences
+
+    ai_service.cancel_ai_job(db_session, user, front.id)
+    ai_service.cancel_ai_job(db_session, user, back.id)
+    db_session.refresh(user)
+    assert user.ai_stars == 40
+
+
+def test_unlimited_complete_then_cancel_never_credits(db_session, stars_env, monkeypatch):
+    monkeypatch.setenv("AI_STARS_UNLIMITED_EMAILS", "unlimited_cancel@example.com")
+    monkeypatch.setenv("AI_STARS_FINITE_OVERRIDE_EMAILS", "")
+    get_settings.cache_clear()
+    user = User(
+        email="unlimited_cancel@example.com",
+        username="unlim_cancel",
+        hashed_password="x",
+        is_admin=False,
+        is_active=True,
+        ai_stars=999,
+        ai_stars_unlimited=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="sketch_polish",
+        status="completed",
+        input_data={"magic_operation_id": str(uuid.uuid4()), "side": "front"},
+        result_data={"summary": "ready"},
+    )
+    # Dual needs both sides — mark as single-side path without dual wait:
+    # use personal_try_on for unlimited exempt evidence.
+    job.job_type = "personal_try_on"
+    db_session.add(job)
+    db_session.commit()
+    ai_service.debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(job)
+    db_session.refresh(user)
+    assert user.ai_stars == 999
+    assert (job.result_data or {}).get("stars_charge_evidence") == "unlimited_exempt"
+    assert (job.result_data or {}).get("stars_charged_amount") == 0
+
+    ai_service.cancel_ai_job(db_session, user, job.id)
+    db_session.refresh(user)
+    assert user.ai_stars == 999
+
+
+def test_legacy_stars_debited_without_amount_not_refundable(db_session, stars_env):
+    """Do not manufacture refunds from bare legacy markers."""
+    user = _seed_finite_user(
+        db_session, email="legacy_mark@example.com", username="legacy_mark", balance=20
+    )
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="sketch_polish",
+        status="failed",
+        input_data={},
+        result_data={"stars_debited": True},  # no stars_charged_amount
+        error_message="Cancelled by owner.",
+    )
+    db_session.add(job)
+    db_session.commit()
+    # Force non-completed so cancel path considers refund bookkeeping.
+    job.status = "running"
+    db_session.commit()
+    ai_service.cancel_ai_job(db_session, user, job.id)
+    db_session.refresh(user)
+    assert user.ai_stars == 20
+
+
+def test_concurrent_complete_and_cancel_no_charge_or_preserve(
+    db_session, stars_env, monkeypatch
+):
+    """Cancel during provider work: no charge. Cancel after debit: preserve."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-race")
+    get_settings.cache_clear()
+    user = _seed_finite_user(
+        db_session, email="race@example.com", username="race_user", balance=50
+    )
+    op = str(uuid.uuid4())
+    job = ai_service.enqueue_job(
+        db_session,
+        user,
+        AIJobCreate(
+            job_type="sketch_polish",
+            input_data={
+                "image_base64": _DATA_URL,
+                "magic_operation_id": op,
+                "reference_model_id": "female",
+            },
+        ),
+    )
+
+    def _complete_then_cancel(active_job):
+        # Provider returns success; cancel races after result is built but
+        # debit_magic_stars_on_success re-checks cancel_requested.
+        ai_service.cancel_ai_job(db_session, user, active_job.id)
+        return {"summary": "look ready", "image_base64": _DATA_URL}
+
+    with patch(
+        "app.services.sketch_openai.complete_sketch_job",
+        side_effect=_complete_then_cancel,
+    ):
+        run_magic_worker_tick(db_session, limit=2)
+
+    db_session.refresh(job)
+    db_session.refresh(user)
+    assert user.ai_stars == 50
+    assert (job.result_data or {}).get("stars_debited") is not True
+
+
+def test_finite_override_remains_finite(db_session, stars_env, monkeypatch):
+    monkeypatch.setenv(
+        "AI_STARS_UNLIMITED_EMAILS", "perielad2@gmail.com,override_me@example.com"
+    )
+    monkeypatch.setenv("AI_STARS_FINITE_OVERRIDE_EMAILS", "override_me@example.com")
+    get_settings.cache_clear()
+    user = User(
+        email="override_me@example.com",
+        username="override_me",
+        hashed_password="x",
+        is_admin=False,
+        is_active=True,
+        ai_stars=50,
+        ai_stars_unlimited=True,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    assert ai_stars.user_has_unlimited_stars(user) is False
+    job = AIJob(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        job_type="personal_try_on",
+        status="completed",
+        input_data={},
+        result_data={"summary": "ready"},
+    )
+    db_session.add(job)
+    db_session.commit()
+    ai_service.debit_magic_stars_on_success(db_session, job)
+    db_session.commit()
+    db_session.refresh(user)
+    assert user.ai_stars == 40
+    ai_service.cancel_ai_job(db_session, user, job.id)
+    db_session.refresh(user)
+    assert user.ai_stars == 40

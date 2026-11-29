@@ -193,10 +193,60 @@ def _dual_polish_fully_succeeded(db: Session, user_id: uuid.UUID, operation_id: 
     return "front" in completed_sides and "back" in completed_sides
 
 
-def _mark_job_stars_debited(job: AIJob) -> None:
+def _mark_job_stars_debited(
+    job: AIJob,
+    *,
+    charged_amount: int | None = None,
+    charge_evidence: str = "debited",
+) -> None:
+    """Mark Stars settlement on a job. ``charge_evidence`` distinguishes real cash.
+
+    - ``debited``: wallet was reduced by ``charged_amount`` for this logical op
+    - ``sibling_marker``: dual/smart sibling after a real debit elsewhere (not refundable alone)
+    - ``unlimited_exempt``: authorized zero-charge (never refundable)
+    - ``already_charged``: logical op already settled (marker only)
+    """
     result = dict(job.result_data) if isinstance(job.result_data, dict) else {}
     result["stars_debited"] = True
+    result["stars_charge_evidence"] = str(charge_evidence or "debited")[:32]
+    if charged_amount is not None:
+        result["stars_charged_amount"] = max(0, int(charged_amount))
     job.result_data = result
+
+
+def _job_stars_charge_evidence(job: AIJob) -> str:
+    result = job.result_data if isinstance(job.result_data, dict) else None
+    if not result:
+        return ""
+    raw = result.get("stars_charge_evidence")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _job_verified_charged_amount(job: AIJob) -> int | None:
+    """Return original verified debit amount when evidence supports a real charge."""
+    result = job.result_data if isinstance(job.result_data, dict) else None
+    if not result or result.get("stars_debited") is not True:
+        return None
+    evidence = _job_stars_charge_evidence(job)
+    if evidence in {"sibling_marker", "unlimited_exempt", "already_charged"}:
+        return None
+    raw = result.get("stars_charged_amount")
+    if isinstance(raw, bool) or raw is None:
+        # Legacy markers without amount — do not invent a refund from current prices.
+        return None
+    try:
+        amount = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return amount if amount > 0 else None
+
+
+def _feature_for_ai_job(job: AIJob) -> str:
+    if job.job_type == "fitting_room_try_on":
+        return "fitting_room"
+    if job.job_type == "personal_croquis_generate":
+        return "croquis"
+    return "magic"
 
 
 def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
@@ -263,12 +313,35 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         return
 
     if op_str and _magic_operation_already_charged(db, user.id, op_str):
-        _mark_job_stars_debited(job)
+        _mark_job_stars_debited(job, charged_amount=0, charge_evidence="already_charged")
         return
 
     if job.job_type == "sketch_polish" and op_str:
         if not _dual_polish_fully_succeeded(db, user.id, op_str):
             return
+
+    feature = _feature_for_ai_job(job)
+    cost = ai_stars.feature_cost(feature)
+    if ai_stars.user_has_unlimited_stars(user):
+        _mark_job_stars_debited(job, charged_amount=0, charge_evidence="unlimited_exempt")
+        if job.job_type == "sketch_polish" and op_str:
+            siblings = (
+                db.query(AIJob)
+                .filter(
+                    AIJob.user_id == user.id,
+                    AIJob.job_type == "sketch_polish",
+                    AIJob.input_data["magic_operation_id"].astext == op_str,
+                    AIJob.status == "completed",
+                )
+                .all()
+            )
+            for sibling in siblings:
+                if sibling.id == job.id:
+                    continue
+                _mark_job_stars_debited(
+                    sibling, charged_amount=0, charge_evidence="sibling_marker"
+                )
+        return
 
     try:
         if job.job_type == "fitting_room_try_on":
@@ -280,7 +353,7 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         # between enqueue assert and completion. Deliver the look; do not fail.
         return
 
-    _mark_job_stars_debited(job)
+    _mark_job_stars_debited(job, charged_amount=cost, charge_evidence="debited")
     if job.job_type == "sketch_polish" and op_str:
         siblings = (
             db.query(AIJob)
@@ -295,17 +368,39 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
         for sibling in siblings:
             if sibling.id == job.id:
                 continue
-            _mark_job_stars_debited(sibling)
+            _mark_job_stars_debited(
+                sibling, charged_amount=0, charge_evidence="sibling_marker"
+            )
 
 
 def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
     """Owner abandons an in-flight AI job — no Stars debit for this attempt.
 
-    Marks ``cancel_requested`` on the job (and Magic/smart siblings). Queued jobs
-    flip to ``failed`` immediately so the worker never starts the provider.
-    If Stars were already debited (rare race), credit them back.
+    Marks ``cancel_requested`` on in-flight jobs (and Magic/smart siblings). Queued
+    jobs flip to ``failed`` so the worker never starts the provider.
+
+    Financial rules (P1 wallet integrity hotfix):
+    - Successfully **completed** deliveries are financially final — legacy clients
+      that POST cancel after close / My Looks must **not** receive a Stars refund.
+    - Do not destroy completed result assets or flip completed → failed.
+    - At most one refund per logical operation, and only from verified
+      ``stars_charged_amount`` evidence (never invent from current feature prices
+      or sibling/unlimited markers).
     """
     job = get_job(db, user, job_id)
+    # Serialize with debit settle on the same owner-scoped advisory lock.
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _dual_magic_lock_key(user.id)})
+    # Re-read authoritative rows under lock (identity map may be stale).
+    job = (
+        db.query(AIJob)
+        .filter(AIJob.id == job.id, AIJob.user_id == user.id)
+        .with_for_update()
+        .one()
+    )
+    locked_user = db.scalar(select(User).where(User.id == user.id).with_for_update())
+    if locked_user is None:
+        raise ForbiddenError("Account not found")
+
     targets = [job]
     for op in _operation_ids_for_cancel(job):
         by_magic = (
@@ -316,6 +411,7 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
                 AIJob.job_type.in_(("sketch_polish", "personal_try_on")),
                 AIJob.input_data["magic_operation_id"].astext == op,
             )
+            .with_for_update()
             .all()
         )
         by_smart = (
@@ -326,41 +422,71 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
                 AIJob.job_type == "personal_try_on",
                 AIJob.input_data["smart_pipeline"]["smart_operation_id"].astext == op,
             )
+            .with_for_update()
             .all()
         )
         targets.extend(by_magic)
         targets.extend(by_smart)
 
     seen: set[uuid.UUID] = set()
+    # One logical refund max across dual/smart siblings for this cancel call.
+    refund_issued_for_op: set[str] = set()
+
     for row in targets:
         if row.id in seen:
             continue
         seen.add(row.id)
+
+        # Completed successful delivery: financially final. Ack cancel harmlessly
+        # without wiping assets, status, or Stars.
+        if row.status == "completed":
+            result = dict(row.result_data) if isinstance(row.result_data, dict) else {}
+            result["cancel_after_complete_ignored"] = True
+            row.result_data = result
+            # Do not set cancel_requested on completed rows — that would poison
+            # recover / looks eligibility semantics for already-settled work.
+            db.add(row)
+            continue
+
         _mark_job_cancel_requested(row)
         if row.status in {"queued", "claimed", "running"}:
             row.status = "failed"
             row.error_message = "Cancelled by owner."
-        # Refund if the worker already charged before cancel landed.
-        if _job_result_stars_debited(row):
-            result = dict(row.result_data) if isinstance(row.result_data, dict) else {}
-            if result.get("stars_refunded_on_cancel") is True:
-                continue
-            if row.job_type == "fitting_room_try_on":
-                feature = "fitting_room"
-            elif row.job_type == "personal_croquis_generate":
-                feature = "croquis"
-            else:
-                feature = "magic"
-            try:
-                cost = ai_stars.feature_cost(feature)
-                if cost > 0 and not ai_stars.user_has_unlimited_stars(user):
-                    ai_stars.credit_stars(db, user, cost, reason="ai_cancel_refund")
-                result["stars_refunded_on_cancel"] = True
-                result["stars_debited"] = False
-                row.result_data = result
-            except Exception:
-                # Never block cancel on refund bookkeeping.
-                pass
+
+        # Refund only when we have verified charge evidence on a non-completed
+        # row (anomaly / future charge-before-complete paths). Never refund from
+        # sibling markers, unlimited exemptions, or bare legacy stars_debited.
+        amount = _job_verified_charged_amount(row)
+        if amount is None:
+            db.add(row)
+            continue
+        if ai_stars.user_has_unlimited_stars(locked_user):
+            db.add(row)
+            continue
+
+        op_keys = _operation_ids_for_cancel(row)
+        refund_key = op_keys[0] if op_keys else str(row.id)
+        if refund_key in refund_issued_for_op:
+            db.add(row)
+            continue
+        result = dict(row.result_data) if isinstance(row.result_data, dict) else {}
+        if result.get("stars_refunded_on_cancel") is True:
+            db.add(row)
+            continue
+        try:
+            ai_stars.credit_stars(
+                db, locked_user, amount, reason="ai_cancel_refund"
+            )
+            user.ai_stars = locked_user.ai_stars
+            user.ai_stars_iap_debt = locked_user.ai_stars_iap_debt
+            result["stars_refunded_on_cancel"] = True
+            result["stars_refunded_amount"] = amount
+            result["stars_debited"] = False
+            row.result_data = result
+            refund_issued_for_op.add(refund_key)
+        except Exception:
+            # Never block cancel on refund bookkeeping.
+            pass
         db.add(row)
     db.commit()
     db.refresh(job)
