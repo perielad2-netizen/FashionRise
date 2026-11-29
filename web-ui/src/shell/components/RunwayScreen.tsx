@@ -1144,7 +1144,7 @@ export function RunwayScreen({
               tab === 'top'
                 ? 'Publish a look from My Looks to appear on the worldwide board.'
                 : tab === 'following'
-                  ? 'Follow designers from their FashionRise profiles to fill this feed.'
+                  ? 'Follow designers to see one card each with their best look.'
                   : tab === 'feed'
                     ? 'Add friends to see a designer card with each friend’s best look.'
                     : 'Publish a look from My Looks — new designs get a fair chance here.'
@@ -1308,7 +1308,7 @@ function RunwayBrowseSheet({
   const hint = isTop10
     ? 'Most liked public looks across FashionRise — scroll to see the full board.'
     : isFollowing
-      ? 'Looks from designers you follow — scroll down to see more.'
+      ? 'One designer card per follow — their best look by likes and rating.'
       : isDiscover
         ? 'Fair Discover — seven-day looks, fresh exposure, many creators — scroll for more.'
         : 'One designer card per friend — their best look by likes and rating.'
@@ -1382,7 +1382,7 @@ function RunwayBrowseSheet({
                 isTop10
                   ? 'Publish a look from My Looks to appear on the worldwide board.'
                   : isFollowing
-                    ? 'Follow designers from their FashionRise profiles to fill this feed.'
+                    ? 'Follow designers to see one card each with their best look.'
                     : isDiscover
                       ? 'Publish a look from My Looks — new designs get a fair chance for seven days.'
                       : 'Add friends so their best FashionRise looks show up here as designer cards.'

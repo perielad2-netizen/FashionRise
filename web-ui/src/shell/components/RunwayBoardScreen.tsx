@@ -220,7 +220,7 @@ export function RunwayBoardScreen() {
         ? 'Most liked public looks worldwide — pick Top 10, 20, or 50.'
         : scope === 'friends'
           ? 'One designer card per friend — their best look by likes and rating.'
-          : 'Looks from designers you follow.'
+          : 'One designer card per follow — their best look by likes and rating.'
 
   function selectCategory(id: string) {
     setActiveCategory(id)
@@ -435,7 +435,7 @@ function RankingsPanel({
           item={item}
           rank={index + 1}
           showRank={scope === 'worldwide'}
-          designerCard={scope === 'friends'}
+          designerCard={scope === 'friends' || scope === 'following'}
         />
       ))}
     </ol>

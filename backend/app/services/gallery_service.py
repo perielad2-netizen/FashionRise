@@ -395,18 +395,37 @@ def list_public_gallery(
 def list_following_feed(
     db: Session, *, viewer: User, limit: int = 50, offset: int = 0
 ) -> list[GalleryItem]:
-    sub = select(UserFollow.following_id).where(UserFollow.follower_id == viewer.id)
+    """Following: one best look per followed designer (likes → rating → recency).
+
+    Same light board shape as Friends circle — pagination is over designers,
+    not every published look from people you follow.
+    """
+    followed_ids = list(
+        db.scalars(
+            select(UserFollow.following_id).where(UserFollow.follower_id == viewer.id)
+        ).all()
+    )
+    if not followed_ids:
+        return []
+    candidate_cap = max(200, min(2000, len(followed_ids) * 40))
     q = (
         _public_gallery_base()
         .where(
-            GalleryItem.user_id.in_(sub),
+            GalleryItem.user_id.in_(followed_ids),
             GalleryItem.id.notin_(_reported_by_viewer_subq(viewer.id)),
         )
-        .order_by(GalleryItem.created_at.desc())
-        .limit(limit)
-        .offset(offset)
+        .order_by(
+            GalleryItem.likes_count.desc(),
+            GalleryItem.rating_average.desc().nulls_last(),
+            GalleryItem.rating_count.desc(),
+            GalleryItem.created_at.desc(),
+        )
+        .limit(candidate_cap)
     )
-    return list(db.scalars(q).all())
+    best = pick_first_look_per_user(list(db.scalars(q).all()))
+    start = max(0, int(offset or 0))
+    end = start + max(1, int(limit or 50))
+    return best[start:end]
 
 
 def _accepted_friend_ids(db: Session, viewer_id: uuid.UUID) -> list[uuid.UUID]:
