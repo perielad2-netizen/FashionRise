@@ -815,6 +815,9 @@ describe('RunwayScreen', () => {
       })
       commentInput.focus()
       expect(document.activeElement).toBe(commentInput)
+      const unlikeBtn = within(dialog).getByRole('button', { name: /Unlike comment/i })
+      fireEvent.pointerDown(unlikeBtn, { button: 0, pointerType: 'touch' })
+      expect(document.activeElement).toBe(commentInput)
       // Mobile soft-keyboard: first pointerdown on Post must not blur-only; click still posts.
       const postBtn = within(dialog).getByRole('button', { name: /^Post$/i })
       fireEvent.pointerDown(postBtn, { button: 0, pointerType: 'touch' })
@@ -829,10 +832,15 @@ describe('RunwayScreen', () => {
     }
     expect(await within(dialog).findByText('The hem is perfect')).toBeInTheDocument()
     expect(within(dialog).getByText('@viewer')).toBeInTheDocument()
-    // Own comment has no like button
     expect(within(dialog).getAllByRole('button', { name: /Unlike comment|Like comment/i })).toHaveLength(
-      1,
+      2,
     )
+
+    likeGalleryComment.mockClear()
+    const ownLike = within(dialog).getByRole('button', { name: 'Like comment' })
+    expect(ownLike).toHaveAttribute('data-fr-kbd-safe', '1')
+    fireEvent.click(ownLike)
+    await waitFor(() => expect(likeGalleryComment).toHaveBeenCalled())
 
     fireEvent.click(within(dialog).getByRole('button', { name: /Close chat/i }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Friend circle look/i })).toBeNull())
