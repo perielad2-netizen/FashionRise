@@ -4,6 +4,8 @@
 
 **Active frontend (2026-10-18):** `web-ui/` React/PWA. Unity checklist items below are **historical** unless noted.
 
+**Stars wallet P4 (2026-11-29):** Authoritative ledger + reservations **CLOSED** on production (alembic **050**, tip **`ebdb3921`**, owner smoke + reconcile PASS). See [`00-PROJECT-STATUS.md`](./00-PROJECT-STATUS.md). Recommended next: Admin Stars/reward integrity monitoring (PM).
+
 ---
 
 ## Web Reboot — WEB-1 (active)
