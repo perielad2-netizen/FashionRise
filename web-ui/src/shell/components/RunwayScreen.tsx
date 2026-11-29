@@ -2396,7 +2396,7 @@ function RunwayCard({
 
   const onToggleCommentLike = useCallback(
     async (comment: GalleryComment) => {
-      if (!viewerId || comment.user_id === viewerId || busy) return
+      if (!viewerId || busy) return
       const liked = Boolean(comment.liked_by_me)
       const prevCount = comment.likes_count ?? 0
       const next = {
@@ -2906,7 +2906,6 @@ function RunwayCard({
                         </li>
                       ) : null}
                       {comments.map((row) => {
-                        const ownComment = Boolean(viewerId && row.user_id === viewerId)
                         const commentLiked = Boolean(row.liked_by_me)
                         const highlighted = highlightedCommentId === row.id
                         return (
@@ -2930,32 +2929,23 @@ function RunwayCard({
                               </span>
                               <span className={styles.commentBody}>{row.body}</span>
                             </div>
-                            {ownComment ? (
-                              <span
-                                className={styles.commentLikeStat}
-                                title="Others can like your comment"
-                              >
-                                <Heart size={11} aria-hidden />
-                                {row.likes_count ?? 0}
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                className={
-                                  commentLiked ? styles.commentLikeBtnOn : styles.commentLikeBtn
-                                }
-                                aria-pressed={commentLiked}
-                                aria-label={commentLiked ? 'Unlike comment' : 'Like comment'}
-                                onClick={() => void onToggleCommentLike(row)}
-                              >
-                                <Heart
-                                  size={11}
-                                  aria-hidden
-                                  fill={commentLiked ? 'currentColor' : 'none'}
-                                />
-                                {row.likes_count ?? 0}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              className={
+                                commentLiked ? styles.commentLikeBtnOn : styles.commentLikeBtn
+                              }
+                              aria-pressed={commentLiked}
+                              aria-label={commentLiked ? 'Unlike comment' : 'Like comment'}
+                              data-fr-kbd-safe="1"
+                              onClick={() => void onToggleCommentLike(row)}
+                            >
+                              <Heart
+                                size={11}
+                                aria-hidden
+                                fill={commentLiked ? 'currentColor' : 'none'}
+                              />
+                              {row.likes_count ?? 0}
+                            </button>
                           </li>
                         )
                       })}

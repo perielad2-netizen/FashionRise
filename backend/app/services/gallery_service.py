@@ -929,8 +929,6 @@ def add_gallery_comment(
 
 def add_comment_like(db: Session, user: User, comment_id: uuid.UUID) -> GalleryComment:
     row = get_gallery_comment(db, comment_id)
-    if row.user_id == user.id:
-        raise ForbiddenError("You can’t like your own comment")
     existing = db.scalar(
         select(GalleryCommentLike).where(
             GalleryCommentLike.user_id == user.id,
