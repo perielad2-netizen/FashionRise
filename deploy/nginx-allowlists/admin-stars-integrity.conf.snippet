@@ -1,0 +1,65 @@
+# FashionRise Admin 2.0 — P5 Stars & Reward Integrity (read-only)
+#
+# Insert these locations in sites-available/fashionrise.app BEFORE:
+#   location /api/v1/admin/ { return 403; }
+#
+# Apply / verify:
+#   deploy/nginx-allowlists/assert_admin_stars_integrity_allowlist.sh /etc/nginx/sites-available/fashionrise.app
+#   nginx -t && systemctl reload nginx
+#
+# Do NOT open a broad /api/v1/admin/ prefix.
+
+    location = /api/v1/admin/stars/integrity/overview {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/transactions {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/rewards {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/alerts {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location ~ "^/api/v1/admin/stars/integrity/users/[0-9a-fA-F-]{36}$" {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }

@@ -8,6 +8,11 @@ const fetchAdminCustomers = vi.fn()
 const fetchAdminCustomer = vi.fn()
 const fetchAdminReports = vi.fn()
 const fetchAdminStarsGrantsOverview = vi.fn()
+const fetchStarsIntegrityOverview = vi.fn()
+const fetchStarsIntegrityTransactions = vi.fn()
+const fetchStarsIntegrityAlerts = vi.fn()
+const fetchStarsIntegrityRewards = vi.fn()
+const fetchStarsIntegrityUser = vi.fn()
 const fetchMetricDictionary = vi.fn()
 const fetchClassificationDryRun = vi.fn()
 const patchAdminClassification = vi.fn()
@@ -18,6 +23,11 @@ vi.mock('@/services/adminApi', () => ({
   fetchAdminCustomer: (...args: unknown[]) => fetchAdminCustomer(...args),
   fetchAdminReports: (...args: unknown[]) => fetchAdminReports(...args),
   fetchAdminStarsGrantsOverview: (...args: unknown[]) => fetchAdminStarsGrantsOverview(...args),
+  fetchStarsIntegrityOverview: (...args: unknown[]) => fetchStarsIntegrityOverview(...args),
+  fetchStarsIntegrityTransactions: (...args: unknown[]) => fetchStarsIntegrityTransactions(...args),
+  fetchStarsIntegrityAlerts: (...args: unknown[]) => fetchStarsIntegrityAlerts(...args),
+  fetchStarsIntegrityRewards: (...args: unknown[]) => fetchStarsIntegrityRewards(...args),
+  fetchStarsIntegrityUser: (...args: unknown[]) => fetchStarsIntegrityUser(...args),
   fetchMetricDictionary: (...args: unknown[]) => fetchMetricDictionary(...args),
   fetchClassificationDryRun: (...args: unknown[]) => fetchClassificationDryRun(...args),
   patchAdminClassification: (...args: unknown[]) => patchAdminClassification(...args),
@@ -219,6 +229,64 @@ describe('AdminPage', () => {
       has_more: true,
     })
     fetchAdminReports.mockResolvedValue({ items: [], count: 0 })
+    fetchStarsIntegrityOverview.mockResolvedValue({
+      generated_at: '2026-11-29T12:00:00Z',
+      timezone_reporting: 'Asia/Jerusalem',
+      read_only: true,
+      accounting_basis: 'P4 ledger',
+      not_included: ['payment_tokens'],
+      range: { key: 'last_30d', start: null, end: '2026-11-29T00:00:00Z' },
+      audience: 'customers',
+      snapshot: {
+        outstanding_stars: 3000,
+        reserved_stars: 20,
+        available_stars: 2980,
+        refund_debt: 0,
+        finite_wallets: 10,
+        unlimited_wallets: 1,
+      },
+      opening_balances: { users: 10, stars: 2900, debt: 0, note: 'migration 050' },
+      movements_in_range: {
+        excludes_opening_balances: true,
+        purchased: 50,
+        earned: 5,
+        granted: 0,
+        consumed: 35,
+        refunded_cancel: 0,
+        clawed_back: 0,
+        restored: 0,
+        exemptions: { count: 2, advertised_cost: 20 },
+        by_txn_type: {},
+        by_feature: { magic: { consumed: 10, debit_count: 1 } },
+      },
+      integrity: { alert_counts: {}, severity: 'ok', auto_correct: false },
+      current_prices: { magic: 10 },
+    })
+    fetchStarsIntegrityTransactions.mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 25,
+      offset: 0,
+      has_more: false,
+      include_opening: true,
+    })
+    fetchStarsIntegrityAlerts.mockResolvedValue({
+      read_only: true,
+      auto_correct: false,
+      severity: 'ok',
+      counts: { ledger_mismatches: 0, stale_reservations: 0 },
+      samples: {},
+      notes: ['observational'],
+    })
+    fetchStarsIntegrityRewards.mockResolvedValue({
+      read_only: true,
+      summary: {
+        unclaimed_weekly_awards: 0,
+        unacked_confirmations: 0,
+        payouts_missing_confirmation: 0,
+        confirmations_missing_payout: 0,
+      },
+    })
     fetchMetricDictionary.mockResolvedValue({
       items: [
         {
@@ -461,6 +529,20 @@ describe('AdminPage', () => {
     )
     expect(await screen.findByText(/Admin access only/i)).toBeInTheDocument()
     expect(fetchAdminOverview).not.toHaveBeenCalled()
+  })
+
+  it('opens Stars Integrity dashboard', async () => {
+    render(
+      <MemoryRouter>
+        <AdminPage />
+      </MemoryRouter>,
+    )
+    await screen.findByRole('heading', { name: 'Overview' })
+    fireEvent.click(screen.getByRole('button', { name: /Stars Integrity/i }))
+    expect(await screen.findByRole('heading', { name: 'Stars Integrity' })).toBeInTheDocument()
+    expect(await screen.findByText(/P4 ledger is source of truth/i)).toBeInTheDocument()
+    await waitFor(() => expect(fetchStarsIntegrityOverview).toHaveBeenCalled())
+    expect(fetchStarsIntegrityAlerts).toHaveBeenCalled()
   })
 
   it('preserves Reports section', async () => {

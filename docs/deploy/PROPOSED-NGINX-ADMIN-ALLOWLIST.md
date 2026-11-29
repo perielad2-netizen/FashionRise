@@ -21,6 +21,11 @@ Exact locations required by Admin 2.0 (beyond the original overview + reports):
 | GET | `/api/v1/admin/stars/grants/idempotency/{key}` | Read-only grant reconciliation (**FinancialAdminUser**; actor-owned) |
 | GET | `/api/v1/admin/users/{uuid}/stars/grants` | Per-recipient grant history |
 | POST | `/api/v1/admin/users/{uuid}/stars/grants` | ADD-ONLY grant (**FinancialAdminUser** + UUID allowlist) |
+| GET | `/api/v1/admin/stars/integrity/overview` | P5 Stars snapshot + post-migration movements (AdminUser, read-only) |
+| GET | `/api/v1/admin/stars/integrity/transactions` | Paginated P4 ledger (AdminUser, read-only) |
+| GET | `/api/v1/admin/stars/integrity/rewards` | Weekly/streak payout vs confirmation (AdminUser, read-only) |
+| GET | `/api/v1/admin/stars/integrity/alerts` | Ledger/reservation/job/purchase discrepancies (AdminUser, read-only) |
+| GET | `/api/v1/admin/stars/integrity/users/{uuid}` | Per-user wallet + ledger (no payment tokens) |
 
 ```nginx
     # FashionRise Admin 2.0 console (username allowlist + is_admin on API)
@@ -149,6 +154,61 @@ Exact locations required by Admin 2.0 (beyond the original overview + reports):
 
     location ~ "^/api/v1/admin/users/[0-9a-fA-F-]{36}/stars/grants$" {
         limit_except GET POST OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/overview {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/transactions {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/rewards {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location = /api/v1/admin/stars/integrity/alerts {
+        limit_except GET OPTIONS { deny all; }
+        proxy_pass http://127.0.0.1:8010;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Authorization $http_authorization;
+    }
+
+    location ~ "^/api/v1/admin/stars/integrity/users/[0-9a-fA-F-]{36}$" {
+        limit_except GET OPTIONS { deny all; }
         proxy_pass http://127.0.0.1:8010;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

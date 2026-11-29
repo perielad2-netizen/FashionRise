@@ -543,6 +543,171 @@ export async function fetchAdminStarsGrantsOverview(opts?: {
   )
 }
 
+export type StarsIntegrityOverview = {
+  generated_at: string
+  timezone_reporting: string
+  read_only: boolean
+  accounting_basis: string
+  not_included: string[]
+  range: { key: string; start: string | null; end: string }
+  audience: string
+  snapshot: {
+    outstanding_stars: number
+    reserved_stars: number
+    available_stars: number
+    refund_debt: number
+    finite_wallets: number
+    unlimited_wallets: number
+  }
+  opening_balances: {
+    users: number
+    stars: number
+    debt: number
+    note: string
+  }
+  movements_in_range: {
+    excludes_opening_balances: boolean
+    purchased: number
+    earned: number
+    granted: number
+    consumed: number
+    refunded_cancel: number
+    clawed_back: number
+    restored: number
+    exemptions: { count: number; advertised_cost: number }
+    by_txn_type: Record<string, { count: number; amount_signed: number }>
+    by_feature: Record<string, { consumed: number; debit_count: number }>
+  }
+  integrity: { alert_counts: Record<string, number>; severity: string; auto_correct: boolean }
+  current_prices: Record<string, number>
+}
+
+export type StarsIntegrityTxn = {
+  id: string
+  user_id: string
+  username?: string | null
+  email?: string | null
+  txn_type: string
+  feature: string | null
+  amount_signed: number
+  charged_amount: number | null
+  balance_after: number
+  created_at: string | null
+  is_opening_balance: boolean
+  reason: string | null
+}
+
+export type StarsIntegrityTxnPage = {
+  items: StarsIntegrityTxn[]
+  total: number
+  limit: number
+  offset: number
+  has_more: boolean
+  include_opening: boolean
+}
+
+export type StarsIntegrityAlerts = {
+  read_only: boolean
+  auto_correct: boolean
+  severity: string
+  counts: Record<string, number>
+  samples: {
+    ledger_mismatches?: Array<{
+      user_id: string
+      username: string | null
+      email: string | null
+      wallet_stars: number
+      wallet_debt: number
+      ledger_stars: number
+      ledger_debt: number
+    }>
+    duplicate_debits?: Array<Record<string, unknown>>
+    stale_reservations?: Array<Record<string, unknown>>
+    unpaid_completed_jobs?: Array<Record<string, unknown>>
+  }
+  notes: string[]
+}
+
+export type StarsIntegrityRewards = {
+  read_only: boolean
+  summary: {
+    unclaimed_weekly_awards: number
+    unacked_confirmations: number
+    payouts_missing_confirmation: number
+    confirmations_missing_payout: number
+  }
+}
+
+export type StarsIntegrityUser = {
+  read_only: boolean
+  user: { id: string; username: string; email: string; classification: string; unlimited: boolean }
+  wallet: {
+    ai_stars: number
+    ai_stars_iap_debt: number
+    wallet_revision: number
+    reserved: number
+    available: number | null
+  }
+  ledger_match: boolean
+  mismatch_detail: string | null
+  opening_balance: StarsIntegrityTxn | null
+  transactions: StarsIntegrityTxn[]
+  reservations: Array<Record<string, unknown>>
+  rewards: {
+    payouts: Array<Record<string, unknown>>
+    confirmations: Array<Record<string, unknown>>
+    streak: { current_streak: number; reward_streak: number } | null
+  }
+  omitted_fields: string[]
+}
+
+export async function fetchStarsIntegrityOverview(opts?: {
+  range?: AdminRangeKey | string
+  audience?: string
+}): Promise<StarsIntegrityOverview> {
+  return apiRequest(
+    `/admin/stars/integrity/overview${qs({ range: opts?.range, audience: opts?.audience })}`,
+  )
+}
+
+export async function fetchStarsIntegrityTransactions(opts?: {
+  audience?: string
+  txn_type?: string
+  feature?: string
+  q?: string
+  include_opening?: boolean
+  limit?: number
+  offset?: number
+}): Promise<StarsIntegrityTxnPage> {
+  return apiRequest(
+    `/admin/stars/integrity/transactions${qs({
+      audience: opts?.audience,
+      txn_type: opts?.txn_type,
+      feature: opts?.feature,
+      q: opts?.q,
+      include_opening: opts?.include_opening === false ? 'false' : opts?.include_opening ? 'true' : undefined,
+      limit: opts?.limit,
+      offset: opts?.offset,
+    })}`,
+  )
+}
+
+export async function fetchStarsIntegrityUser(userId: string): Promise<StarsIntegrityUser> {
+  return apiRequest(`/admin/stars/integrity/users/${encodeURIComponent(userId)}`)
+}
+
+export async function fetchStarsIntegrityRewards(opts?: {
+  audience?: string
+}): Promise<StarsIntegrityRewards> {
+  return apiRequest(`/admin/stars/integrity/rewards${qs({ audience: opts?.audience })}`)
+}
+
+export async function fetchStarsIntegrityAlerts(opts?: {
+  audience?: string
+}): Promise<StarsIntegrityAlerts> {
+  return apiRequest(`/admin/stars/integrity/alerts${qs({ audience: opts?.audience })}`)
+}
+
 export async function postAdminStarsGrant(
   userId: string,
   body: {

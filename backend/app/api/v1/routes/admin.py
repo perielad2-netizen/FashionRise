@@ -20,7 +20,12 @@ from app.db.session import get_db
 from app.models.account_classification_event import ACCOUNT_CLASSIFICATIONS
 from app.models.admin_stars_grant import ADMIN_GRANT_REASONS
 from app.models.user import User
-from app.services import admin_analytics, admin_stars_grants, google_play_reconcile
+from app.services import (
+    admin_analytics,
+    admin_stars_grants,
+    admin_stars_integrity,
+    google_play_reconcile,
+)
 from app.services.admin_analytics import ConflictClassificationError
 
 router = APIRouter()
@@ -216,6 +221,93 @@ def admin_reports(
 ) -> dict[str, Any]:
     rows = admin_analytics.list_reports(db, limit=limit, status=status_filter)
     return {"items": rows, "count": len(rows)}
+
+
+@router.get("/stars/integrity/overview")
+def admin_stars_integrity_overview(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    range: str = Query(default="last_30d", alias="range"),
+    audience: str = Query(default="customers"),
+    start: Optional[datetime] = Query(default=None),
+    end: Optional[datetime] = Query(default=None),
+) -> dict[str, Any]:
+    """Read-only P4 Stars & reward integrity dashboard. Never mutates wallets."""
+    try:
+        return admin_stars_integrity.integrity_overview(
+            db, range_key=range, audience=audience, start=start, end=end
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/stars/integrity/transactions")
+def admin_stars_integrity_transactions(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    audience: str = Query(default="customers"),
+    txn_type: Optional[str] = Query(default=None, max_length=32),
+    feature: Optional[str] = Query(default=None, max_length=32),
+    q: Optional[str] = Query(default=None, max_length=120),
+    include_opening: bool = Query(default=True),
+    limit: int = Query(default=25, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    try:
+        return admin_stars_integrity.list_transactions(
+            db,
+            audience=audience,
+            txn_type=txn_type,
+            feature=feature,
+            q=q,
+            include_opening=include_opening,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/stars/integrity/users/{user_id}")
+def admin_stars_integrity_user(
+    user_id: uuid.UUID,
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    detail = admin_stars_integrity.user_wallet_integrity(db, user_id)
+    if detail is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return detail
+
+
+@router.get("/stars/integrity/rewards")
+def admin_stars_integrity_rewards(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    audience: str = Query(default="customers"),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> dict[str, Any]:
+    try:
+        return admin_stars_integrity.rewards_integrity(
+            db, audience=audience, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/stars/integrity/alerts")
+def admin_stars_integrity_alerts(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    audience: str = Query(default="all"),
+    limit: int = Query(default=25, ge=1, le=50),
+) -> dict[str, Any]:
+    try:
+        return admin_stars_integrity.integrity_alerts(
+            db, audience=audience, limit=limit
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.get("/stars/grants/config")

@@ -1,5 +1,7 @@
 # FashionRise Admin 2.0 — Business Intelligence & Operations Control Center
 
+**P5 Stars & Reward Integrity (2026-11-29):** Read-only Admin section **Stars Integrity** (`/admin`). APIs under `/api/v1/admin/stars/integrity/*` (AdminUser). P4 ledger is SoT; opening_balance rows labeled separately; no wallet mutations, no payment tokens. Nginx exact/regex allowlist required (see `docs/deploy/PROPOSED-NGINX-ADMIN-ALLOWLIST.md`). No new Alembic migration.
+
 **Status:** Draft foundation (Phase A + Phase B) — **PM corrections applied; not approved for merge/deploy**  
 **Baseline main:** `f3967dbf`  
 **Inspected SHA (pre-correction):** `27fa5361`  
