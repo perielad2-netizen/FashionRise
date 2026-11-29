@@ -3,8 +3,70 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 13:40 Asia/Jerusalem — **P4 CLOSED** · owner Web smoke **PASS** · tip **`ebdb3921`** · alembic **050** · discrepancy **0**
+**Last updated:** 2026-11-29 14:22 Asia/Jerusalem — **P5 LIVE** (read-only Admin Stars Integrity) · tip **`2ba66cf8`** · alembic **050** (no new migration) · owner Admin test pending
 
+
+## P5 — Admin 2.0 Stars & Reward Integrity (2026-11-29 Asia/Jerusalem) — LIVE, owner test pending
+
+Read-only Admin dashboard over the **P4 ledger**. PM accepted P4 close; docs #579 merged; implementation **[#580](https://github.com/perielad2-netizen/FashionRise/pull/580)** squash **`2ba66cf8`**.
+
+### What shipped
+
+| Surface | Detail |
+| --- | --- |
+| Nav | Admin 2.0 section **Stars Integrity** (reuses existing CSS/audience/range) |
+| APIs | `GET /api/v1/admin/stars/integrity/{overview,transactions,rewards,alerts,users/{id}}` · `AdminUser` |
+| Snapshot | Outstanding / reserved / available Stars · refund debt · unlimited exemptions |
+| Movements | Purchased, earned, granted, consumed, cancel-refund, clawback, restore · spend by AI feature |
+| Opening vs post-050 | `opening_balance` rows labeled separately — **no fabricated history** |
+| Ledger history | Search / type filter / hide opening / pagination |
+| Per-user | Wallet vs last ledger row, reservations, rewards/streak, IAP **without** tokens |
+| Rewards | Unclaimed weekly awards, unacked confirmations, payout↔confirmation gaps |
+| Alerts | Ledger mismatch, duplicate debits, stale holds, unpaid P4-stamped jobs, purchases without ledger |
+| Accounting | Stars units ≠ catalog USD ≠ provider invoices |
+
+### Safety
+
+| Flag | State |
+| --- | --- |
+| Read-only | No auto-correct, balance adjust, reward trigger, or billing change |
+| Auth | `require_admin` (username allowlist + `is_admin`) |
+| Tokens | `purchase_token` / transaction ids / obfuscated account ids omitted |
+| Migration | **None** — alembic remains **050** |
+| Workers | `fashionrise-ai-worker@{1..3}` left running (API restart only) |
+| Prices / IAP gates | Unchanged |
+| Paid AI / native | Not run |
+
+### Tests (pre-merge)
+
+- `backend/tests/test_admin_stars_integrity.py` + admin 403 parametrize — **PASS**
+- `web-ui/src/pages/AdminPage.test.tsx` — **PASS** (10)
+
+### Production (2026-11-29 14:19–14:22 Asia/Jerusalem)
+
+| Step | Result |
+| --- | --- |
+| Merge | #580 squash **`2ba66cf847d1a0d76c520b4c42e1ba823bb96eb4`** |
+| BE | `/opt/fashionrise/src` @ **`2ba66cf8`** · `fashionrise-api` restarted · workers **active** |
+| Alembic | **050 (head)** — not upgraded |
+| Nginx | P5 exact/regex locations inserted **before** `/api/v1/admin/` deny · assert **PASS** |
+| FE | `/var/www/fashionrise/releases/2ba66cf8-admin-stars-integrity` · `/version.json`=`2ba66cf8` |
+| BUILD_ENV | Gates + Croquis notice SHA256 **match** prior `ebdb3921` release |
+| Verify | `/health` ok · `/ready` database ok · HTTPS integrity **401** unauth · unknown admin path **403** |
+
+### Commits
+
+| SHA | What |
+| --- | --- |
+| `3da476d1` | #579 P4 close docs |
+| `0e3db534` | P5 implementation (branch; squash-merged) |
+| `2ba66cf8` | **main** squash of #580 |
+
+### Exact next action
+
+**STOP for owner.** Open live Admin → **Stars Integrity** on `https://fashionrise.app/admin` (`/version.json`=`2ba66cf8`). Confirm snapshot, movements vs opening balances, transaction search, and alerts. Do not treat alerts as instructions to mutate wallets.
+
+---
 
 ## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — CLOSED
 
@@ -86,7 +148,7 @@ Account **`perielad2@gmail.com`** / PeriShilat · production `/version.json`=`eb
 | Gates | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile enabled/apply **true** · interval **300** |
 | Safety flags | No historical adjustments · no synthetic paid ops · no native builds · pricing/privileges/billing unchanged |
 | Status | **P4 CLOSED** — owner accepted · reconciliation PASS |
-| Exact next | **STOP for PM** — recommend next roadmap: **Admin Stars wallet / reward integrity monitoring** (read-only Admin 2.0 panel from §8 / reward-integrity design). Alternate: continue Android QA / store gate from Release roadmap. |
+| Exact next | **Done.** P5 Admin Stars Integrity is **LIVE** on **`2ba66cf8`** — owner tests Admin (see P5 section). |
 
 No historical balance adjustments · no synthetic paid tests · no native builds.
 
