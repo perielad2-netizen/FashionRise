@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 04:45 Asia/Jerusalem — **P1 Stars cancel-refund final hardening** · ORM freshness + independent-session concurrency · #559/#560/#562 reconciled · #561 untouched
+**Last updated:** 2026-11-29 04:48 Asia/Jerusalem — **P1 Stars cancel-refund final hardening LIVE** · BE `d11a7bab` · FE still `fa42267e` · #559/#560/#562 reconciled · #561 untouched
 
 ## P1 — Stars cancel-refund final hardening (2026-11-29 Asia/Jerusalem) — ENGINEERING CHECKPOINT
 
@@ -44,12 +44,15 @@ PM accepted deployed cancel-after-success protection (#562 / `fa42267e`). This t
 
 | Item | State |
 | --- | --- |
-| Current milestone | P1 wallet hotfix **final hardening** on `cursor/web-stars-cancel-refund-hotfix-77c6` |
-| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) |
+| Current milestone | P1 wallet hotfix **final hardening LIVE** on `cursor/web-stars-cancel-refund-hotfix-77c6` |
+| PR | [#562](https://github.com/perielad2-netizen/FashionRise/pull/562) · tip **`d11a7bab`** |
+| BE tip | `/opt/fashionrise/src` @ **`d11a7bab`** · backup `/root/fashionrise-backups/stars-cancel-harden-20261129T024507Z/` · `fashionrise-api` + `ai-worker@{1..3}` restarted · orphan worker **inactive** |
+| FE tip | Unchanged `/var/www/fashionrise/releases/fa42267e-stars-cancel-hotfix` · `/version.json`=`fa42267e` (no FE delta in hardening) |
+| Health | `http://127.0.0.1:8010/health` **ok** · `/ready` **database=ok** |
 | Migration head | **049** (unchanged — no migration in this hardening) |
 | Safety flags | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile **on** · APPLY **true** · interval **300s** · reward boundaries unchanged · unlimited/finite overrides unchanged · APNs/FCM/Web Push/live comments unchanged · Android Alpha + Apple review undisturbed |
-| Remaining blockers | (1) Merge #562 into `main` (branch tip ahead of `8bc3904a`). (2) Owner genuine Magic −10 / Try On −10 / FR −20 acceptance — **not** waited on for this engineering checkpoint. (3) P4 concurrent-spend delivery risk. |
-| Exact next action | Merge #562 → deploy BE tip (FE unchanged if SHA-only BE) → verify health/ready/workers/alembic 049 → owner acceptance ops |
+| Remaining blockers | (1) Merge #562 into `main` (`main` still `8bc3904a` until merge). (2) Owner genuine Magic −10 / Try On −10 / FR −20 acceptance — **not** waited on for this engineering checkpoint. (3) P4 concurrent-spend delivery risk. |
+| Exact next action | Merge #562 into `main` · owner acceptance ops (genuine AI only) |
 
 ### Deploy evidence — original hotfix (2026-11-29 ≈ 04:21–04:22 Asia/Jerusalem / 02:21–02:22 UTC)
 
