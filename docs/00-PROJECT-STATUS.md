@@ -3,12 +3,12 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 13:20 Asia/Jerusalem — **P4 LIVE** · merge **`ebdb3921`** (#577) · alembic **050** · BE+FE **`ebdb392`** · owner Web smoke next
+**Last updated:** 2026-11-29 13:40 Asia/Jerusalem — **P4 CLOSED** · owner Web smoke **PASS** · tip **`ebdb3921`** · alembic **050** · discrepancy **0**
 
 
-## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — LIVE
+## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — CLOSED
 
-Implements §8 durable wallet accounting. **PR [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) MERGED** (squash **`ebdb3921`**, 2026-11-29 13:15 Asia/Jerusalem / 11:15 UTC). Production migration **050** + BE/FE deploy completed under quiet window.
+Implements §8 durable wallet accounting. **PR [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) MERGED** (squash **`ebdb3921`**). Production migration **050** + BE/FE deploy completed; **owner genuine Web smoke accepted**; final read-only reconciliation **PASS**. **P4 is formally closed.**
 
 ### Architecture
 
@@ -50,19 +50,43 @@ Reservation identity stamp · hold-aware debit · legacy debit only pre-P4 · Fa
 | Restore | API + `ai-worker@{1..3}` **active** · `/health`+`/ready` **ok** · live wallet CSV still == pre |
 | Reconcile | 20 recent users `reconcile_wallet_to_ledger` **PASS** · bad_revision **0** |
 
+### Owner genuine Web smoke (2026-11-29 Asia/Jerusalem) — PASS
+
+Account **`perielad2@gmail.com`** / PeriShilat · production `/version.json`=`ebdb3921`.
+
+| Owner report | Ledger / jobs |
+| --- | --- |
+| Start **999,297** | Opening balance row rev **1** = **999297** / debt **0** |
+| Fabric **−5** → **999,292** | Hold → capture debit **−5** · fabric asset published · reservation **captured** |
+| Magic **−10** → **999,282** | Hold → capture debit **−10** (`feature=magic`) · completed **`personal_try_on`** job `014de198-…` with `image_url` + `stars_debited=true` / charged **10** (Try On priced at Magic **10**) |
+| Fitting Room **−20** → **999,262** | Hold → capture debit **−20** · completed FR job `baaa3f35-…` with `image_url` + charged **20** · reservation **captured** |
+| Total **35** · discrepancy **0** | User balance **999262** = last ledger `balance_after` · wallet revision **7** · debt **0** |
+
+### Final read-only reconciliation — PASS
+
+| Check | Result |
+| --- | --- |
+| Capture amounts | Fabric **5** · magic/Try On **10** · FR **20** — exact; one debit row + one distinct idempotency key per feature |
+| Duplicate charges | **None** (3 debit rows / 3 keys) |
+| Orphan holds | Owner reservations: **3 captured / 0 held** · global held **0** |
+| Job outcomes | Try On + FR **completed** with result images; Fabric AI asset row present |
+| Wallet ↔ ledger | Exact match at revision **7** |
+| Health | `/health` ok · `/ready` database ok · FE `ebdb3921` · alembic **050** |
+| Billing flags | Apple purch/credit **true** · Google purch/credit **false** · reconcile enabled/apply **true** · interval **300** · prices **10/20/5/10/50** unchanged |
+
 ### Production / safety / next
 
 | Item | State |
 | --- | --- |
 | PR | [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) **MERGED** · squash **`ebdb3921`** |
-| BE tip | `/opt/fashionrise/src` @ **`ebdb3921`** · API + `ai-worker@{1..3}` restarted |
+| BE tip | `/opt/fashionrise/src` @ **`ebdb3921`** · API + `ai-worker@{1..3}` active |
 | FE tip | `/var/www/fashionrise/releases/ebdb392-stars-wallet-ledger-p4` · `/version.json`=`ebdb3921` |
 | Migration | **050** **LIVE** on `fashionrise_beta` |
 | Prices | Magic/Try On **10** · FR **20** · Fabric **5** · Croquis **10** · PDF **50** |
 | Gates | Apple purch/credit **true** · Google purch/credit **false** · Google reconcile enabled/apply **true** · interval **300** |
 | Safety flags | No historical adjustments · no synthetic paid ops · no native builds · pricing/privileges/billing unchanged |
-| Remaining | **Owner genuine Web smoke** (Fabric −5 / Try On −10 / FR −20 + UI refresh) |
-| Exact next | Owner smoke on production Web · report any wallet/UI anomaly |
+| Status | **P4 CLOSED** — owner accepted · reconciliation PASS |
+| Exact next | **STOP for PM** — recommend next roadmap: **Admin Stars wallet / reward integrity monitoring** (read-only Admin 2.0 panel from §8 / reward-integrity design). Alternate: continue Android QA / store gate from Release roadmap. |
 
 No historical balance adjustments · no synthetic paid tests · no native builds.
 
@@ -662,9 +686,11 @@ Historical completed jobs with **null** `stars_debited` (pre-marker / unlimited-
 5. **Do not** change `AI_STARS_UNLIMITED_EMAILS` / finite override / prices / retroactive charges in this step.  
 6. **Do not** interrupt #558 reward confirmation stack or store review/Alpha.
 
-### 8. Proposed durable wallet accounting (design only)
+### 8. Proposed durable wallet accounting (design only → **P4 CLOSED**)
 
-Add append-only `stars_wallet_transactions` (name TBD) **alongside** existing `iap_purchases`, `iap_stars_adjustments`, `star_payouts`, `admin_stars_grants`, `reward_confirmations`:
+**Shipped in [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) / alembic `050` / tip `ebdb3921` — owner smoke + reconcile PASS (2026-11-29). Remaining from this design: Admin read-only integrity views.**
+
+Add append-only `stars_wallet_transactions` **alongside** existing `iap_purchases`, `iap_stars_adjustments`, `star_payouts`, `admin_stars_grants`, `reward_confirmations`:
 
 - Immutable id · user_id · type (debit/credit/clawback/restore/grant/reward/cancel_refund/exemption) · signed amount · feature · logical_operation_id · advertised_cost · charged_amount · balance_before/after · debt_before/after · idempotency_key · exemption_reason · related_txn_id · created_at  
 - Every real `debit_stars` / `credit_stars_split` / clawback / restore writes one row in the same DB transaction  
@@ -2314,14 +2340,16 @@ Do **not** paste secrets into chat, commits, or Admin API responses.
 
 | Track | Status | Notes |
 |---|---|---|
+| **P4 Stars wallet ledger** | **CLOSED** | [#577](https://github.com/perielad2-netizen/FashionRise/pull/577) · alembic **050** · tip **`ebdb3921`** · owner smoke + reconcile **PASS** (2026-11-29) |
 | **iOS App Store** | **Already published** | Live store app exists. Do **not** start a new 1.0 TestFlight / Codemagic IPA “first release” path. |
 | **Android test app** | **Current gate** | Build from `main` (`b6e70054+`); Fitting Room UI default **ON** in `.env.native`. |
 | **QA V2 Batches A–E** | **Merged** | Code on `main`; Android device validation still required before the next store milestone. |
 | **AI Fitting Room** | **LIVE / ENABLED** | F1–F5 + Stars confirm + **gallery or camera** · FE tip **`7dfc22a9`** · BE `FITTING_ROOM_*` **ON** on VPS. |
 | **Studio fabrics** | **LIVE** | Tip **`e9bbc42c`** · 12 starters (leather in / velvet out) · scale on select · #351 merged |
 | **FashionRise Social** | **LIVE** · #349–#363 + **#371 designer profile** · Alembic **035** · rewards OFF · Reels chrome | Prod BE+FE **`11d1b685`** · rollback FE `322ea225-avatar-crop` · rollback BE `1cac14f0` |
+| **Admin Stars / reward integrity** | **Recommended next (PM)** | Read-only Admin 2.0 monitoring from §8 / reward-integrity design — issued/purchased/earned/consumed/debt vs ledger |
 | **iOS 1.0.1** | **Later** | Prepare only **after** Android QA approval. |
-| **Gates** | Native push **foundation LIVE** (`1a8e6121`) · **`NATIVE_PUSH_*` OFF** · Stars purchasing/credit OFF · Fitting Room UI **ON** · **`FASHIONRISE_WEEKLY_REWARDS_ENABLED=false`** · **`FASHIONRISE_WEEKLY_REWARDS_LAUNCH_WEEK_START=""`** · **`FASHIONRISE_STREAK_REWARDS_ENABLED=false`** · **`FASHIONRISE_STREAK_REWARDS_START_DATE=""`** |
+| **Gates** | Apple Stars purch/credit **ON** · Google purch/credit **OFF** · Fitting Room UI **ON** · weekly/streak rewards **LIVE** (post-#558) · native push foundation LIVE |
 
 **Stop line:** No Codemagic iOS builds · no App Store submissions · no live push enable · no Stars purchasing enable · **no live weekly/streak Stars awards** · no further VPS mutations without PM authorize.
 
