@@ -429,12 +429,15 @@ def enqueue_personal_croquis_generate(
     next_ver = int(max_ver or 0) + 1
     version_id = uuid.uuid4()
     job_id = uuid.uuid4()
+    from app.services.stars_wallet_accounting import stamp_reservation_identity
+
     # P4 reservation keyed to the AI job that will capture on success.
+    res_key = f"stars_res:croquis:{user.id}:{job_id}"
     ai_stars.reserve_stars_for_feature(
         db,
         user,
         "croquis",
-        idempotency_key=f"stars_res:croquis:{user.id}:{job_id}",
+        idempotency_key=res_key,
         logical_operation_id=str(job_id),
         ai_job_id=job_id,
     )
@@ -467,17 +470,21 @@ def enqueue_personal_croquis_generate(
         design_id=None,
         job_type=CROQUIS_GENERATE_JOB_TYPE,
         status="queued",
-        input_data={
-            "croquis_id": str(croquis.id),
-            "version_id": str(version_id),
-            "source_asset_id": str(source_asset_id),
-            "reservation_id": str(reservation.id),
-            "idempotency_key": key,
-            "estimate_cents": estimate,
-            "max_exposure_cents": max_exposure,
-            "geometry_profile": GEOMETRY_PROFILE_V1,
-            "ai_consent_id": str(ai_consent.id),
-        },
+        input_data=stamp_reservation_identity(
+            {
+                "croquis_id": str(croquis.id),
+                "version_id": str(version_id),
+                "source_asset_id": str(source_asset_id),
+                "reservation_id": str(reservation.id),
+                "idempotency_key": key,
+                "estimate_cents": estimate,
+                "max_exposure_cents": max_exposure,
+                "geometry_profile": GEOMETRY_PROFILE_V1,
+                "ai_consent_id": str(ai_consent.id),
+            },
+            res_key=res_key,
+            durable_id=str(job_id),
+        ),
     )
     db.add(version)
     db.add(reservation)

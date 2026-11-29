@@ -171,12 +171,54 @@ def require_idempotency_key(idempotency_key: str | None, *, label: str) -> str:
     return key
 
 
+# Persisted on AIJob.input_data / TechpackAIRun.request so capture/release/cancel
+# always use the same identity that was reserved (never re-derive from job.id alone).
+STARS_RESERVATION_KEY_FIELD = "stars_reservation_key"
+STARS_RESERVATION_DURABLE_ID_FIELD = "stars_reservation_durable_id"
+
+
 def reservation_key(*, feature: str, user_id: uuid.UUID, durable_id: str) -> str:
     """Build a unique reservation key. ``durable_id`` must identify one billable op."""
     did = (durable_id or "").strip()
     if not did or did.lower() == "none":
         raise ForbiddenError("Stars reservation requires a durable operation identity")
     return f"stars_res:{feature}:{user_id}:{did}"
+
+
+def stamp_reservation_identity(
+    data: dict[str, Any] | None,
+    *,
+    res_key: str,
+    durable_id: str,
+) -> dict[str, Any]:
+    """Return a copy of ``data`` with the exact reservation identity persisted."""
+    out = dict(data) if isinstance(data, dict) else {}
+    key = require_idempotency_key(res_key, label="reservation")
+    did = (durable_id or "").strip()
+    if not did or did.lower() == "none":
+        raise ForbiddenError("Stars reservation requires a durable operation identity")
+    out[STARS_RESERVATION_KEY_FIELD] = key
+    out[STARS_RESERVATION_DURABLE_ID_FIELD] = did
+    return out
+
+
+def reservation_key_from_payload(data: dict[str, Any] | None) -> str | None:
+    """Exact reserved key from a stamped job/run payload, if present."""
+    if not isinstance(data, dict):
+        return None
+    raw = data.get(STARS_RESERVATION_KEY_FIELD)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def is_p4_reservation_stamped(data: dict[str, Any] | None) -> bool:
+    if not isinstance(data, dict):
+        return False
+    if reservation_key_from_payload(data):
+        return True
+    durable = data.get(STARS_RESERVATION_DURABLE_ID_FIELD)
+    return isinstance(durable, str) and bool(durable.strip())
 
 
 def record_and_mutate(
@@ -629,3 +671,121 @@ def feature_cost_safe(feature: str) -> int:
     from app.services import ai_stars
 
     return int(ai_stars.feature_cost(feature))
+
+
+def recover_abandoned_stars_reservations(
+    db: Session,
+    *,
+    older_than_seconds: int = 3600,
+    limit: int = 50,
+) -> int:
+    """Release stranded holds after crash / abandoned sync work.
+
+    Covers all billable features:
+    - AI jobs (magic / try-on / fitting / croquis): release when terminal failed
+      or completed-with-settlement but hold still ``held``.
+    - Fabric (no job): release held rows older than TTL.
+    - PDF techpack runs: release when run is failed / reconciliation / missing.
+    """
+    from datetime import timedelta
+
+    from app.models.ai_job import AIJob
+
+    cutoff = _utcnow() - timedelta(seconds=max(60, int(older_than_seconds)))
+    held = (
+        db.query(StarsWalletReservation)
+        .filter(
+            StarsWalletReservation.status == "held",
+            StarsWalletReservation.created_at < cutoff,
+        )
+        .order_by(StarsWalletReservation.created_at.asc())
+        .limit(max(1, int(limit)))
+        .all()
+    )
+    released = 0
+    for res in held:
+        user = db.get(User, res.user_id)
+        if user is None:
+            continue
+        locked = db.scalar(
+            select(User)
+            .where(User.id == user.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            continue
+        should_release = False
+        reason = "abandoned_recovery"
+
+        job = None
+        if res.ai_job_id is not None:
+            job = db.get(AIJob, res.ai_job_id)
+        if job is None and res.feature in {"magic", "fitting_room", "croquis"}:
+            # Fallback: find job that stamped this exact reservation key.
+            job = db.scalars(
+                select(AIJob)
+                .where(
+                    AIJob.user_id == res.user_id,
+                    AIJob.input_data[STARS_RESERVATION_KEY_FIELD].astext
+                    == res.idempotency_key,
+                )
+                .order_by(AIJob.created_at.desc())
+                .limit(1)
+            ).first()
+        if job is not None or res.ai_job_id is not None:
+            if job is None:
+                should_release = True
+                reason = "abandoned_missing_job"
+            elif job.status in {"failed", "cancelled"}:
+                should_release = True
+                reason = "abandoned_failed_job"
+            elif job.status == "completed":
+                result = job.result_data if isinstance(job.result_data, dict) else {}
+                if result.get("stars_debited") is True:
+                    should_release = True
+                    reason = "abandoned_already_settled"
+            # queued/claimed/running — leave for the live worker unless extremely old
+            elif job.status in {"queued", "claimed", "running"}:
+                stale = _utcnow() - timedelta(seconds=max(7200, int(older_than_seconds) * 2))
+                if res.created_at < stale:
+                    should_release = True
+                    reason = "abandoned_stale_inflight"
+        elif res.feature == "fabric":
+            should_release = True
+            reason = "abandoned_fabric_hold"
+        elif res.feature == "pdf":
+            from app.models.techpack_ai_run import TechpackAIRun
+
+            run = None
+            if res.logical_operation_id:
+                try:
+                    run_id = uuid.UUID(str(res.logical_operation_id))
+                    run = db.get(TechpackAIRun, run_id)
+                except (TypeError, ValueError):
+                    run = None
+            if run is None:
+                should_release = True
+                reason = "abandoned_missing_pdf_run"
+            elif run.status in {"failed", "reconciliation_required", "cancelled"}:
+                should_release = True
+                reason = "abandoned_failed_pdf_run"
+            elif run.status == "completed":
+                req = run.request if isinstance(run.request, dict) else {}
+                if req.get("stars_debited") is True:
+                    should_release = True
+                    reason = "abandoned_already_settled_pdf"
+        else:
+            # Unknown feature without job — fail closed by releasing old holds.
+            should_release = True
+            reason = "abandoned_orphan_hold"
+
+        if not should_release:
+            continue
+        release_reservation(
+            db, locked, user, reservation=res, reason=reason
+        )
+        released += 1
+    if released:
+        _log.info("stars_reservation_recovery released=%s", released)
+    return released

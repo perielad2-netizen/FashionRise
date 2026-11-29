@@ -168,6 +168,18 @@ def run_magic_worker_tick(db: Session, *, limit: int = 12) -> int:
 
 def run_worker_tick(db: Session, *, limit: int = 12) -> int:
     """Process Magic AIJobs, croquis generate jobs, then Techpack Professional runs."""
+    # Durable recovery for stranded Stars holds (fabric / crashed jobs / PDF).
+    try:
+        from app.services import ai_stars as _stars_recover
+
+        _stars_recover.recover_abandoned_reservations(db, older_than_seconds=3600, limit=25)
+        db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Stars reservation recovery failed (non-fatal)")
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
     magic_n = run_magic_worker_tick(db, limit=limit)
     croquis_n = run_croquis_worker_tick(db, limit=min(4, limit))
     tech_n = run_techpack_worker_tick(db, limit=2)

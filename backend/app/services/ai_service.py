@@ -305,10 +305,16 @@ def _align_job_cancelled_no_debit(job: AIJob) -> None:
 
 def _durable_id_from_job_input(job: AIJob, op_str: str) -> str:
     """Stable identity for the Stars hold that backed this job."""
+    from app.services.stars_wallet_accounting import STARS_RESERVATION_DURABLE_ID_FIELD
+
+    input_data = job.input_data if isinstance(job.input_data, dict) else {}
+    # Prefer the exact durable id stamped at reserve time.
+    stamped = input_data.get(STARS_RESERVATION_DURABLE_ID_FIELD)
+    if isinstance(stamped, str) and stamped.strip():
+        return stamped.strip()
     if op_str.strip():
         return op_str.strip()
-    input_data = job.input_data if isinstance(job.input_data, dict) else {}
-    for key in ("stars_reservation_durable_id", "magic_operation_id"):
+    for key in ("magic_operation_id", "idempotency_key"):
         raw = input_data.get(key)
         if isinstance(raw, str) and raw.strip():
             return raw.strip()
@@ -316,9 +322,30 @@ def _durable_id_from_job_input(job: AIJob, op_str: str) -> str:
 
 
 def _reservation_key_for_job(job: AIJob, user_id: uuid.UUID, op_str: str) -> str:
+    """Exact reservation key: stamped identity first, then reconstruct."""
+    from app.services.stars_wallet_accounting import reservation_key_from_payload
+
+    input_data = job.input_data if isinstance(job.input_data, dict) else {}
+    stamped = reservation_key_from_payload(input_data)
+    if stamped:
+        return stamped
     if job.job_type == "fitting_room_try_on":
         return f"stars_res:fitting_room:{user_id}:{job.id}"
     return _stars_reservation_key_magic(user_id, _durable_id_from_job_input(job, op_str))
+
+
+def _stamp_job_reservation(
+    job: AIJob,
+    *,
+    res_key: str,
+    durable_id: str,
+) -> None:
+    from app.services.stars_wallet_accounting import stamp_reservation_identity
+
+    data = job.input_data if isinstance(job.input_data, dict) else {}
+    job.input_data = stamp_reservation_identity(
+        data, res_key=res_key, durable_id=durable_id
+    )
 
 
 def release_job_stars_hold(db: Session, job: AIJob, *, reason: str = "job_failed") -> None:
@@ -475,32 +502,59 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     cost = ai_stars.feature_cost(feature)
 
     def _settle_capture_or_debit(*, unlimited: bool) -> None:
-        try:
-            ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
-            return
-        except ForbiddenError:
-            # Re-check cancel under lock — P1: abandon wins, no charge.
+        from app.services import stars_wallet_accounting as ledger
+
+        # Re-check cancel under lock — P1: abandon wins, no charge.
+        def _cancel_won() -> bool:
             fi = db.scalar(select(AIJob.input_data).where(AIJob.id == job.id))
             fs = db.scalar(select(AIJob.status).where(AIJob.id == job.id))
-            if (isinstance(fi, dict) and fi.get("cancel_requested") is True) or fs == "failed":
+            return (
+                (isinstance(fi, dict) and fi.get("cancel_requested") is True)
+                or fs == "failed"
+            )
+
+        res = ledger.find_reservation_by_idempotency(db, res_key)
+        stamped = ledger.is_p4_reservation_stamped(input_data)
+        if res is not None:
+            if res.status == "captured":
+                return
+            if res.status == "held":
+                ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+                return
+            # Released / expired P4 hold — never free-deliver via direct debit.
+            if _cancel_won():
                 _align_job_cancelled_no_debit(job)
                 return
-            # Legacy jobs without a hold — debit with durable job key.
-            if job.job_type == "fitting_room_try_on":
-                ai_stars.debit_fitting_room_stars(
-                    db,
-                    user,
-                    idempotency_key=f"debit:fitting_room:job:{job.id}",
-                    related_ai_job_id=job.id,
-                )
-            else:
-                ai_stars.debit_magic_stars(
-                    db,
-                    user,
-                    idempotency_key=f"debit:magic:job:{job.id}",
-                    logical_operation_id=durable,
-                    related_ai_job_id=job.id,
-                )
+            raise ForbiddenError(
+                "Stars reservation is no longer held; delivery was not settled"
+            )
+        if stamped:
+            # P4 job stamped a reservation identity but no matching row — fail closed.
+            if _cancel_won():
+                _align_job_cancelled_no_debit(job)
+                return
+            raise ForbiddenError(
+                "Stars reservation not found for P4 job; delivery was not settled"
+            )
+        # Genuinely pre-P4 job (no reservation row, no stamp) — direct debit only.
+        if _cancel_won():
+            _align_job_cancelled_no_debit(job)
+            return
+        if job.job_type == "fitting_room_try_on":
+            ai_stars.debit_fitting_room_stars(
+                db,
+                user,
+                idempotency_key=f"debit:fitting_room:job:{job.id}",
+                related_ai_job_id=job.id,
+            )
+        else:
+            ai_stars.debit_magic_stars(
+                db,
+                user,
+                idempotency_key=f"debit:magic:job:{job.id}",
+                logical_operation_id=durable,
+                related_ai_job_id=job.id,
+            )
 
     if ai_stars.user_has_unlimited_stars(user):
         _settle_capture_or_debit(unlimited=True)
@@ -641,21 +695,22 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
         if row.status in {"queued", "claimed", "running"}:
             row.status = "failed"
             row.error_message = "Cancelled by owner."
-            # P4: release Stars hold so available balance returns (never undoes capture).
-            for op in _operation_ids_for_cancel(row):
-                ai_stars.release_stars_reservation(
-                    db,
-                    locked_user,
-                    idempotency_key=_stars_reservation_key_magic(locked_user.id, op),
-                    reason="cancel_before_complete",
-                )
-            if row.job_type == "fitting_room_try_on":
-                ai_stars.release_stars_reservation(
-                    db,
-                    locked_user,
-                    idempotency_key=f"stars_res:fitting_room:{locked_user.id}:{row.id}",
-                    reason="cancel_before_complete",
-                )
+            # P4: release Stars hold using the exact stamped key (never undoes capture).
+            op_for_key = ""
+            row_input = row.input_data if isinstance(row.input_data, dict) else {}
+            if row.job_type == "sketch_polish":
+                op_raw = row_input.get("magic_operation_id")
+                op_for_key = op_raw.strip() if isinstance(op_raw, str) else ""
+            else:
+                op_for_key = _smart_operation_id_from_input(row_input)
+            ai_stars.release_stars_reservation(
+                db,
+                locked_user,
+                idempotency_key=_reservation_key_for_job(
+                    row, locked_user.id, op_for_key
+                ),
+                reason="cancel_before_complete",
+            )
 
         # Refund only when we have verified charge evidence on a non-completed
         # row (anomaly / future charge-before-complete paths). Never refund from
@@ -1165,12 +1220,15 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
                 )
                 if not durable:
                     durable = str(uuid.uuid4())
-                    input_data["stars_reservation_durable_id"] = durable
-                    job.input_data = input_data
-                _assert_magic_spend_if_needed(
+                res_key = _assert_magic_spend_if_needed(
                     db, user, durable_id=durable, operation_id=op_str or None
                 )
+                _stamp_job_reservation(job, res_key=res_key, durable_id=durable)
                 db.add(job)
+                db.flush()
+                ai_stars.link_reservation_to_job(
+                    db, idempotency_key=res_key, ai_job_id=job.id
+                )
                 db.commit()
                 db.refresh(job)
             return job
@@ -1207,18 +1265,27 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
         )
         if not durable_single:
             durable_single = str(uuid.uuid4())
-            input_data["stars_reservation_durable_id"] = durable_single
-            data = AIJobCreate(
-                design_id=data.design_id,
-                job_type=data.job_type,
-                input_data=input_data,
-            )
-        _assert_magic_spend_if_needed(
+        res_key_single = _assert_magic_spend_if_needed(
             db,
             user,
             durable_id=durable_single,
             operation_id=op_single_str or None,
         )
+        from app.services.stars_wallet_accounting import stamp_reservation_identity
+
+        input_data = stamp_reservation_identity(
+            input_data, res_key=res_key_single, durable_id=durable_single
+        )
+        data = AIJobCreate(
+            design_id=data.design_id,
+            job_type=data.job_type,
+            input_data=input_data,
+        )
+        # Carry for link after job insert (sketch_polish only path).
+        input_data["_pending_stars_res_key"] = res_key_single
+    pending_res_key = None
+    if isinstance(data.input_data, dict):
+        pending_res_key = data.input_data.pop("_pending_stars_res_key", None)
     job = AIJob(
         user_id=user.id,
         design_id=data.design_id,
@@ -1229,6 +1296,11 @@ def enqueue_job(db: Session, user: User, data: AIJobCreate) -> AIJob:
         error_message=None,
     )
     db.add(job)
+    db.flush()
+    if isinstance(pending_res_key, str) and pending_res_key:
+        ai_stars.link_reservation_to_job(
+            db, idempotency_key=pending_res_key, ai_job_id=job.id
+        )
     db.commit()
     db.refresh(job)
     return job
@@ -1417,15 +1489,27 @@ def enqueue_dual_sketch_polish(
         operation_id=op_str,
     )
 
+    res_key_dual = None
     if front_is_new or back_is_new:
         # One shared hold for dual Front/Back — durable id is magic_operation_id.
-        _assert_magic_spend_if_needed(
+        res_key_dual = _assert_magic_spend_if_needed(
             db, user, durable_id=op_str, operation_id=op_str
         )
+        if front_is_new:
+            _stamp_job_reservation(front_job, res_key=res_key_dual, durable_id=op_str)
+        if back_is_new:
+            _stamp_job_reservation(back_job, res_key=res_key_dual, durable_id=op_str)
     if front_is_new:
         db.add(front_job)
     if back_is_new:
         db.add(back_job)
+    db.flush()
+    if res_key_dual:
+        # Link hold to the first newly created side (siblings share the key).
+        link_job = front_job if front_is_new else back_job
+        ai_stars.link_reservation_to_job(
+            db, idempotency_key=res_key_dual, ai_job_id=link_job.id
+        )
     db.commit()
     if front_is_new:
         db.refresh(front_job)

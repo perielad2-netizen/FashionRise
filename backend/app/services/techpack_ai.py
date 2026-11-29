@@ -1973,11 +1973,14 @@ def enqueue_generate_one_tap_professional(
     # Affordability gate only — Stars debit after Professional AI succeeds.
     ai_stars.assert_can_spend(db, user, "pdf")
     run_id = uuid.uuid4()
+    from app.services.stars_wallet_accounting import stamp_reservation_identity
+
+    res_key = f"stars_res:pdf:{user.id}:{run_id}"
     ai_stars.reserve_stars_for_feature(
         db,
         user,
         "pdf",
-        idempotency_key=f"stars_res:pdf:{user.id}:{run_id}",
+        idempotency_key=res_key,
         logical_operation_id=str(run_id),
     )
 
@@ -1989,32 +1992,36 @@ def enqueue_generate_one_tap_professional(
         status="queued",
         confirm_token=str(challenge["confirm_token"]),
         idempotency_key=idempotency_key,
-        request={
-            "mode": "professional",
-            "sections": sections or ["all"],
-            "propose_back": effective_propose,
-            "authorization": "user_click_one_tap",
-            "force_new": bool(force_new),
-            "estimate_cents": hi,
-            "max_images": max_images,
-            "image_plan": image_plan,
-            "structure_fingerprint": structure_meta["structure_fingerprint"],
-            "input_fingerprint": structure_meta["input_fingerprint"],
-            "input_fingerprint_version": structure_meta["input_fingerprint_version"],
-            "piece_ids": structure_meta["piece_ids"],
-            "piece_count": structure_meta["piece_count"],
-            "draft_revision": structure_meta["draft_revision"],
-            "structure_vision": structure_vision_meta,
-            # Immutable Magic-source snapshot for later PDF-only compatibility checks.
-            "front_job_id": str(draft.front_job_id) if draft.front_job_id else None,
-            "back_job_id": str(draft.back_job_id) if draft.back_job_id else None,
-            "progress": {
-                "phase": "preparing",
-                "message": "Preparing your design",
-                "pieces_done": 0,
-                "pieces_total": len(pieces),
+        request=stamp_reservation_identity(
+            {
+                "mode": "professional",
+                "sections": sections or ["all"],
+                "propose_back": effective_propose,
+                "authorization": "user_click_one_tap",
+                "force_new": bool(force_new),
+                "estimate_cents": hi,
+                "max_images": max_images,
+                "image_plan": image_plan,
+                "structure_fingerprint": structure_meta["structure_fingerprint"],
+                "input_fingerprint": structure_meta["input_fingerprint"],
+                "input_fingerprint_version": structure_meta["input_fingerprint_version"],
+                "piece_ids": structure_meta["piece_ids"],
+                "piece_count": structure_meta["piece_count"],
+                "draft_revision": structure_meta["draft_revision"],
+                "structure_vision": structure_vision_meta,
+                # Immutable Magic-source snapshot for later PDF-only compatibility checks.
+                "front_job_id": str(draft.front_job_id) if draft.front_job_id else None,
+                "back_job_id": str(draft.back_job_id) if draft.back_job_id else None,
+                "progress": {
+                    "phase": "preparing",
+                    "message": "Preparing your design",
+                    "pieces_done": 0,
+                    "pieces_total": len(pieces),
+                },
             },
-        },
+            res_key=res_key,
+            durable_id=str(run_id),
+        ),
     )
     vision_cents = int(
         ((structure_vision_meta.get("usage") or {}) if isinstance(structure_vision_meta, dict) else {}).get(
@@ -2066,14 +2073,23 @@ def debit_pdf_stars_on_success(db: Session, run_id: uuid.UUID) -> None:
         return
     from app.services import ai_stars
 
+    from app.services.stars_wallet_accounting import (
+        is_p4_reservation_stamped,
+        reservation_key_from_payload,
+    )
+    from app.services import stars_wallet_accounting as ledger
+
+    res_key = reservation_key_from_payload(req) or f"stars_res:pdf:{user.id}:{run.id}"
     try:
-        try:
-            ai_stars.capture_stars_reservation(
-                db,
-                user,
-                idempotency_key=f"stars_res:pdf:{user.id}:{run.id}",
-            )
-        except ForbiddenError:
+        res_row = ledger.find_reservation_by_idempotency(db, res_key)
+        if res_row is not None and res_row.status == "held":
+            ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+        elif res_row is not None and res_row.status == "captured":
+            pass
+        elif res_row is not None or is_p4_reservation_stamped(req):
+            raise ForbiddenError("Stars reservation is not held for PDF capture")
+        else:
+            # Genuinely pre-P4 PDF run.
             ai_stars.debit_stars(
                 db,
                 user,
@@ -2090,7 +2106,7 @@ def debit_pdf_stars_on_success(db: Session, run_id: uuid.UUID) -> None:
         ai_stars.release_stars_reservation(
             db,
             user,
-            idempotency_key=f"stars_res:pdf:{user.id}:{run.id}",
+            idempotency_key=res_key,
             reason="capture_failed",
         )
         db.commit()
@@ -2132,11 +2148,15 @@ def _fail_run_preserve_cost(
     user = db.get(User, run_row.user_id)
     if user is not None:
         from app.services import ai_stars as _stars
+        from app.services.stars_wallet_accounting import reservation_key_from_payload
 
+        fail_key = reservation_key_from_payload(req) or (
+            f"stars_res:pdf:{user.id}:{run_row.id}"
+        )
         _stars.release_stars_reservation(
             db,
             user,
-            idempotency_key=f"stars_res:pdf:{user.id}:{run_row.id}",
+            idempotency_key=fail_key,
             reason="techpack_failed",
         )
     db.commit()

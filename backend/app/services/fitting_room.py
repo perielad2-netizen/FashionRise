@@ -579,15 +579,23 @@ def enqueue_fitting_room_try_on(
     db.flush()
     # P4: hold Stars against this job id until success capture or cancel release.
     from app.services import ai_stars as _stars
+    from app.services.stars_wallet_accounting import stamp_reservation_identity
 
+    res_key = f"stars_res:fitting_room:{user.id}:{job.id}"
     _stars.reserve_stars_for_feature(
         db,
         user,
         "fitting_room",
-        idempotency_key=f"stars_res:fitting_room:{user.id}:{job.id}",
+        idempotency_key=res_key,
         logical_operation_id=str(job.id),
         ai_job_id=job.id,
     )
+    job.input_data = stamp_reservation_identity(
+        job.input_data if isinstance(job.input_data, dict) else {},
+        res_key=res_key,
+        durable_id=str(job.id),
+    )
+    db.add(job)
     db.commit()
     db.refresh(job)
     return job

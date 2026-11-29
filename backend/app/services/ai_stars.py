@@ -555,10 +555,12 @@ def debit_stars(
     if locked is None:
         raise ForbiddenError("Account not found")
     balance = int(locked.ai_stars or 0)
-    if balance < cost:
+    # Direct debit must not spend Stars already held by active reservations.
+    available = ledger.available_stars(db, locked)
+    if available < cost:
         label = _FEATURE_LABELS.get(str(feature), str(feature))
         raise ForbiddenError(
-            f"Not enough Stars for {label} (need {cost}, you have {balance}). "
+            f"Not enough Stars for {label} (need {cost}, available {available}). "
             "Buy a Stars package when the shop opens, or use your starter Stars."
         )
     new_balance = balance - cost
@@ -691,3 +693,27 @@ def assert_can_spend_fitting_room(db: Session, user: User) -> None:
 
 def debit_fitting_room_stars(db: Session, user: User, **kwargs: Any) -> int:
     return debit_stars(db, user, "fitting_room", **kwargs)
+
+
+def recover_abandoned_reservations(
+    db: Session, *, older_than_seconds: int = 3600, limit: int = 50
+) -> int:
+    """Release stranded Stars holds (crash / abandoned sync). See ledger helper."""
+    from app.services import stars_wallet_accounting as ledger
+
+    return ledger.recover_abandoned_stars_reservations(
+        db, older_than_seconds=older_than_seconds, limit=limit
+    )
+
+
+def link_reservation_to_job(
+    db: Session, *, idempotency_key: str, ai_job_id: Any
+) -> None:
+    """Attach the AI job id to an existing hold after enqueue creates the job."""
+    from app.services import stars_wallet_accounting as ledger
+
+    res = ledger.find_reservation_by_idempotency(db, idempotency_key)
+    if res is None or res.ai_job_id is not None:
+        return
+    res.ai_job_id = ai_job_id
+    db.add(res)
