@@ -137,6 +137,31 @@ def _is_fashn_family(provider: str) -> bool:
     return provider in {TRY_ON_PROVIDER_FASHN, TRY_ON_PROVIDER_FASHN_MAX}
 
 
+def _normalize_try_on_model_b_look_allowlist() -> set[str]:
+    raw = (get_settings().try_on_person_model_b_look_owner_allowlist or "").strip()
+    if not raw:
+        return set()
+    return {part.strip().lower() for part in raw.split(",") if part.strip()}
+
+
+def user_on_try_on_model_b_look_allowlist(user: Any) -> bool:
+    """Server-enforced owner gate. Empty allowlist = nobody (never accidental GA)."""
+    allow = _normalize_try_on_model_b_look_allowlist()
+    if not allow:
+        return False
+    email = str(getattr(user, "email", "") or "").strip().lower()
+    username = str(getattr(user, "username", "") or "").strip().lower()
+    uid = str(getattr(user, "id", "") or "").strip().lower()
+    return bool({email, username, uid} & allow)
+
+
+def try_on_model_b_look_available_for_user(user: Any) -> bool:
+    """True when private shared Model B Magic-plate reuse may run for this user."""
+    if not bool(get_settings().try_on_person_model_b_look_enabled):
+        return False
+    return user_on_try_on_model_b_look_allowlist(user)
+
+
 # Technical OpenAI failures that authorize invisible Max fallback (#178/#179/#180).
 SMART_FALLBACK_ERROR_CODES = frozenset(
     {
@@ -148,9 +173,12 @@ SMART_FALLBACK_ERROR_CODES = frozenset(
 )
 
 # Never auto-Max: unknown outcomes must reconcile first (#179/#180).
+# Shared Model B validation failures also must not chain FASHN Max / realism.
 SMART_FALLBACK_EXCLUDED_CODES = frozenset(
     {
         "PROVIDER_OUTCOME_UNKNOWN",
+        "MODEL_B_LOOK_REJECTED",
+        "MODEL_B_LOOK_FAILED",
     }
 )
 
@@ -211,6 +239,12 @@ def is_openai_try_on_eligible_for_max_fallback(
     data = result_data if isinstance(result_data, dict) else {}
     code = str(data.get("error_code") or "").strip().upper()
     if data.get("reconciliation_required") is True:
+        return False
+    if (
+        data.get("shared_look_renderer") is True
+        or data.get("no_automatic_paid_fallback") is True
+        or isinstance(data.get("model_b_look"), dict)
+    ):
         return False
     if code in SMART_FALLBACK_EXCLUDED_CODES:
         return False
@@ -331,6 +365,19 @@ def _authorize_smart_max_fallback(
         )
 
     p_result = primary.result_data if isinstance(primary.result_data, dict) else {}
+    # Shared Model B look path is a one-call contract — never chain Max / realism.
+    if (
+        p_result.get("shared_look_renderer") is True
+        or p_result.get("no_automatic_paid_fallback") is True
+        or (isinstance(p_result.get("model_b_look"), dict))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "Shared Model B Try On does not authorize automatic Max fallback. "
+                "No additional paid provider call."
+            ),
+        )
     if primary.status == "completed":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1471,12 +1518,18 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
         used_shared_model_b = False
         settings = get_settings()
         # Shared Model B look path: person photo + polished Magic illustration.
-        # Gated until PM activation. Never publishes Social / never designer reward.
+        # Requires: feature flag + non-empty owner allowlist match + exact plate.
+        # Never publishes Social / never designer reward. One provider edit only —
+        # shared-path failure must NOT fall through to FASHN Max / realism / retry.
         if (
             provider_name == TRY_ON_PROVIDER_OPENAI
-            and bool(getattr(settings, "try_on_person_model_b_look_enabled", False))
+            and try_on_model_b_look_available_for_user(user)
         ):
             from app.services.model_b_look_renderer import run_model_b_sunburst_look_fit
+            from app.services.personal_croquis_provider import (
+                ProviderNotAvailableError as _ModelBNotAvailable,
+                ProviderOutcomeUnknownError as _ModelBOutcomeUnknown,
+            )
             from app.services.try_on_magic_look import find_valid_magic_look_plate
 
             design_uuid = None
@@ -1491,14 +1544,14 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
                         design_uuid = None
             rev_raw = data.get("source_revision")
             try:
-                rev_need = int(rev_raw) if rev_raw is not None else None
+                rev_need = int(rev_raw) if rev_raw is not None and not isinstance(rev_raw, bool) else None
             except (TypeError, ValueError):
                 rev_need = None
             fp_need = (
-                data.get("content_fingerprint")
+                data.get("content_fingerprint").strip()
                 if isinstance(data.get("content_fingerprint"), str)
                 else None
-            )
+            ) or None
             plate = find_valid_magic_look_plate(
                 db,
                 user,
@@ -1508,30 +1561,73 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
                 preferred_side="front",
             )
             if plate is not None:
-                fitted = run_model_b_sunburst_look_fit(
-                    job_id=job.id,
-                    person_png=photo_png,
-                    look_png=plate.png,
-                    caller_meta={
-                        "product": "personal_try_on",
-                        "magic_look_job_id": str(plate.job_id),
-                        "private": True,
-                        "social_published": False,
-                        "designer_reward_eligible": False,
-                    },
-                )
-                if fitted is None:
-                    return _fail(
-                        "Try On Person Model B look edit failed. No automatic paid retry.",
-                        settle_release=True,
-                        error_code="MODEL_B_LOOK_FAILED",
+                try:
+                    png, meta = run_model_b_sunburst_look_fit(
+                        job_id=job.id,
+                        person_png=photo_png,
+                        look_png=plate.png,
+                        caller_meta={
+                            "product": "personal_try_on",
+                            "magic_look_job_id": str(plate.job_id),
+                            "private": True,
+                            "social_published": False,
+                            "designer_reward_eligible": False,
+                        },
                     )
-                png, meta = fitted
+                except _ModelBNotAvailable as exc:
+                    user_msg, result = _try_on_user_failure_payload(exc)
+                    extra = {
+                        k: v
+                        for k, v in result.items()
+                        if k not in {"status", "summary", "mode", "prompt_version"}
+                    }
+                    extra["shared_look_renderer"] = True
+                    extra["no_automatic_paid_fallback"] = True
+                    extra["designer_reward_eligible"] = False
+                    extra["social_published"] = False
+                    return _fail(
+                        user_msg
+                        or "Try On Person Model B look edit was refused. "
+                        "No automatic paid retry.",
+                        settle_release=True,
+                        error_code=str(
+                            result.get("error_code") or "MODEL_B_LOOK_REJECTED"
+                        ),
+                        result_extra=extra,
+                        operator_detail=str(exc)[:500],
+                    )
+                except _ModelBOutcomeUnknown as exc:
+                    if reservation is not None and reservation.status == RESERVATION_OPEN:
+                        reservation.status = RESERVATION_RECONCILIATION
+                        reservation.error_detail = str(exc)[:500]
+                        reservation.provider_called = True
+                    job.status = "failed"
+                    job.error_message = (
+                        "Try On Person Model B outcome is unknown after the provider call. "
+                        "No automatic retry — contact support if you were charged."
+                    )[:240]
+                    result = {
+                        "status": "failed",
+                        "summary": job.error_message,
+                        "mode": "try_on_person",
+                        "error_code": "PROVIDER_OUTCOME_UNKNOWN",
+                        "reconciliation_required": True,
+                        "shared_look_renderer": True,
+                        "no_automatic_paid_fallback": True,
+                        "designer_reward_eligible": False,
+                        "social_published": False,
+                        "prompt_version": TRY_ON_PROMPT_VERSION,
+                    }
+                    job.result_data = result
+                    return result
                 used_shared_model_b = True
                 look_plate_meta = {
                     "magic_look_job_id": str(plate.job_id),
                     "magic_operation_id": plate.magic_operation_id,
                     "studio_side": plate.studio_side,
+                    "design_id": str(plate.design_id),
+                    "source_revision": plate.source_revision,
+                    "content_fingerprint": plate.content_fingerprint,
                     "path": meta.get("path"),
                     "shared_look_renderer": True,
                     "garment_input": "magic_look_plate",
@@ -1539,16 +1635,21 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
                     "private": True,
                     "social_published": False,
                     "designer_reward_eligible": False,
+                    "estimate_cents": meta.get("estimate_cents"),
+                    "actual_cost_cents": meta.get("actual_cost_cents"),
                 }
                 prompt_version = str(meta.get("prompt_version") or prompt_version)
             elif bool(getattr(settings, "try_on_person_private_magic_prep_enabled", False)):
+                # Two-stage private Magic prep is NOT an available feature yet.
                 return _fail(
-                    "Private Magic preparation for Try On Person is not activated yet. "
-                    "Run Fashion Magic first, then Try On Person.",
+                    "Private Magic preparation for Try On Person is not implemented "
+                    "as an available two-stage feature. Run Fashion Magic first so a "
+                    "matching polished plate exists, then Try On Person.",
                     settle_release=True,
                     error_code="PRIVATE_MAGIC_PREP_DISABLED",
                 )
-            # else: fall through to legacy OpenAI adapter (compat for Android 308 / iOS 206)
+            # else: no matching plate — explicit legacy raw-sketch fallback
+            # (compat Android 308 / iOS 206). Not represented as shared Model B success.
 
         if not used_shared_model_b:
             provider = get_try_on_provider(provider_name)
@@ -1683,12 +1784,16 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
     if look_plate_meta:
         result["model_b_look"] = look_plate_meta
         result["shared_look_renderer"] = True
+        result["no_automatic_paid_fallback"] = True
+        result["looks_eligible"] = True
+        result["private"] = True
     if isinstance(data.get("smart_pipeline"), dict):
         result["smart_pipeline"] = data.get("smart_pipeline")
-    if provider_name == TRY_ON_PROVIDER_OPENAI:
+    if provider_name == TRY_ON_PROVIDER_OPENAI and not used_shared_model_b:
         # Soft structural review (#170/#171/#172). Server provenance marks the provider PNG as
         # a photoreal try-on photo — never authorize plate comparison from pixel heuristics.
         # Only confirmed like-for-like trusted plate failures downgrade presentation / My Looks.
+        # Shared Model B path compares against Magic plate, not the raw sketch — skip here.
         review = soft_try_on_structure_review(
             source_png=garment_png,
             result_png=png,

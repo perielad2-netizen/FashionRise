@@ -312,9 +312,9 @@ def test_discarded_leg_component_fails_completeness():
 
 def test_openai_sunburst_prompt_unchanged_without_hints():
     prompt = build_try_on_prompt(None)
-    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v6"
-    # Base Model B sunburst text; no trouser appendix when hints empty.
-    assert "Studio design evidence" not in prompt
+    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v5"
+    # Base proven Model B v5 text; no trouser geometry appendix when hints empty.
+    assert "jumpsuit" not in prompt.lower()
     with_hints = build_try_on_prompt(openai_trouser_design_hints(analyze_lower_garment_geometry(_narrow_jumpsuit_png())))
     assert with_hints.startswith(prompt)
     assert "jumpsuit" in with_hints.lower()

@@ -177,15 +177,16 @@ def test_try_on_prompt_matches_fitting_room_model_b_sunburst():
 
     V2.8 / V3 remain archive-only. V3 swimwear wording must never be activated
     (moderation_blocked on ordinary outfits — job 461c9419…).
-    v6: no sex-based garment dictation (PM #561 unify).
+    Proven Fitting Room Model B v5 prompt; sex_flag_design_hints stay empty.
     """
     from app.services.sunburst_try_on_prompt import (
         MODEL_B_SUNBURST_FOOTWEAR_CLAUSE,
         MODEL_B_SUNBURST_PROMPT,
         MODEL_B_SUNBURST_SHORTS_CLAUSE,
+        sex_flag_design_hints,
     )
 
-    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v6"
+    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v5"
     active = build_try_on_prompt(None)
     assert active == MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_FOOTWEAR_CLAUSE in active
@@ -198,10 +199,9 @@ def test_try_on_prompt_matches_fitting_room_model_b_sunburst():
     assert "photorealistic" in active.lower()
     assert "fashion illustration" not in active.lower()
     assert "footwear" in active.lower() or "shoes" in active.lower()
-    # v6: croquis sex must not dictate garment type / neckline.
-    assert "person sex flag" not in active.lower()
-    assert "closed/crew" not in active.lower()
-    assert "masculine presentation" not in active.lower()
+    # Legacy Try On appendages must never reintroduce anti-dress injects.
+    assert sex_flag_design_hints("male") == []
+    assert sex_flag_design_hints("female") == []
     # V3 archive retained but not activated.
     assert "swimwear" in TRY_ON_PROMPT_V3.lower()
     assert "opaque" in TRY_ON_PROMPT_V3.lower()
@@ -253,7 +253,7 @@ def test_openai_try_on_route_independent_from_fashn_prompt_versions():
     from app.services.fashn_garment_realism import GARMENT_REALISM_PROMPT_VERSION
     from app.services.personal_try_on import FASHN_PROMPT_VERSION
 
-    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v6"
+    assert TRY_ON_PROMPT_VERSION == "try-on-person-model-b-sunburst-v5"
     assert TRY_ON_PROMPT_VERSION != GARMENT_REALISM_PROMPT_VERSION
     assert TRY_ON_PROMPT_VERSION != FASHN_PROMPT_VERSION
     assert FASHN_PROMPT_VERSION.startswith("fashn-")

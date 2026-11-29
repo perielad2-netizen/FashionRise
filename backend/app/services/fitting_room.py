@@ -1481,18 +1481,28 @@ def _try_model_b_sunburst_look_fit(
     Delegates to the shared Model B look renderer (same path as private Try On
     Person when a polished Magic plate is available). No materialize, mask, face
     patch, color-lock, or paid fallback. Fail closed on provider error.
+
+    Preserves Fitting Room fail-closed semantics: any classified provider miss
+    returns ``None`` so the caller stops without chaining another paid path.
     """
     from app.services.model_b_look_renderer import run_model_b_sunburst_look_fit
-
-    fitted = run_model_b_sunburst_look_fit(
-        job_id=job_id,
-        person_png=person_png,
-        look_png=look_png,
-        caller_meta={"product": "fitting_room"},
+    from app.services.personal_croquis_provider import (
+        ProviderNotAvailableError,
+        ProviderOutcomeUnknownError,
     )
-    if fitted is None:
+
+    try:
+        png, meta = run_model_b_sunburst_look_fit(
+            job_id=job_id,
+            person_png=person_png,
+            look_png=look_png,
+            caller_meta={"product": "fitting_room"},
+        )
+    except (ProviderNotAvailableError, ProviderOutcomeUnknownError):
         return None
-    png, meta = fitted
+    except Exception:  # noqa: BLE001 — preserve FR fail-closed compatibility
+        logger.exception("Fitting Room Model B shared renderer failed job_id=%s", job_id)
+        return None
     # Soft quality: skip illustrated recovery / color-lock for this raw path.
     quality = {
         "ok": True,

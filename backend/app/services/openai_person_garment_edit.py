@@ -72,6 +72,7 @@ def run_openai_person_garment_images_edit(
     result = client.with_options(max_retries=0).images.edit(**kwargs)
     png = extract_edit_png_bytes(result)
     ms = int((time.perf_counter() - t0) * 1000)
+    usage = getattr(result, "usage", None)
     meta: dict[str, Any] = {
         "provider": "openai",
         "model": kwargs.get("model"),
@@ -91,6 +92,7 @@ def run_openai_person_garment_images_edit(
         "mask": False,
         "face_patch": False,
         "paid_retries": 0,
+        "usage": usage,
     }
     if estimate_cents is not None:
         meta["estimate_cents"] = int(estimate_cents)

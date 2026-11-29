@@ -46,9 +46,9 @@ TRY_ON_JOB_TYPE = "personal_try_on"
 # V2.7: high-cut one-piece hem must not be lengthened into a dress (owner back try-on).
 # V2.8: stockings/hosiery/gloves must be kept; fine fashion-knit (not intimate sheer).
 # Live OpenAI Try On shares Fitting Room Model B sunburst prompt + model
-# (see sunburst_try_on_prompt.py). V2.8 text retained for historical jobs / audits.
-# sunburst-v6: image-2 garment authority; no sex-based anti-dress / closed-neck hints.
-TRY_ON_PROMPT_VERSION = "try-on-person-model-b-sunburst-v6"
+# (see sunburst_try_on_prompt.py — proven v5). V2.8 text retained for historical
+# jobs / audits. Sex-hint appendages remain disabled via sex_flag_design_hints().
+TRY_ON_PROMPT_VERSION = "try-on-person-model-b-sunburst-v5"
 TRY_ON_CONSENT_VERSION = "try-on-person-preview-v1"
 
 # Product notice — FE and BE must agree on version + hash of this exact text.
@@ -497,11 +497,19 @@ def try_on_notice_text_hash() -> str:
 
 
 def estimate_try_on_cost_cents() -> int:
-    """Conservative estimate for UI / reservation soft field (not the hard cap)."""
+    """Conservative estimate for UI / reservation soft field (not the hard cap).
+
+    When private Model B look reuse may run, reserve at least the sunburst
+    high-quality estimate — do not assume the historical ~7¢ Try On figure.
+    """
     settings = get_settings()
     configured = int(settings.my_croquis_ai_estimate_cents or 0)
-    # Try-on uses a full photo + garment edit; allow estimate at least croquis estimate.
-    return max(configured, 3)
+    base = max(configured, 3)
+    if bool(getattr(settings, "try_on_person_model_b_look_enabled", False)):
+        from app.services.model_b_look_renderer import estimate_model_b_sunburst_look_cents
+
+        return max(base, estimate_model_b_sunburst_look_cents())
+    return base
 
 
 class OpenAITryOnImagesEditAdapter:

@@ -2,7 +2,7 @@
 
 Try On must not require FashionRise Social publication. Prefer an owned,
 revision-matched ``sketch_polish`` look plate; never reuse a stale design
-revision or another user's asset.
+revision, another user's asset, or the opposite Studio side.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ class MagicLookPlate:
 
     job_id: uuid.UUID
     png: bytes
-    studio_side: str | None
-    design_id: uuid.UUID | None
-    source_revision: int | None
-    content_fingerprint: str | None
+    studio_side: str
+    design_id: uuid.UUID
+    source_revision: int
+    content_fingerprint: str
     magic_operation_id: str | None
 
 
@@ -90,16 +90,26 @@ def find_valid_magic_look_plate(
 ) -> MagicLookPlate | None:
     """Return the newest owned completed Magic look matching the design freeze.
 
-    Matching rules (all required when the Try On freeze provides them):
-    - ``user_id`` ownership
-    - ``job_type=sketch_polish`` + ``status=completed`` + image available
-    - ``design_id`` when provided
-    - ``source_revision`` when provided (stale revision → reject)
-    - ``content_fingerprint`` when provided (mismatch → reject)
-    Prefer ``preferred_side`` (default front), else any completed side.
+    Strict authorization — all of the following are required (fail closed when
+    any freeze field is missing or ambiguous):
+
+    - Asset ownership (``user_id``)
+    - ``job_type=sketch_polish`` + ``status=completed`` + readable image
+    - Exact ``design_id``
+    - Exact ``source_revision``
+    - Exact ``content_fingerprint``
+    - Exact requested Studio side (default ``front`` for current FE Try On freeze)
+    - Never substitute the opposite view when the requested side is unavailable
     """
-    if design_id is None and not (content_fingerprint or "").strip():
+    fp_need = (content_fingerprint or "").strip() or None
+    if design_id is None or source_revision is None or not fp_need:
         return None
+    if not isinstance(source_revision, int):
+        return None
+
+    preferred = (preferred_side or "front").strip().lower()
+    if preferred not in {"front", "back"}:
+        preferred = "front"
 
     rows = (
         db.query(AIJob)
@@ -112,35 +122,22 @@ def find_valid_magic_look_plate(
         .limit(80)
         .all()
     )
-    preferred = (preferred_side or "front").strip().lower()
-    if preferred not in {"front", "back"}:
-        preferred = "front"
-
-    candidates: list[tuple[int, AIJob, dict[str, Any]]] = []
-    fp_need = (content_fingerprint or "").strip() or None
-    rev_need = source_revision if isinstance(source_revision, int) else None
 
     for job in rows:
         data = job.input_data if isinstance(job.input_data, dict) else {}
         job_design = _job_design_id(job, data)
-        if design_id is not None and job_design != design_id:
+        if job_design != design_id:
             continue
         job_fp = _job_fingerprint(data)
-        if fp_need and job_fp and job_fp != fp_need:
-            continue
-        if fp_need and not job_fp:
-            # Fail closed: cannot prove fingerprint match.
+        if not job_fp or job_fp != fp_need:
             continue
         job_rev = _job_revision(data)
-        if rev_need is not None:
-            if job_rev is None or job_rev != rev_need:
-                continue
+        if job_rev is None or job_rev != source_revision:
+            continue
         side = _studio_side(data)
-        rank = 0 if side == preferred else (1 if side is None else 2)
-        candidates.append((rank, job, data))
-
-    candidates.sort(key=lambda item: (item[0],))
-    for _rank, job, data in candidates:
+        # Exact side only — no opposite-view substitution, no ambiguous null side.
+        if side != preferred:
+            continue
         try:
             path = resolve_completed_job_image_path(job)
             png = path.read_bytes()
@@ -158,10 +155,10 @@ def find_valid_magic_look_plate(
         return MagicLookPlate(
             job_id=job.id,
             png=png,
-            studio_side=_studio_side(data),
-            design_id=_job_design_id(job, data),
-            source_revision=_job_revision(data),
-            content_fingerprint=_job_fingerprint(data),
+            studio_side=side,
+            design_id=job_design,
+            source_revision=job_rev,
+            content_fingerprint=job_fp,
             magic_operation_id=op_str,
         )
     return None

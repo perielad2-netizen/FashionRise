@@ -51,6 +51,11 @@ def _enable_fitting_room(monkeypatch, *, live: bool = True):
     get_settings.cache_clear()
     monkeypatch.setenv("FITTING_ROOM_ENABLED", "true")
     monkeypatch.setenv("FITTING_ROOM_LIVE_HTTP", "true" if live else "false")
+    # Shared Model B renderer revalidates Try On / My Croquis live gates before edit.
+    monkeypatch.setenv("MY_CROQUIS_AI_ENABLED", "true")
+    monkeypatch.setenv("MY_CROQUIS_AI_LIVE_HTTP", "true" if live else "false")
+    monkeypatch.setenv("MY_CROQUIS_AI_SPEND_CEILING_USD", "25")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-fitting-room-model-b")
     get_settings.cache_clear()
 
 
@@ -92,6 +97,10 @@ def _cleanup(monkeypatch, db_session):
     monkeypatch.delenv("FITTING_ROOM_LOOK_DIRECT_EDIT_V2_ENABLED", raising=False)
     monkeypatch.delenv("FITTING_ROOM_LOOK_IDENTITY_LOCK_ENABLED", raising=False)
     monkeypatch.delenv("FITTING_ROOM_LOOK_MATERIALIZE_ENABLED", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_ENABLED", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_LIVE_HTTP", raising=False)
+    monkeypatch.delenv("MY_CROQUIS_AI_SPEND_CEILING_USD", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_settings.cache_clear()
 
 
@@ -120,13 +129,9 @@ def test_model_b_prompt_includes_footwear_and_preserve_clause():
     assert "replace the person's existing footwear" in low
     assert "if no footwear is shown in the design, preserve the original shoes" in low
     assert "preserve the person's original face" in low
-    # v6: image-2 garment authority — no sex-based anti-dress / closed-neck poison.
-    assert "person sex flag" not in low
-    assert "closed/crew" not in low
-    assert "masculine presentation" not in low
+    # Proven Fitting Room v5 body (golden e0b44edf). Legacy Try On appendages stay empty.
+    assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v5"
     assert "shorts" in low and "skirt" in low
-    assert "dress" in low or "gown" in low
-    assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v6"
     assert sex_flag_design_hints("male") == []
     assert sex_flag_design_hints("female") == []
 
