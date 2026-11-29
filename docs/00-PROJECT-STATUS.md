@@ -3,7 +3,24 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 03:45 Asia/Jerusalem — PR **#558** PM final fixes (import dedupe · locked wallet credit split · stale queue invalidation · day-7 payout evidence · no historical weekly re-celebrate) · deploy authorized after green
+**Last updated:** 2026-11-29 03:50 Asia/Jerusalem — PR **#558 MERGED + LIVE** · alembic **049** · nginx confirmations allowlist · FE `8bc3904a` · no native builds · gates preserved
+
+## LIVE — PR #558 production deploy (2026-11-29 Asia/Jerusalem)
+
+| Field | Value |
+| --- | --- |
+| PR | **[#558](https://github.com/perielad2-netizen/FashionRise/pull/558)** **MERGED** |
+| Merge commit | **`8bc3904a`** |
+| Feature tip | **`395352f2`** (PM final hardening) |
+| Alembic | **049** head (from 048) |
+| BE | `/opt/fashionrise/src` @ **`8bc3904`** · API + `ai-worker@{1..3}` restarted |
+| FE | `/var/www/fashionrise/releases/8bc3904a-universal-reward-popup` · `/version.json` → **`8bc3904a`** |
+| Previous FE | `/var/www/fashionrise/releases/2af5d36-live-comments-tap-dest` (preserved) |
+| Nginx | competitions confirmation pending + ack allowlisted · assert **PASS** · backup `/root/nginx-fashionrise.app.bak-reward-confirmations-20261129T014537Z` |
+| Probes | unauth pending/streak **401** FastAPI · unknown rewards path **403** · OPTIONS CORS **200** |
+| Gates | Weekly ON / **2026-11-15** · Streak ON / **2026-11-17** · Apple purch/credit **true** · Google purch/credit **false** · reconcile APPLY **true** / **300** |
+| Native | **No** new AAB/IPA · Android VC **308** / iOS **1.0.2/206** Waiting for Review unchanged |
+| Exact next | Observe owner real streak credit on **2026-11-30 UTC** (no simulated check-ins) |
 
 ## LIVE — PR #558 reward integrity + universal popups + streak tracker (2026-11-29 Asia/Jerusalem)
 
