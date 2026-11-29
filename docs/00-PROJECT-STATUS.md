@@ -339,16 +339,21 @@ No code/billing/rendering changes. No native builds.
 
 **Live (2026-11-29 Asia/Jerusalem):** App **`d243b33d`** (PR #589). Pricing parity — Magic **10★** · Fitting Room **10★** · Try On Person **20★** (Magic plate prep stars-exempt + Model B fit). Hard-refresh before testing.
 
-## STARTED — Native builds @ `d243b33d` (2026-11-29 Asia/Jerusalem)
+## LIVE — Native builds @ `d243b33d` (2026-11-29 Asia/Jerusalem)
 
-Owner-requested Codemagic rebuilds after Try On / Fitting Room pricing + pipeline ship. **No Play upload.** iOS workflow uploads IPA to ASC for TestFlight processing only (no review submit).
+Owner-requested Codemagic rebuilds after Try On / Fitting Room pricing + pipeline ship (#589). **No Play upload.** iOS ASC upload for TestFlight processing only (no review submit).
 
-| Platform | Workflow | Build | Index | Status |
-| --- | --- | --- | --- | --- |
-| iOS | `fashionrise-ios-app-store` | [6b0c989cc11d5a1874c9f53b](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989cc11d5a1874c9f53b) | **41** | started (`main` @ **`d243b33d`**) |
-| Android | `fashionrise-android-play-internal` | [6b0c989c7a6d54348883f208](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989c7a6d54348883f208) | **69** | started (`main` @ **`d243b33d`**) |
+| Platform | Workflow | Build | Index | Stamp | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| iOS | `fashionrise-ios-app-store` | [6b0c989cc11d5a1874c9f53b](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989cc11d5a1874c9f53b) | **41** | **1.0.2 / CFBundleVersion 211** | [App.ipa](https://api.codemagic.io/artifacts/f9b9cc79-b139-41b4-a523-6346dc470511/c66f2458-10e8-4395-9b75-9c91a5763383/App.ipa) |
+| Android | `fashionrise-android-play-internal` | [6b0c989c7a6d54348883f208](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989c7a6d54348883f208) | **69** | **versionCode 312** / versionName **1.0** | [app-release.aab](https://api.codemagic.io/artifacts/4063b633-5a5a-4267-bb50-dc8803ef7ab3/7c6337bd-c794-466d-9ca7-686fb508d1fe/app-release.aab) · VPS `/var/www/fashionrise/artifacts/android/FashionRise-d243b33d-vc312.aab` |
 
-Marketing **1.0.2** (iOS) · versionName **1.0** (Android) · offsets unchanged (`IOS_BUILD_NUMBER_OFFSET=100`, `ANDROID_VERSION_CODE_OFFSET=200`).
+| Field | Value |
+| --- | --- |
+| Commit | **`d243b33d`** (`main` — Try On Magic→Model B @ 20★ · Fitting Room **10★**) |
+| Publish | iOS ASC upload OK · `submit_to_testflight=false` · `submit_to_app_store=false` · Android **artifact only** (no Play upload) |
+| Offsets | `IOS_BUILD_NUMBER_OFFSET=100` · `ANDROID_VERSION_CODE_OFFSET=200` |
+| FE tip | `/version.json` = **`d243b33d`** |
 
 Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
 
