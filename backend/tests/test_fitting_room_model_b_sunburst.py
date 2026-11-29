@@ -104,8 +104,6 @@ def test_model_b_flag_defaults_false():
 
 def test_model_b_prompt_includes_footwear_and_preserve_clause():
     from app.services.sunburst_try_on_prompt import (
-        MODEL_B_SUNBURST_MALE_PANTS_CLAUSE,
-        MODEL_B_SUNBURST_SEX_CLAUSE,
         MODEL_B_SUNBURST_SHORTS_CLAUSE,
         MODEL_B_SUNBURST_SKIN_TONE_CLAUSE as SKIN_TONE,
         sex_flag_design_hints,
@@ -114,9 +112,7 @@ def test_model_b_prompt_includes_footwear_and_preserve_clause():
     low = MODEL_B_SUNBURST_PROMPT.lower()
     assert "gpt-image" not in low  # prompt is garment instructions, not model id
     assert MODEL_B_SUNBURST_FOOTWEAR_CLAUSE in MODEL_B_SUNBURST_PROMPT
-    assert MODEL_B_SUNBURST_SEX_CLAUSE in MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_SHORTS_CLAUSE in MODEL_B_SUNBURST_PROMPT
-    assert MODEL_B_SUNBURST_MALE_PANTS_CLAUSE in MODEL_B_SUNBURST_PROMPT
     assert SKIN_TONE in MODEL_B_SUNBURST_PROMPT
     assert MODEL_B_SUNBURST_SKIN_TONE_CLAUSE == SKIN_TONE
     assert "skin tone" in low or "skin color" in low
@@ -124,17 +120,15 @@ def test_model_b_prompt_includes_footwear_and_preserve_clause():
     assert "replace the person's existing footwear" in low
     assert "if no footwear is shown in the design, preserve the original shoes" in low
     assert "preserve the person's original face" in low
-    assert "person sex flag" in low
-    assert "outranks silhouette" in low or "priority" in low
+    # v6: image-2 garment authority — no sex-based anti-dress / closed-neck poison.
+    assert "person sex flag" not in low
+    assert "closed/crew" not in low
+    assert "masculine presentation" not in low
     assert "shorts" in low and "skirt" in low
-    assert "cleavage" in low
-    assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v5"
-    male = " ".join(sex_flag_design_hints("male")).lower()
-    assert "person sex flag: male" in male
-    assert "never a skirt" in male or "never a skirt" in male.replace("—", " ")
-    assert "cleavage" in male
-    female = " ".join(sex_flag_design_hints("female")).lower()
-    assert "person sex flag: female" in female
+    assert "dress" in low or "gown" in low
+    assert MODEL_B_SUNBURST_PROMPT_VERSION == "fitting-room-model-b-sunburst-v6"
+    assert sex_flag_design_hints("male") == []
+    assert sex_flag_design_hints("female") == []
 
 
 def test_model_b_shared_helper_person_then_design_one_call(monkeypatch):

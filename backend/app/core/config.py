@@ -299,6 +299,14 @@ class Settings(BaseSettings):
     # Optional restriction: comma-separated emails / usernames / user ids.
     # Empty = everyone when the flag is on. Non-empty = only listed users.
     fitting_room_look_model_b_sunburst_owner_allowlist: str = ""
+    # Private Try On Person → shared Model B look renderer (reuse polished Magic).
+    # Fail closed until PM activates after paid validation. When on + a valid
+    # owned Magic plate matches the design freeze, Try On uses person + Magic
+    # plate (no Social publish, no designer reward). Stars stay Magic-bucket 10.
+    try_on_person_model_b_look_enabled: bool = False
+    # Private Magic polish intermediate when no valid plate exists. Separate
+    # commercial gate — do not enable until PM prices Magic+Model B staging.
+    try_on_person_private_magic_prep_enabled: bool = False
 
     # FASHN Virtual Try-On (optional specialist path — OpenAI try-on remains default).
     # Fail closed: enabled + live_http + non-empty FASHN_API_KEY required for paid calls.

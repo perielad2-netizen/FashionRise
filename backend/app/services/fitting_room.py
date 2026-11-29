@@ -1464,7 +1464,9 @@ def _run_direct_edit_v2_images_edit(
 
 def _model_b_sunburst_look_prompt() -> str:
     """Proven compare Arm B prompt + footwear clause (single generation)."""
-    return MODEL_B_SUNBURST_PROMPT
+    from app.services.model_b_look_renderer import model_b_look_prompt
+
+    return model_b_look_prompt()
 
 
 def _try_model_b_sunburst_look_fit(
@@ -1476,37 +1478,21 @@ def _try_model_b_sunburst_look_fit(
 ) -> tuple[bytes, dict[str, Any], str, dict[str, Any] | None] | None:
     """One OpenAI images.edit: person + design via gpt-image-2.6-sunburst.
 
-    No materialize, mask, face patch, color-lock, or paid fallback. Fail closed
-    on provider error (caller must not chain another paid path).
+    Delegates to the shared Model B look renderer (same path as private Try On
+    Person when a polished Magic plate is available). No materialize, mask, face
+    patch, color-lock, or paid fallback. Fail closed on provider error.
     """
-    from app.services.openai_person_garment_edit import run_openai_person_garment_images_edit
-    from app.services.sketch_openai import assert_image_model_editable
+    from app.services.model_b_look_renderer import run_model_b_sunburst_look_fit
 
-    assert_image_model_editable(MODEL_B_SUNBURST_MODEL)
-    prompt = _model_b_sunburst_look_prompt()
-    try:
-        png, meta = run_openai_person_garment_images_edit(
-            person_png=person_png,
-            design_png=look_png,
-            model=MODEL_B_SUNBURST_MODEL,
-            prompt=prompt,
-            prompt_version=MODEL_B_SUNBURST_PROMPT_VERSION,
-            path=MODEL_B_SUNBURST_PATH,
-            quality="high",
-        )
-    except Exception:  # noqa: BLE001
-        logger.exception(
-            "Fitting Room job %s Model B sunburst images.edit failed",
-            job_id,
-        )
+    fitted = run_model_b_sunburst_look_fit(
+        job_id=job_id,
+        person_png=person_png,
+        look_png=look_png,
+        caller_meta={"product": "fitting_room"},
+    )
+    if fitted is None:
         return None
-    if not png:
-        return None
-    meta = dict(meta) if isinstance(meta, dict) else {}
-    meta["fitting_room_look_path"] = MODEL_B_SUNBURST_PATH
-    meta["model_b_sunburst"] = True
-    meta["direct_edit_v2"] = False
-    meta["chatgpt_clone"] = False
+    png, meta = fitted
     # Soft quality: skip illustrated recovery / color-lock for this raw path.
     quality = {
         "ok": True,

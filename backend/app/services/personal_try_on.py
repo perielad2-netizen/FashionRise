@@ -1215,16 +1215,12 @@ def enqueue_personal_try_on(
     )
     db.add(reservation)
 
-    # Owner sex flag → priority pants/skirt disambiguation hints (male shorts ≠ dress).
+    # Croquis sex must not inject garment-type overrides (sex_flag_design_hints → []).
+    # Kept as a no-op call site for compatibility / audit visibility.
     if croquis_sex:
         from app.services.sunburst_try_on_prompt import sex_flag_design_hints
 
-        sex_hints = sex_flag_design_hints(croquis_sex)
-        if sex_hints:
-            # 2nd arg wins the hint budget — sex must outrank FE print/color noise.
-            hints = _normalize_design_hints(
-                merge_openai_design_hints(hints, sex_hints, max_hints=8)
-            )
+        _ = sex_flag_design_hints(croquis_sex)
 
     # Store garment as base64 in input (same pattern as sketch_polish) — immutable freeze.
     garment_b64 = base64.b64encode(garment_png).decode("ascii")
@@ -1443,81 +1439,162 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
     else:
         default_prompt_version = TRY_ON_PROMPT_VERSION
     prompt_version = str(data.get("prompt_version") or default_prompt_version)
+    look_plate_meta: dict[str, Any] | None = None
     try:
-        provider = get_try_on_provider(provider_name)
         if reservation is not None:
             reservation.provider_called = True
             db.flush()
         hints = _normalize_design_hints(
             data.get("design_hints") if isinstance(data.get("design_hints"), list) else None
         )
-        # Sex flag + sex-aware geometry MUST outrank FE print noise and false dress/V hints.
-        # Job 2a646dc6: male shorts plate was labeled high_slit_dress + open_neckline; merge
-        # put those geometry strings first and dropped the male sex flag from the budget.
-        from app.services.sunburst_try_on_prompt import sex_flag_design_hints
-
         croquis_sex = (
             data.get("croquis_sex") if isinstance(data.get("croquis_sex"), str) else None
         )
-        sex_hints = sex_flag_design_hints(croquis_sex)
-        priority_hints: list[str] = list(sex_hints)
-        # #170/#172/#174/#180/#182 — geometry is sex-aware (male never gets dress/cleavage).
+        # Geometry hints follow image 2 only — croquis sex never injects anti-dress /
+        # closed-neck overrides (PM #561/#unify).
+        priority_hints: list[str] = []
         if provider_name in {TRY_ON_PROVIDER_OPENAI, TRY_ON_PROVIDER_FASHN_MAX}:
             geo_hints = openai_trouser_design_hints(
-                analyze_lower_garment_geometry(garment_png), sex=croquis_sex
+                analyze_lower_garment_geometry(garment_png), sex=None
             )
             upper_hints = openai_upper_design_hints(
-                analyze_upper_garment_geometry(garment_png), sex=croquis_sex
+                analyze_upper_garment_geometry(garment_png), sex=None
             )
             priority_hints.extend([*geo_hints, *upper_hints])
         if priority_hints:
-            # merge_openai_design_hints(studio, geometry): geometry (2nd) wins the budget.
             hints = _normalize_design_hints(
                 merge_openai_design_hints(hints, priority_hints, max_hints=8)
             )
-        generate_kwargs: dict[str, Any] = {
-            "photo_png": photo_png,
-            "garment_png": garment_png,
-            "design_hints": hints,
-        }
-        if _is_fashn_family(provider_name):
-            approved = data.get("approved_garment_pieces")
-            if not isinstance(approved, list) or not approved:
-                return _fail(
-                    "FASHN Try On is missing the accepted realistic garment product image.",
-                    settle_release=True,
-                    error_code="APPROVED_GARMENT_REQUIRED",
-                )
-            parsed: list[tuple[PieceCategory, bytes]] = []
-            for item in approved:
-                if not isinstance(item, dict):
-                    return _fail("Invalid frozen approved garment piece.")
-                cat = str(item.get("category") or "auto").strip().lower()
-                try:
-                    png_piece = decode_data_url_png(str(item.get("image_base64") or ""))
-                except ValueError as exc:
-                    return _fail(str(exc))
-                parsed.append((cat, png_piece))  # type: ignore[arg-type]
-            generate_kwargs["prep"] = prep_from_approved_product_pieces(
-                pieces=parsed,
-                source_fingerprint=str(data.get("garment_fingerprint") or ""),
+
+        png: bytes
+        meta: dict[str, Any]
+        used_shared_model_b = False
+        settings = get_settings()
+        # Shared Model B look path: person photo + polished Magic illustration.
+        # Gated until PM activation. Never publishes Social / never designer reward.
+        if (
+            provider_name == TRY_ON_PROVIDER_OPENAI
+            and bool(getattr(settings, "try_on_person_model_b_look_enabled", False))
+        ):
+            from app.services.model_b_look_renderer import run_model_b_sunburst_look_fit
+            from app.services.try_on_magic_look import find_valid_magic_look_plate
+
+            design_uuid = None
+            if job.design_id is not None:
+                design_uuid = job.design_id
+            else:
+                raw_design = data.get("design_id")
+                if isinstance(raw_design, str) and raw_design.strip():
+                    try:
+                        design_uuid = uuid.UUID(raw_design.strip())
+                    except ValueError:
+                        design_uuid = None
+            rev_raw = data.get("source_revision")
+            try:
+                rev_need = int(rev_raw) if rev_raw is not None else None
+            except (TypeError, ValueError):
+                rev_need = None
+            fp_need = (
+                data.get("content_fingerprint")
+                if isinstance(data.get("content_fingerprint"), str)
+                else None
             )
-            if provider_name == TRY_ON_PROVIDER_FASHN_MAX:
-                exp = data.get("fashn_max_experiment")
-                if not isinstance(exp, dict):
-                    exp = {}
-                generate_kwargs["generation_mode"] = normalize_max_generation_mode(
-                    exp.get("generation_mode")
+            plate = find_valid_magic_look_plate(
+                db,
+                user,
+                design_id=design_uuid,
+                source_revision=rev_need,
+                content_fingerprint=fp_need,
+                preferred_side="front",
+            )
+            if plate is not None:
+                fitted = run_model_b_sunburst_look_fit(
+                    job_id=job.id,
+                    person_png=photo_png,
+                    look_png=plate.png,
+                    caller_meta={
+                        "product": "personal_try_on",
+                        "magic_look_job_id": str(plate.job_id),
+                        "private": True,
+                        "social_published": False,
+                        "designer_reward_eligible": False,
+                    },
                 )
-                generate_kwargs["resolution"] = normalize_max_resolution(exp.get("resolution"))
-                generate_kwargs["prompt"] = normalize_max_prompt(exp.get("prompt"))
-                generate_kwargs["seed"] = normalize_max_seed(exp.get("seed"))
-                generate_kwargs["num_images"] = max(1, min(4, int(exp.get("num_images") or 1)))
-            elif provider_name == TRY_ON_PROVIDER_FASHN:
-                v16 = data.get("fashn_v16_experiment")
-                if isinstance(v16, dict):
-                    generate_kwargs["v16_experiment"] = v16
-        png, meta = provider.generate(**generate_kwargs)
+                if fitted is None:
+                    return _fail(
+                        "Try On Person Model B look edit failed. No automatic paid retry.",
+                        settle_release=True,
+                        error_code="MODEL_B_LOOK_FAILED",
+                    )
+                png, meta = fitted
+                used_shared_model_b = True
+                look_plate_meta = {
+                    "magic_look_job_id": str(plate.job_id),
+                    "magic_operation_id": plate.magic_operation_id,
+                    "studio_side": plate.studio_side,
+                    "path": meta.get("path"),
+                    "shared_look_renderer": True,
+                    "garment_input": "magic_look_plate",
+                    "preprocessing": "none",
+                    "private": True,
+                    "social_published": False,
+                    "designer_reward_eligible": False,
+                }
+                prompt_version = str(meta.get("prompt_version") or prompt_version)
+            elif bool(getattr(settings, "try_on_person_private_magic_prep_enabled", False)):
+                return _fail(
+                    "Private Magic preparation for Try On Person is not activated yet. "
+                    "Run Fashion Magic first, then Try On Person.",
+                    settle_release=True,
+                    error_code="PRIVATE_MAGIC_PREP_DISABLED",
+                )
+            # else: fall through to legacy OpenAI adapter (compat for Android 308 / iOS 206)
+
+        if not used_shared_model_b:
+            provider = get_try_on_provider(provider_name)
+            generate_kwargs: dict[str, Any] = {
+                "photo_png": photo_png,
+                "garment_png": garment_png,
+                "design_hints": hints,
+            }
+            if _is_fashn_family(provider_name):
+                approved = data.get("approved_garment_pieces")
+                if not isinstance(approved, list) or not approved:
+                    return _fail(
+                        "FASHN Try On is missing the accepted realistic garment product image.",
+                        settle_release=True,
+                        error_code="APPROVED_GARMENT_REQUIRED",
+                    )
+                parsed: list[tuple[PieceCategory, bytes]] = []
+                for item in approved:
+                    if not isinstance(item, dict):
+                        return _fail("Invalid frozen approved garment piece.")
+                    cat = str(item.get("category") or "auto").strip().lower()
+                    try:
+                        png_piece = decode_data_url_png(str(item.get("image_base64") or ""))
+                    except ValueError as exc:
+                        return _fail(str(exc))
+                    parsed.append((cat, png_piece))  # type: ignore[arg-type]
+                generate_kwargs["prep"] = prep_from_approved_product_pieces(
+                    pieces=parsed,
+                    source_fingerprint=str(data.get("garment_fingerprint") or ""),
+                )
+                if provider_name == TRY_ON_PROVIDER_FASHN_MAX:
+                    exp = data.get("fashn_max_experiment")
+                    if not isinstance(exp, dict):
+                        exp = {}
+                    generate_kwargs["generation_mode"] = normalize_max_generation_mode(
+                        exp.get("generation_mode")
+                    )
+                    generate_kwargs["resolution"] = normalize_max_resolution(exp.get("resolution"))
+                    generate_kwargs["prompt"] = normalize_max_prompt(exp.get("prompt"))
+                    generate_kwargs["seed"] = normalize_max_seed(exp.get("seed"))
+                    generate_kwargs["num_images"] = max(1, min(4, int(exp.get("num_images") or 1)))
+                elif provider_name == TRY_ON_PROVIDER_FASHN:
+                    v16 = data.get("fashn_v16_experiment")
+                    if isinstance(v16, dict):
+                        generate_kwargs["v16_experiment"] = v16
+            png, meta = provider.generate(**generate_kwargs)
     except ProviderNotAvailableError as exc:
         # Definitive pre-submit or HTTP 4xx refusal — release reservation at $0.
         # Never auto-retry. Do not leak raw provider JSON into owner UI.
@@ -1599,7 +1676,13 @@ def complete_try_on_job(db: Session, job: AIJob) -> dict[str, Any]:
         ]
         if isinstance(data.get("approved_garment_pieces"), list)
         else None,
+        # Private Try On never credits Fitting Room designer rewards.
+        "designer_reward_eligible": False,
+        "social_published": False,
     }
+    if look_plate_meta:
+        result["model_b_look"] = look_plate_meta
+        result["shared_look_renderer"] = True
     if isinstance(data.get("smart_pipeline"), dict):
         result["smart_pipeline"] = data.get("smart_pipeline")
     if provider_name == TRY_ON_PROVIDER_OPENAI:
