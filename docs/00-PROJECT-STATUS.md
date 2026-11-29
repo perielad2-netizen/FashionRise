@@ -3,8 +3,75 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 14:28 Asia/Jerusalem — **comment like LIVE** · tip **`a7f68e1b`** · alembic **050** · P5 owner Admin test still pending
+**Last updated:** 2026-11-29 14:55 Asia/Jerusalem — **P5 usability LIVE** · tip **`432774e8`** · alembic **050** · owner re-check Admin Stars Integrity
 
+
+## P5 — Final Admin usability & alert corrections (2026-11-29 Asia/Jerusalem) — LIVE
+
+Owner acceptance of the P5 dashboard passed **7/7**; design accepted. Follow-up **[#584](https://github.com/perielad2-netizen/FashionRise/pull/584)** squash **`432774e8`**.
+
+### Investigation (read-only, prod)
+
+| Alert | Finding |
+| --- | --- |
+| 10 purchases without ledger | All Sandbox IAP credits **before** P4 opening cutover (`2026-11-29 11:17 UTC`). Absorbed into opening balances — **historical**, not post-P4 gaps. Audience `customers` = 0. |
+| 18 payouts missing confirmation | All **before** first `RewardConfirmation` (`2026-11-29 01:52 UTC`). Pre-confirmation-system (fitting-room designer try-on + early competition). **Historical**. |
+
+Live after deploy (`audience=all`): actionable purchase orphans **0** / historical **10**; actionable payout gaps **0** / historical **18**; severity **ok**.
+
+### What changed
+
+| Area | Detail |
+| --- | --- |
+| Alerts | Actionable vs historical buckets; severity ignores historical; counts uncapped |
+| Audience | Reward discrepancy queries now audience-scoped (was leaking internal into customer view) |
+| Unlimited | Snapshot + opening use **effective** unlimited (finite override emails win) |
+| Opening | Finite vs unlimited opening balances split |
+| Wallet | Username/email/UUID lookup; click txn user opens wallet |
+| Labels | Friendly txn/feature labels; Fashion Magic vs Try On Person via `AIJob.job_type` |
+| UI | Compact integrity filters + status pills |
+| Nginx | Exact allowlist `GET /api/v1/admin/stars/integrity/users/lookup` |
+
+### Safety
+
+| Flag | State |
+| --- | --- |
+| Read-only | No wallet mutations, historical backfill, reward triggers |
+| Pricing / billing / IAP | Unchanged |
+| Migration | **None** — alembic **050** |
+| Paid AI / native | Not run |
+| Workers | Left running; API restart only |
+
+### Tests
+
+- `backend/tests/test_admin_stars_integrity.py` — **10 PASS**
+- `web-ui/src/pages/AdminPage.test.tsx` — **10 PASS**
+
+### Production (2026-11-29 ~14:54 Asia/Jerusalem)
+
+| Step | Result |
+| --- | --- |
+| Merge | #584 squash **`432774e8705fad6066b08e0fbaa398c8005179bb`** |
+| BE | `/opt/fashionrise/src` @ **`432774e8`** · `fashionrise-api` restarted · workers **active** |
+| Alembic | **050 (head)** — not upgraded |
+| Nginx | lookup allowlist inserted · assert **PASS** · unauth lookup **401** · unknown admin **403** |
+| FE | `/var/www/fashionrise/releases/432774e8-admin-stars-p5-usability` · `/version.json`=`432774e8` |
+| BUILD_ENV | Gates + Croquis notice SHA256 **pass** |
+| Verify | `/health` ok · `/ready` database ok · live alert split as above |
+| Rollback FE | `ln -sfn /var/www/fashionrise/releases/a7f68e1b-comment-like-kbd /var/www/fashionrise/current && nginx -t && systemctl reload nginx` |
+
+### Commits
+
+| SHA | What |
+| --- | --- |
+| `3efb9e4d` | Branch implementation (squash-merged) |
+| `432774e8` | **main** squash of #584 |
+
+### Exact next action
+
+**STOP for owner.** Hard-refresh Admin → **Stars Integrity** (`/version.json`=`432774e8`). Confirm: historical rows labeled separately, severity Healthy on customers/all, username wallet search, clickable txn users, Fashion Magic vs Try On labels. Do not treat historical counts as instructions to mutate wallets.
+
+---
 
 ## FashionRise chat — comment like (2026-11-29 Asia/Jerusalem) — LIVE
 
@@ -34,9 +101,9 @@ Tapping the heart on a look comment did nothing: own comments rendered a non-but
 
 ---
 
-## P5 — Admin 2.0 Stars & Reward Integrity (2026-11-29 Asia/Jerusalem) — LIVE, owner test pending
+## P5 — Admin 2.0 Stars & Reward Integrity (2026-11-29 Asia/Jerusalem) — LIVE, owner accepted 7/7
 
-Read-only Admin dashboard over the **P4 ledger**. PM accepted P4 close; docs #579 merged; implementation **[#580](https://github.com/perielad2-netizen/FashionRise/pull/580)** squash **`2ba66cf8`**.
+Read-only Admin dashboard over the **P4 ledger**. PM accepted P4 close; docs #579 merged; implementation **[#580](https://github.com/perielad2-netizen/FashionRise/pull/580)** squash **`2ba66cf8`**. **Owner Admin acceptance passed 7/7** (design accepted). Usability / alert corrections shipped in #584 (`432774e8`) — see section above.
 
 ### What shipped
 
@@ -92,7 +159,7 @@ Read-only Admin dashboard over the **P4 ledger**. PM accepted P4 close; docs #57
 
 ### Exact next action
 
-**STOP for owner.** Open live Admin → **Stars Integrity** on `https://fashionrise.app/admin` (`/version.json`=`2ba66cf8`). Confirm snapshot, movements vs opening balances, transaction search, and alerts. Do not treat alerts as instructions to mutate wallets.
+**Owner acceptance complete (7/7).** Further usability/alert work is documented in the **P5 Final Admin usability** section (`432774e8`).
 
 ---
 
