@@ -339,6 +339,16 @@ No code/billing/rendering changes. No native builds.
 
 **Live (2026-11-29 Asia/Jerusalem):** App **`d243b33d`** (PR #589). Pricing parity — Magic **10★** · Fitting Room **10★** · Try On Person **20★** (Magic plate prep stars-exempt + Model B fit). Hard-refresh before testing.
 
+## STARTED — Native builds @ `d243b33d` (2026-11-29 Asia/Jerusalem)
+
+Owner-requested Codemagic rebuilds after Try On / Fitting Room pricing + pipeline ship. **No Play upload.** iOS workflow uploads IPA to ASC for TestFlight processing only (no review submit).
+
+| Platform | Workflow | Build | Index | Status |
+| --- | --- | --- | --- | --- |
+| iOS | `fashionrise-ios-app-store` | [6b0c989cc11d5a1874c9f53b](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989cc11d5a1874c9f53b) | **41** | started (`main` @ **`d243b33d`**) |
+| Android | `fashionrise-android-play-internal` | [6b0c989c7a6d54348883f208](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989c7a6d54348883f208) | **69** | started (`main` @ **`d243b33d`**) |
+
+Marketing **1.0.2** (iOS) · versionName **1.0** (Android) · offsets unchanged (`IOS_BUILD_NUMBER_OFFSET=100`, `ANDROID_VERSION_CODE_OFFSET=200`).
 
 Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
 
