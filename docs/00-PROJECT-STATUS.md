@@ -1,12 +1,18 @@
 # FashionRise — project status & session handoff
 
+## **MANDATORY OWNER INSTRUCTION — KISS (KEEP IT SIMPLE)**
+
+**Fast, simple development is the owner's explicit priority. All future ChatGPT/PM/Cursor sessions must respect this. Solve ONLY the requested problem; never expand a bug fix into an unsolicited roadmap, redesign, dashboard, audit, or improvement phase. Keep answers and fresh Cursor prompts short. Default workflow: fix → targeted tests → merge/deploy → owner checks → close. Do not create repeated review cycles, lengthy checklists, or additional tasks unless a concrete serious safety, security, or financial blocker requires it. If the owner accepts a result, close it; do not reopen or add polish. Ask before expanding scope. The owner chooses the next task, not the PM.**
+
+**Current stop: Stars deduction issue resolved; P4 and P5 closed by owner instruction. Keep all shipped functionality. No further Stars/Admin work, retest requirement, or automatic next phase. Await the owner's next request.**
+
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 14:55 Asia/Jerusalem — **P5 usability LIVE** · tip **`432774e8`** · alembic **050** · owner re-check Admin Stars Integrity
+**Last updated:** 2026-11-29 14:55 Asia/Jerusalem — **P5 CLOSED by owner** · tip **`432774e8`** · alembic **050** · KISS owner instruction applies
 
 
-## P5 — Final Admin usability & alert corrections (2026-11-29 Asia/Jerusalem) — LIVE
+## P5 — Final Admin usability & alert corrections (2026-11-29 Asia/Jerusalem) — CLOSED
 
 Owner acceptance of the P5 dashboard passed **7/7**; design accepted. Follow-up **[#584](https://github.com/perielad2-netizen/FashionRise/pull/584)** squash **`432774e8`**.
 
@@ -69,7 +75,7 @@ Live after deploy (`audience=all`): actionable purchase orphans **0** / historic
 
 ### Exact next action
 
-**STOP for owner.** Hard-refresh Admin → **Stars Integrity** (`/version.json`=`432774e8`). Confirm: historical rows labeled separately, severity Healthy on customers/all, username wallet search, clickable txn users, Fashion Magic vs Try On labels. Do not treat historical counts as instructions to mutate wallets.
+**CLOSED by owner.** Keep shipped functionality at `432774e8`. No further retest or improvement required. Await the owner's next request. Do not mutate wallets.
 
 ---
 
