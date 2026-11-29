@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 08:45 Asia/Jerusalem — **Stars confirm UI LIVE** · FE **`b4d4dc59`** · Try On **10** / FR **20** / Fabric **5** · migration **049**
+**Last updated:** 2026-11-29 10:25 Asia/Jerusalem — **docs PR conflict cleanup** · FE **`b4d4dc59`** · Try On **10** / FR **20** / Fabric **5** · migration **049** · open PRs **0**
 
 ## Stars confirmation UI cleanup (2026-11-29 Asia/Jerusalem)
 
@@ -36,6 +36,134 @@ Shared `AiSpendConfirmDialog` no longer shows **Balance: X**. Cost line is only 
 ### Safety / next
 
 Pricing/billing/privileges/P1 unchanged · migration **049** · no native builds · no billing/rendering changes.
+
+## Docs open-PR conflict cleanup (2026-11-29 Asia/Jerusalem)
+
+Conflicted docs-only PRs resolved into archive / already on `main`:
+
+| PR | Resolution |
+| --- | --- |
+| [#559](https://github.com/perielad2-netizen/FashionRise/pull/559) | Archive: `#558` production deploy evidence (below) |
+| [#560](https://github.com/perielad2-netizen/FashionRise/pull/560) | Already on `main` (P1 wallet integrity audit — accepted) |
+| [#561](https://github.com/perielad2-netizen/FashionRise/pull/561) | Archive: Try On ↔ Fitting Room quality unify audit (below; later implemented) |
+
+No code/billing/rendering changes. No native builds.
+
+---
+
+## LIVE — PR #558 production deploy (2026-11-29 Asia/Jerusalem)
+
+| Field | Value |
+| --- | --- |
+| PR | **[#558](https://github.com/perielad2-netizen/FashionRise/pull/558)** **MERGED** |
+| Merge commit | **`8bc3904a`** |
+| Feature tip | **`395352f2`** (PM final hardening) |
+| Alembic | **049** head (from 048) |
+| BE | `/opt/fashionrise/src` @ **`8bc3904`** · API + `ai-worker@{1..3}` restarted |
+| FE | `/var/www/fashionrise/releases/8bc3904a-universal-reward-popup` · `/version.json` → **`8bc3904a`** |
+| Previous FE | `/var/www/fashionrise/releases/2af5d36-live-comments-tap-dest` (preserved) |
+| Nginx | competitions confirmation pending + ack allowlisted · assert **PASS** · backup `/root/nginx-fashionrise.app.bak-reward-confirmations-20261129T014537Z` |
+| Probes | unauth pending/streak **401** FastAPI · unknown rewards path **403** · OPTIONS CORS **200** |
+| Gates | Weekly ON / **2026-11-15** · Streak ON / **2026-11-17** · Apple purch/credit **true** · Google purch/credit **false** · reconcile APPLY **true** / **300** |
+| Native | **No** new AAB/IPA · Android VC **308** / iOS **1.0.2/206** Waiting for Review unchanged |
+| Exact next | Observe owner real streak credit on **2026-11-30 UTC** (no simulated check-ins) |
+
+---
+
+## Try On Person ↔ Fitting Room quality unify (2026-11-29 Asia/Jerusalem) — STOP FOR PM (accepted / later shipped)
+
+Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
+
+### 1. Confirmed root cause
+
+Try On Person and Fitting Room already share the **same** Model B base model (`gpt-image-2.6-sunburst`) and base prompt (`MODEL_B_SUNBURST_PROMPT`). Quality diverged because they did **not** share the successful **input + path configuration**:
+
+| Factor | Successful Fitting Room | Failed Try On Person | Material? |
+| --- | --- | --- | --- |
+| Design input | **Polished Magic look illustration** (gallery look = Magic job) | **Raw studio sketch** PNG | **Yes** |
+| Person input | Real person photograph | Personal croquis source photo | Same intent |
+| Render path | `openai_model_b_sunburst_raw` via `run_openai_person_garment_images_edit` | `OpenAITryOnImagesEditAdapter` (`openai_images_edit`) | Secondary |
+| Prompt body | Clean `MODEL_B_SUNBURST_PROMPT` only (Model B path **does not** append job hints) | Base prompt **+** injected `design_hints` | **Yes** |
+| Sex / silhouette hints | Dress category + look-plate clauses; **no** male anti-gown hints | Croquis `sex=male` → “NEVER skirt/dress/gown/slit” + “closed/crew neck” **while also** “plunging V” | **Yes — directly matches owner defects** |
+| Preprocess | `preprocessing: none` | `prepare_openai_try_on_garment_visibility` on sketch | Possible |
+| Look analysis | Sheer-legs / cutaway signals on Magic plate | Geometry on raw sketch (`high_slit` false) | Yes |
+| Publish | Used public gallery item after Magic | Private sketch path | Product difference |
+
+**Primary cause:** Try On rendered the **raw sketch** under **male anti-dress hint poisoning**, while Fitting Room rendered the **polished Magic gown plate** on the clean Model B sunburst path.
+
+**Secondary cause:** Two product pipelines with divergent preprocessing/hint injection despite a shared prompt constant — users must publish to Social to reach the good path.
+
+### 2. Production jobs (golden case)
+
+Same design `source_revision=7431` / `content_fingerprint=3bd5b4f7…` / design `26b9f024-…`.
+
+| Role | Job | Time UTC | Key evidence |
+| --- | --- | --- | --- |
+| A — Fashion Magic | `a4d643a3-…` `sketch_polish` | 01:49:48 | Summary: blush strapless glitter gown + high slit · look via **gpt-image-2.5-sunburst** · text model `gpt-6-luna` |
+| C — Fitting Room | `e0b44edf-…` `fitting_room_try_on` | 01:51:25 | `source_gallery_item_id=ac4e3fa2-…` · `look_id=a4d643a3-…` · `garment_source=fashionrise_look` · **model=`gpt-image-2.6-sunburst`** · path=`openai_model_b_sunburst_raw` · quality=high · size=1024x1536 · openai_calls=1 · Stars **20** |
+| B — Try On Person | `5808573e-…` `personal_try_on` | 02:02:12 | Raw garment_fp `89a5fb56…` ≠ Magic/FR look fp · `croquis_sex=male` · smart openai path · `cost_cents=7` · Stars Magic **10** · hints include male anti-gown + conflicting plunging-V |
+
+Gallery item `ac4e3fa2-…` titled “Look · Nov 29, 2026”, visibility **public**, created 01:50:42 (after Magic, before Fitting Room).
+
+Croquis `2b336b91-…` used by Try On is stored **`sex=male`** (“My croquis”).
+
+### 3. Exact successful Fitting Room configuration (live)
+
+From `/opt/fashionrise/src/backend/.env` + job result (API/workers share file; no systemd AI_STARS overrides):
+
+| Setting | Live value |
+| --- | --- |
+| `FITTING_ROOM_ENABLED` / `LIVE_HTTP` | **true** |
+| `FITTING_ROOM_LOOK_MODEL_B_SUNBURST_ENABLED` | **true** (empty allowlist = **GA / everyone**) |
+| Model B model | **`gpt-image-2.6-sunburst`** (`MODEL_B_SUNBURST_MODEL`) |
+| Prompt version (result) | `fitting-room-model-b-sunburst-v5` |
+| Path | `openai_model_b_sunburst_raw` |
+| Image order | person → garment |
+| Quality / size | **high** / **1024x1536** |
+| Materialize / identity lock / color-lock on this job | materialize **false**; identity lock off; color-lock skipped for Model B |
+| Fallback | Fail closed on Model B miss (no paid chain on this success) |
+| Also present (not used on this success) | ChatGPT clone / direct-edit-v2 / materialize flags **true** as alternate Social look paths |
+
+Shared SoT already exists in `sunburst_try_on_prompt.py` + `openai_person_garment_edit.py`. Fitting Room Model B is the proven caller; Try On Person reuses the prompt/model but **not** the look-plate input or clean prompt assembly.
+
+### 4. Proposed shared architecture (design only — not implemented)
+
+1. Extract / reuse Fitting Room Model B look fit (`run_openai_person_garment_images_edit` + `MODEL_B_SUNBURST_*`) as an internal **shared look renderer**.  
+2. **Private Try On Person** calls that renderer with: person photograph + **fashion look plate** (never requires gallery publish).  
+3. **Magic illustration prep:** if a polished Magic look exists for the **current** design revision/fingerprint, reuse it; else optionally run private Magic polish as an intermediate (no auto-publish). Reject stale looks after revision change. Preserve original sketch + photo.  
+4. Keep separate job types, permissions, billing keys, output destinations.  
+5. **Never** set `source_gallery_item_id` for private try-on → **no** `fitting_room_designer_tryon` reward.  
+6. Fix hint policy: do not inject male anti-dress/crew-neck overrides that contradict drawn gown evidence; avoid conflicting neckline hints in the 8-slot budget. Prefer Fitting Room’s clean Model B prompt for look-plate fits.  
+7. Keep Fitting Room product behavior unchanged for Social looks.
+
+### 5. Provider cost & Stars (evidence-bounded)
+
+| Path | User Stars (current) | Provider evidence |
+| --- | --- | --- |
+| Direct Try On Person | **10** (Magic bucket) | Job `cost_cents=7` · one images.edit family call |
+| Fitting Room alone | **20** | One Model B images.edit (`openai_calls=1`) · no `cost_cents` field stored |
+| Magic polish alone | **10** | Look via **gpt-image-2.5-sunburst** (+ luna structure) |
+| Magic (reuse) + Fitting Room | **10 + 20** if user does both today’s product path | Two billable user actions |
+| Proposed: reuse existing Magic plate + shared Model B | Target stay at Try On **10** if Magics already paid; else Magic **10** + Try On charge needs PM price decision | Intermediate must be **zero extra Stars**; one user-visible charge per logical op |
+
+Commercial note: Fitting Room’s successful path is **one** high-quality `gpt-image-2.6-sunburst` edit — similar provider shape to Try On’s intended Model B call. The quality gap is **not** explained by “Fitting Room spends more models”; it is **input + hints + path assembly**. Viability at advertised Try On **10★** looks plausible for **reuse-existing-Magic + one Model B edit**; **Magic-from-scratch + Model B** is ~2 provider stages and needs explicit PM pricing (keep 10 vs raise vs staged).
+
+Coordinate charge-once rules with the wallet integrity audit (cancel-after-success refunds, dual single-charge).
+
+### 6. Quality regression criteria (owner golden case)
+
+Must preserve: strapless neckline · both long gloves · high slit · dress not trousers · flowing train · glitter colors · person identity · pose/proportions · background · footwear when drawn. Also keep prior male trousers/shorts, bridal/pale, footwear cases — **no dress-only hardcodes**.
+
+### 7. Verification & release proposal
+
+1. Offline: fixture from stored job metadata/fingerprints (no new paid calls in investigation — **done**).  
+2. After PM approve: bounded implementation PR → unit tests for look-plate selection, stale revision rejection, no designer reward, hint non-poisoning, single Stars charge.  
+3. Controlled paid validation (owner allowlist only) comparing A/B/C on this golden case.  
+4. Prod FE+BE deploy; Fitting Room unchanged; no native builds.
+
+### 8. Stop
+
+Awaiting PM authorization before paid validation or production rendering changes. Wallet integrity work remains separate.
 
 ---
 
