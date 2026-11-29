@@ -156,6 +156,8 @@ def create_ai_fabric_asset(
         )
     try:
         ai_stars.debit_stars(db, user, "fabric")
+        # Keep finite-override DB flag aligned with effective spend (no privilege change).
+        ai_stars.reconcile_finite_override_db_flag(db, user)
         # create_fabric_asset_from_png already committed the fabric row.
         # Request-scoped get_db() only closes the session (no auto-commit), so
         # the Stars UPDATE must be committed here or it is rolled back on close.

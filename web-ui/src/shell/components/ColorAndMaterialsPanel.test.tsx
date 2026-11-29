@@ -11,7 +11,8 @@ vi.mock('@/services/fabricAssetsApi', () => ({
   fetchFabricImageBlob: vi.fn(),
 }))
 
-const refreshUserMock = vi.fn()
+const refreshUserMock = vi.fn(async () => true)
+const applyWalletSnapshotMock = vi.fn()
 
 vi.mock('@/hooks/useAiStarsWallet', () => ({
   useAiStarsWallet: () => ({
@@ -20,6 +21,7 @@ vi.mock('@/hooks/useAiStarsWallet', () => ({
     costs: { fabric: 2, croquis: 5, magic: 10, techpack: 15, pdf: 50, fitting_room: 20 },
     reload: vi.fn(),
     refreshUser: refreshUserMock,
+    applyWalletSnapshot: applyWalletSnapshotMock,
   }),
 }))
 
@@ -153,8 +155,11 @@ describe('ColorAndMaterialsPanel', () => {
       prompt_short: 'linen weave',
       color_hex: '#C4B5A0',
       created_at: new Date().toISOString(),
+      ai_stars: 95,
+      ai_stars_unlimited: false,
     } as never)
     refreshUserMock.mockClear()
+    applyWalletSnapshotMock.mockClear()
 
     render(
       <ColorAndMaterialsPanel
@@ -178,6 +183,12 @@ describe('ColorAndMaterialsPanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Confirm spend/i }))
 
     await waitFor(() => expect(createAiFabric).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(applyWalletSnapshotMock).toHaveBeenCalledWith({
+        ai_stars: 95,
+        ai_stars_unlimited: false,
+      }),
+    )
     await waitFor(() => expect(refreshUserMock).toHaveBeenCalled())
   })
 

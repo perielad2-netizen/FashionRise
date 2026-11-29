@@ -228,7 +228,7 @@ const OPEN_CUSTOM_REFERENCE_NOTE =
   ' Custom reference images are not saved with designs. Choose the image again if you need it.'
 
 export function useStudioEditor() {
-  const { user, logout, refreshUser } = useAuth()
+  const { user, logout, refreshUser, applyWalletSnapshot } = useAuth()
   const navigate = useNavigate()
   const historyFront = useRef(new StrokeHistory())
   const historyBack = useRef(new StrokeHistory())
@@ -1493,8 +1493,10 @@ export function useStudioEditor() {
 
   /** Authoritative Stars balance after a billable Magic debit commits — never invent a local delta. */
   const refreshStarsAfterBillableMagicSuccess = useCallback(() => {
-    void refreshUser()
-  }, [refreshUser])
+    void import('@/lib/refreshWalletAfterSpend').then(({ refreshWalletAfterSpend }) =>
+      refreshWalletAfterSpend({ refreshUser, applyWalletSnapshot }),
+    )
+  }, [refreshUser, applyWalletSnapshot])
 
   const applySettledMagicJob = useCallback(
     async (jobId: string, signal?: AbortSignal) => {
