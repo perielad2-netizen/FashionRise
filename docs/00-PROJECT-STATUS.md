@@ -9,8 +9,40 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 15:18 Asia/Jerusalem — **Following top-per-user LIVE** · tip **`2fe2582f`** · alembic **050** · KISS
+**Last updated:** 2026-11-29 15:40 Asia/Jerusalem — **Native AAB 309 + IPA 210** from main **`7c095eae`** · no Play upload · ASC binary uploaded (not submitted) · alembic **050** · KISS
 
+
+## Native signed AAB + IPA from main (2026-11-29 Asia/Jerusalem) — DOWNLOADS READY
+
+KISS build-only from latest **main** **`7c095eae`** (`docs: Following top-per-user live at 2fe2582f (#587)`). Production web/BE **not** redeployed. Billing flags / IAP / Play / App Store **submissions** not modified. No extra product work.
+
+| Item | Value |
+| --- | --- |
+| Source | `main` **`7c095eaee54b16aa61896feaf6f1da704b1775c7`** |
+| Packaged FE | `version.json` sha **`7c095eae`** |
+| Android | signed Play AAB · **versionCode 309** · versionName **1.0** · package `app.fashionrise.studio` |
+| iOS | signed IPA · marketing **1.0.2** · **CFBundleVersion 210** · bundle `app.fashionrise.studio` |
+| Codemagic Android | workflow `fashionrise-android-play-internal` · build **[6b0c28b04f77fb08b70a00b0](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c28b04f77fb08b70a00b0)** · index **68** · finished 15:32 Asia/Jerusalem |
+| Codemagic iOS | workflow `fashionrise-ios-app-store` · build **[6b0c28b0565e3fc01f6ac3d4](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c28b0565e3fc01f6ac3d4)** · index **40** · finished 15:36 Asia/Jerusalem |
+| **AAB download** | [FashionRise-7c095eae-vc309.aab](https://fashionrise.app/native-artifacts/android/FashionRise-7c095eae-vc309.aab) (21 997 224 bytes · `application/octet-stream`) |
+| **IPA download** | [FashionRise-7c095eae-ios-1.0.2-b210.ipa](https://fashionrise.app/native-artifacts/ios/FashionRise-7c095eae-ios-1.0.2-b210.ipa) (24 054 277 bytes · `application/octet-stream`) |
+| VPS paths | `/var/www/fashionrise/artifacts/android/FashionRise-7c095eae-vc309.aab` · `/var/www/fashionrise/artifacts/ios/FashionRise-7c095eae-ios-1.0.2-b210.ipa` |
+| Nginx | `location /native-artifacts/` → alias those dirs (prod, before `location /assets/`) |
+
+### Store actions
+
+| Action | Result |
+| --- | --- |
+| Google Play upload | **Not done** (workflow publishes Codemagic artifacts only) |
+| App Store / TestFlight **submit** | **Not done** (`submit_to_testflight=false` · `submit_to_app_store=false`) |
+| Existing Play / ASC submissions | **Not modified** (1.0.2 / CFBundle **206** Waiting for Review left as-is) |
+| ASC IPA upload | **Did happen** — Codemagic yaml `app-store-connect publish` ran; altool **UPLOAD SUCCEEDED** (delivery UUID `e4a3a0b3-c1e0-4c73-9624-c32a746d7142`). New processing binary **210** on train **1.0.2**. Warning 90725 (iOS 26.5 SDK). **Not** attached to the live review submission. |
+
+### Exact next action
+
+**STOP for owner.** Sideload/internal-install from the two public links above. Do **not** attach 210 to App Review or upload 309 to Play unless the owner asks.
+
+---
 
 ## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem) — LIVE
 
