@@ -9,16 +9,21 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 15:16 Asia/Jerusalem — **Following = one best look per designer** · tip pending deploy · alembic **050** · KISS
+**Last updated:** 2026-11-29 15:18 Asia/Jerusalem — **Following top-per-user LIVE** · tip **`2fe2582f`** · alembic **050** · KISS
 
 
-## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem)
+## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem) — LIVE
 
 Same rule as Friends circle: `sort=following` returns one quality-ranked look per followed designer (likes → rating → recency), not every look.
 
+| Step | Result |
+| --- | --- |
+| Merge | #586 squash **`2fe2582f`** |
+| BE/FE | tip **`2fe2582f`** · `/version.json`=`2fe2582f` · alembic **050** |
+
 ### Exact next action
 
-Deploy BE/Web, hard-refresh Following — expect one card per followed designer.
+**STOP for owner.** Hard-refresh Following — one card per followed designer (best by likes/rating).
 
 ---
 
