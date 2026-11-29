@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -145,16 +145,22 @@ def apply_new_user_stars(user: User) -> None:
         user.ai_stars = max(user.ai_stars, 999_999)
 
 
-def public_balance(user: User) -> dict[str, Any]:
+def public_balance(user: User, *, available: int | None = None) -> dict[str, Any]:
     unlimited = user_has_unlimited_stars(user)
     debt = int(getattr(user, "ai_stars_iap_debt", 0) or 0)
-    return {
-        "ai_stars": int(getattr(user, "ai_stars", 0) or 0),
+    bal = int(getattr(user, "ai_stars", 0) or 0)
+    rev = int(getattr(user, "ai_stars_wallet_revision", 0) or 0)
+    out: dict[str, Any] = {
+        "ai_stars": bal,
         "ai_stars_unlimited": unlimited,
         "ai_stars_iap_debt": debt,
+        "ai_stars_wallet_revision": rev,
         "ai_stars_magic_cost": feature_cost("magic"),
         "ai_stars_costs": cost_catalog(),
     }
+    if available is not None:
+        out["ai_stars_available"] = int(available)
+    return out
 
 
 def _lock_user_wallet(db: Session, user_id) -> User | None:
@@ -168,20 +174,22 @@ def _lock_user_wallet(db: Session, user_id) -> User | None:
 
 
 def assert_can_spend(db: Session, user: User, feature: Feature | str) -> None:
-    """Raise if the user cannot afford ``feature``. No-op for unlimited owners."""
+    """Raise if available Stars (balance − holds) cannot cover ``feature``."""
     if user_has_unlimited_stars(user):
         return
     cost = feature_cost(feature)
     if cost <= 0:
         return
+    from app.services import stars_wallet_accounting as ledger
+
     locked = _lock_user_wallet(db, user.id)
     if locked is None:
         raise ForbiddenError("Account not found")
-    balance = int(locked.ai_stars or 0)
-    if balance < cost:
+    available = ledger.available_stars(db, locked)
+    if available < cost:
         label = _FEATURE_LABELS.get(str(feature), str(feature))
         raise ForbiddenError(
-            f"Not enough Stars for {label} (need {cost}, you have {balance}). "
+            f"Not enough Stars for {label} (need {cost}, available {available}). "
             "Buy a Stars package when the shop opens, or use your starter Stars."
         )
 
@@ -196,10 +204,40 @@ class StarsCreditSplit:
     wallet_credit: int
 
 
+def _txn_type_for_credit_reason(reason: str) -> str:
+    if reason.startswith("admin_grant"):
+        return "grant"
+    if reason == "ai_cancel_refund":
+        return "cancel_refund"
+    if (
+        reason.startswith("competition_")
+        or reason.startswith("login_streak")
+        or reason.startswith("fitting_room_designer")
+        or reason.startswith("streak")
+    ):
+        return "reward"
+    return "credit"
+
+
 def credit_stars_split(
-    db: Session, user: User, amount: int, *, reason: str = "iap"
+    db: Session,
+    user: User,
+    amount: int,
+    *,
+    reason: str = "iap",
+    txn_type: str | None = None,
+    feature: str | None = None,
+    idempotency_key: str | None = None,
+    logical_operation_id: str | None = None,
+    related_purchase_id: Any = None,
+    related_reward_payout_key: str | None = None,
+    related_admin_grant_id: Any = None,
+    related_ai_job_id: Any = None,
+    related_iap_adjustment_id: Any = None,
 ) -> StarsCreditSplit:
     """Credit Stars under FOR UPDATE. Settled debt + wallet credit always equals amount."""
+    from app.services import stars_wallet_accounting as ledger
+
     add = max(0, int(amount))
     if add <= 0:
         bal = int(getattr(user, "ai_stars", 0) or 0)
@@ -213,40 +251,88 @@ def credit_stars_split(
     remainder = add - settle
     new_balance = int(locked.ai_stars or 0) + remainder
     assert settle + remainder == add
-    db.execute(
-        update(User)
-        .where(User.id == locked.id)
-        .values(ai_stars=new_balance, ai_stars_iap_debt=new_debt)
+
+    key = idempotency_key or f"credit:{reason}:{user.id}:{add}:{debt}:{int(locked.ai_stars or 0)}"
+    mut = ledger.record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type=txn_type or _txn_type_for_credit_reason(reason),
+        amount_signed=add,
+        new_balance=new_balance,
+        new_debt=new_debt,
+        idempotency_key=key,
+        feature=feature,
+        advertised_cost=add,
+        charged_amount=add,
+        logical_operation_id=logical_operation_id,
+        related_purchase_id=related_purchase_id,
+        related_reward_payout_key=related_reward_payout_key,
+        related_admin_grant_id=related_admin_grant_id,
+        related_ai_job_id=related_ai_job_id,
+        related_iap_adjustment_id=related_iap_adjustment_id,
+        reason=reason,
+        meta={"settled_debt": settle, "wallet_credit": remainder},
     )
-    locked.ai_stars = new_balance
-    locked.ai_stars_iap_debt = new_debt
-    user.ai_stars = new_balance
-    user.ai_stars_iap_debt = new_debt
+    if settle > 0 and not mut.already_applied:
+        settle_key = f"debt_settlement:{key}"
+        if ledger.find_txn_by_idempotency(db, settle_key) is None:
+            try:
+                with db.begin_nested():
+                    ledger._append_txn(
+                        db,
+                        locked=locked,
+                        txn_type="debt_settlement",
+                        amount_signed=0,
+                        balance_before=mut.balance,
+                        balance_after=mut.balance,
+                        debt_before=debt,
+                        debt_after=new_debt,
+                        wallet_revision_after=mut.revision,
+                        idempotency_key=settle_key,
+                        feature=feature,
+                        advertised_cost=settle,
+                        charged_amount=settle,
+                        logical_operation_id=logical_operation_id,
+                        related_txn_id=mut.txn.id if mut.txn else None,
+                        reason=reason,
+                        meta={"settled_debt": settle},
+                    )
+            except Exception:  # noqa: BLE001 — companion audit only
+                pass
     _log.info(
-        "ai_stars_credited user_id=%s amount=%s settle_debt=%s remaining=%s debt=%s reason=%s",
+        "ai_stars_credited user_id=%s amount=%s settle_debt=%s remaining=%s debt=%s reason=%s rev=%s",
         user.id,
         add,
         settle,
-        new_balance,
-        new_debt,
+        mut.balance,
+        mut.debt,
         reason,
+        mut.revision,
     )
     return StarsCreditSplit(
-        balance=new_balance,
+        balance=mut.balance,
         amount=add,
         settled_debt=settle,
         wallet_credit=remainder,
     )
 
 
-def credit_stars(db: Session, user: User, amount: int, *, reason: str = "iap") -> int:
+def credit_stars(
+    db: Session,
+    user: User,
+    amount: int,
+    *,
+    reason: str = "iap",
+    **kwargs: Any,
+) -> int:
     """Credit Stars after verified purchase. Settles outstanding IAP refund debt first.
 
     Policy: ``ai_stars`` never goes negative. ``ai_stars_iap_debt`` tracks Stars Apple
     refunded that were already spent. New credits offset debt before increasing balance.
     Returns the new spendable balance (not including debt).
     """
-    return credit_stars_split(db, user, amount, reason=reason).balance
+    return credit_stars_split(db, user, amount, reason=reason, **kwargs).balance
 
 
 def apply_iap_clawback(
@@ -254,14 +340,16 @@ def apply_iap_clawback(
     user: User,
     *,
     stars_to_recover: int,
+    idempotency_key: str | None = None,
+    related_iap_adjustment_id: Any = None,
+    related_purchase_id: Any = None,
 ) -> tuple[int, int, int, int]:
-    """Claw back Stars for a verified Apple refund/revoke without negative balances.
+    """Claw back Stars for a verified Apple/Google refund/revoke without negative balances.
 
     Returns ``(from_balance, added_to_debt, balance_after, debt_after)``.
-
-    Example: bought 500, spent 450, refund → claw 50 from balance, add 450 debt.
-    Future credits settle debt before becoming spendable again.
     """
+    from app.services import stars_wallet_accounting as ledger
+
     need = max(0, int(stars_to_recover))
     locked = _lock_user_wallet(db, user.id)
     if locked is None:
@@ -272,25 +360,33 @@ def apply_iap_clawback(
     added_debt = need - from_balance
     new_balance = balance - from_balance
     new_debt = debt + added_debt
-    db.execute(
-        update(User)
-        .where(User.id == locked.id)
-        .values(ai_stars=new_balance, ai_stars_iap_debt=new_debt)
+    key = idempotency_key or f"clawback:{user.id}:{need}:{related_iap_adjustment_id}"
+    mut = ledger.record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="clawback",
+        amount_signed=-from_balance,
+        new_balance=new_balance,
+        new_debt=new_debt,
+        idempotency_key=key,
+        advertised_cost=need,
+        charged_amount=from_balance,
+        related_iap_adjustment_id=related_iap_adjustment_id,
+        related_purchase_id=related_purchase_id,
+        reason="iap_clawback",
+        meta={"from_balance": from_balance, "added_debt": added_debt, "need": need},
     )
-    locked.ai_stars = new_balance
-    locked.ai_stars_iap_debt = new_debt
-    user.ai_stars = new_balance
-    user.ai_stars_iap_debt = new_debt
     _log.info(
         "ai_stars_iap_clawback user_id=%s need=%s from_balance=%s debt_add=%s remaining=%s debt=%s",
         user.id,
         need,
         from_balance,
         added_debt,
-        new_balance,
-        new_debt,
+        mut.balance,
+        mut.debt,
     )
-    return from_balance, added_debt, new_balance, new_debt
+    return from_balance, added_debt, mut.balance, mut.debt
 
 
 def restore_iap_clawback(
@@ -298,13 +394,16 @@ def restore_iap_clawback(
     user: User,
     *,
     stars_to_restore: int,
+    idempotency_key: str | None = None,
+    related_iap_adjustment_id: Any = None,
+    related_purchase_id: Any = None,
 ) -> tuple[int, int, int, int]:
-    """Restore Stars after verified REFUND_REVERSED (Apple reversed a prior refund).
+    """Restore Stars after verified REFUND_REVERSED.
 
-    Settles outstanding debt first, then credits remainder to balance.
     Returns ``(debt_reduced, balance_added, balance_after, debt_after)``.
-    Never invents Stars beyond ``stars_to_restore``.
     """
+    from app.services import stars_wallet_accounting as ledger
+
     restore = max(0, int(stars_to_restore))
     locked = _lock_user_wallet(db, user.id)
     if locked is None:
@@ -315,36 +414,78 @@ def restore_iap_clawback(
     remainder = restore - debt_reduced
     new_debt = debt - debt_reduced
     new_balance = balance + remainder
-    db.execute(
-        update(User)
-        .where(User.id == locked.id)
-        .values(ai_stars=new_balance, ai_stars_iap_debt=new_debt)
+    key = idempotency_key or f"restore:{user.id}:{restore}:{related_iap_adjustment_id}"
+    mut = ledger.record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="restore",
+        amount_signed=remainder,
+        new_balance=new_balance,
+        new_debt=new_debt,
+        idempotency_key=key,
+        advertised_cost=restore,
+        charged_amount=remainder,
+        related_iap_adjustment_id=related_iap_adjustment_id,
+        related_purchase_id=related_purchase_id,
+        reason="iap_restore",
+        meta={"debt_reduced": debt_reduced, "balance_added": remainder},
     )
-    locked.ai_stars = new_balance
-    locked.ai_stars_iap_debt = new_debt
-    user.ai_stars = new_balance
-    user.ai_stars_iap_debt = new_debt
     _log.info(
         "ai_stars_iap_restore user_id=%s restore=%s debt_reduced=%s balance_add=%s remaining=%s debt=%s",
         user.id,
         restore,
         debt_reduced,
         remainder,
-        new_balance,
-        new_debt,
+        mut.balance,
+        mut.debt,
     )
-    return debt_reduced, remainder, new_balance, new_debt
+    return debt_reduced, remainder, mut.balance, mut.debt
 
 
-def debit_stars(db: Session, user: User, feature: Feature | str) -> int:
+def debit_stars(
+    db: Session,
+    user: User,
+    feature: Feature | str,
+    *,
+    idempotency_key: str | None = None,
+    logical_operation_id: str | None = None,
+    related_ai_job_id: Any = None,
+    related_reservation_id: Any = None,
+) -> int:
     """Debit feature cost. Returns remaining balance. Skip unlimited owners.
 
     Call only after AI work **succeeds** (not at enqueue, not on failure).
-    Must run inside the same transaction as marking the job/run completed when possible.
+    Writes an append-only ledger row (P4). Prefer ``capture_stars_reservation`` when a
+    hold exists so concurrent spends cannot deliver without charge.
     """
-    if user_has_unlimited_stars(user):
-        return int(getattr(user, "ai_stars", 0) or 0)
+    from app.services import stars_wallet_accounting as ledger
+
     cost = feature_cost(feature)
+    if user_has_unlimited_stars(user):
+        locked = _lock_user_wallet(db, user.id)
+        if locked is None:
+            return int(getattr(user, "ai_stars", 0) or 0)
+        key = idempotency_key or f"exemption:{feature}:{user.id}:{related_ai_job_id}"
+        ledger.record_and_mutate(
+            db,
+            locked,
+            user,
+            txn_type="exemption",
+            amount_signed=0,
+            new_balance=int(locked.ai_stars or 0),
+            new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+            idempotency_key=key,
+            feature=str(feature),
+            advertised_cost=cost,
+            charged_amount=0,
+            logical_operation_id=logical_operation_id,
+            related_ai_job_id=related_ai_job_id,
+            related_reservation_id=related_reservation_id,
+            exemption_reason="unlimited",
+            reason="debit_exempt",
+        )
+        return int(locked.ai_stars or 0)
     if cost <= 0:
         return int(getattr(user, "ai_stars", 0) or 0)
 
@@ -359,30 +500,135 @@ def debit_stars(db: Session, user: User, feature: Feature | str) -> int:
             "Buy a Stars package when the shop opens, or use your starter Stars."
         )
     new_balance = balance - cost
-    db.execute(update(User).where(User.id == locked.id).values(ai_stars=new_balance))
-    locked.ai_stars = new_balance
-    user.ai_stars = new_balance
+    key = idempotency_key or (
+        f"debit:{feature}:{user.id}:{related_ai_job_id}:{logical_operation_id}"
+    )
+    mut = ledger.record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="debit",
+        amount_signed=-cost,
+        new_balance=new_balance,
+        new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+        idempotency_key=key,
+        feature=str(feature),
+        advertised_cost=cost,
+        charged_amount=cost,
+        logical_operation_id=logical_operation_id,
+        related_ai_job_id=related_ai_job_id,
+        related_reservation_id=related_reservation_id,
+        reason="debit",
+    )
     _log.info(
-        "ai_stars_debited user_id=%s cost=%s remaining=%s feature=%s",
+        "ai_stars_debited user_id=%s cost=%s remaining=%s feature=%s rev=%s",
         user.id,
         cost,
-        new_balance,
+        mut.balance,
         feature,
+        mut.revision,
     )
-    return new_balance
+    return mut.balance
+
+
+def reserve_stars_for_feature(
+    db: Session,
+    user: User,
+    feature: Feature | str,
+    *,
+    idempotency_key: str,
+    logical_operation_id: str | None = None,
+    ai_job_id: Any = None,
+):
+    """Hold Stars before billable AI work. Idempotent on ``idempotency_key``."""
+    from app.services import stars_wallet_accounting as ledger
+
+    locked = _lock_user_wallet(db, user.id)
+    if locked is None:
+        raise ForbiddenError("Account not found")
+    unlimited = user_has_unlimited_stars(user)
+    return ledger.reserve_stars(
+        db,
+        locked,
+        user,
+        feature=str(feature),
+        amount=0 if unlimited else feature_cost(feature),
+        idempotency_key=idempotency_key,
+        logical_operation_id=logical_operation_id,
+        ai_job_id=ai_job_id,
+        unlimited=unlimited,
+    )
+
+
+def capture_stars_reservation(
+    db: Session,
+    user: User,
+    *,
+    idempotency_key: str | None = None,
+    reservation_id: Any = None,
+) -> int:
+    """Capture a held reservation into a durable debit. Returns remaining balance."""
+    from app.models.stars_wallet import StarsWalletReservation
+    from app.services import stars_wallet_accounting as ledger
+
+    locked = _lock_user_wallet(db, user.id)
+    if locked is None:
+        raise ForbiddenError("Account not found")
+    res = None
+    if reservation_id is not None:
+        res = db.get(StarsWalletReservation, reservation_id)
+    if res is None and idempotency_key:
+        res = ledger.find_reservation_by_idempotency(db, idempotency_key)
+    if res is None or res.user_id != user.id:
+        raise ForbiddenError("Stars reservation not found")
+    mut = ledger.capture_reservation(
+        db,
+        locked,
+        user,
+        reservation=res,
+        unlimited=user_has_unlimited_stars(user),
+    )
+    return mut.balance
+
+
+def release_stars_reservation(
+    db: Session,
+    user: User,
+    *,
+    idempotency_key: str | None = None,
+    reservation_id: Any = None,
+    reason: str = "released",
+) -> None:
+    """Release a held reservation (failure / legitimate cancel). Never undoes capture."""
+    from app.services import stars_wallet_accounting as ledger
+    from app.models.stars_wallet import StarsWalletReservation
+
+    locked = _lock_user_wallet(db, user.id)
+    if locked is None:
+        raise ForbiddenError("Account not found")
+    res = None
+    if reservation_id is not None:
+        res = db.get(StarsWalletReservation, reservation_id)
+    if res is None and idempotency_key:
+        res = ledger.find_reservation_by_idempotency(db, idempotency_key)
+    if res is None or res.user_id != user.id:
+        return
+    ledger.release_reservation(
+        db, locked, user, reservation=res, reason=reason
+    )
 
 
 def assert_can_spend_magic(db: Session, user: User) -> None:
     assert_can_spend(db, user, "magic")
 
 
-def debit_magic_stars(db: Session, user: User) -> int:
-    return debit_stars(db, user, "magic")
+def debit_magic_stars(db: Session, user: User, **kwargs: Any) -> int:
+    return debit_stars(db, user, "magic", **kwargs)
 
 
 def assert_can_spend_fitting_room(db: Session, user: User) -> None:
     assert_can_spend(db, user, "fitting_room")
 
 
-def debit_fitting_room_stars(db: Session, user: User) -> int:
-    return debit_stars(db, user, "fitting_room")
+def debit_fitting_room_stars(db: Session, user: User, **kwargs: Any) -> int:
+    return debit_stars(db, user, "fitting_room", **kwargs)

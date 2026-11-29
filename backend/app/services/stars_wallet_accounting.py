@@ -1,0 +1,543 @@
+"""P4 authoritative Stars wallet ledger + reservations.
+
+All balance/debt mutations go through helpers here (via ``ai_stars``) so the
+``users`` row update and ``stars_wallet_transactions`` insert commit atomically.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import ForbiddenError
+from app.models.stars_wallet import StarsWalletReservation, StarsWalletTransaction
+from app.models.user import User
+
+_log = logging.getLogger(__name__)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def wallet_revision(user: User | Any) -> int:
+    return int(getattr(user, "ai_stars_wallet_revision", 0) or 0)
+
+
+def held_stars(db: Session, user_id: uuid.UUID) -> int:
+    """Sum of outstanding held reservations (reduces available spend)."""
+    total = db.scalar(
+        select(func.coalesce(func.sum(StarsWalletReservation.amount), 0)).where(
+            StarsWalletReservation.user_id == user_id,
+            StarsWalletReservation.status == "held",
+        )
+    )
+    return int(total or 0)
+
+
+def available_stars(db: Session, locked: User) -> int:
+    bal = int(locked.ai_stars or 0)
+    return max(0, bal - held_stars(db, locked.id))
+
+
+def find_txn_by_idempotency(
+    db: Session, idempotency_key: str
+) -> StarsWalletTransaction | None:
+    return db.scalar(
+        select(StarsWalletTransaction).where(
+            StarsWalletTransaction.idempotency_key == idempotency_key
+        )
+    )
+
+
+def find_reservation_by_idempotency(
+    db: Session, idempotency_key: str
+) -> StarsWalletReservation | None:
+    return db.scalar(
+        select(StarsWalletReservation)
+        .where(StarsWalletReservation.idempotency_key == idempotency_key)
+        .execution_options(populate_existing=True)
+    )
+
+
+def _append_txn(
+    db: Session,
+    *,
+    locked: User,
+    txn_type: str,
+    amount_signed: int,
+    balance_before: int,
+    balance_after: int,
+    debt_before: int,
+    debt_after: int,
+    wallet_revision_after: int,
+    idempotency_key: str,
+    feature: str | None = None,
+    advertised_cost: int | None = None,
+    charged_amount: int | None = None,
+    logical_operation_id: str | None = None,
+    exemption_reason: str | None = None,
+    related_txn_id: uuid.UUID | None = None,
+    related_ai_job_id: uuid.UUID | None = None,
+    related_purchase_id: uuid.UUID | None = None,
+    related_reward_payout_key: str | None = None,
+    related_admin_grant_id: uuid.UUID | None = None,
+    related_iap_adjustment_id: uuid.UUID | None = None,
+    related_reservation_id: uuid.UUID | None = None,
+    reason: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> StarsWalletTransaction:
+    row = StarsWalletTransaction(
+        id=uuid.uuid4(),
+        user_id=locked.id,
+        txn_type=txn_type,
+        feature=feature,
+        amount_signed=int(amount_signed),
+        advertised_cost=advertised_cost,
+        charged_amount=charged_amount,
+        balance_before=int(balance_before),
+        balance_after=int(balance_after),
+        debt_before=int(debt_before),
+        debt_after=int(debt_after),
+        wallet_revision_after=int(wallet_revision_after),
+        logical_operation_id=logical_operation_id,
+        idempotency_key=idempotency_key,
+        exemption_reason=exemption_reason,
+        related_txn_id=related_txn_id,
+        related_ai_job_id=related_ai_job_id,
+        related_purchase_id=related_purchase_id,
+        related_reward_payout_key=related_reward_payout_key,
+        related_admin_grant_id=related_admin_grant_id,
+        related_iap_adjustment_id=related_iap_adjustment_id,
+        related_reservation_id=related_reservation_id,
+        reason=reason,
+        meta=meta,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def apply_wallet_update(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    new_balance: int,
+    new_debt: int,
+) -> int:
+    """Persist wallet columns and bump revision. Returns new revision."""
+    rev = int(getattr(locked, "ai_stars_wallet_revision", 0) or 0) + 1
+    db.execute(
+        update(User)
+        .where(User.id == locked.id)
+        .values(
+            ai_stars=int(new_balance),
+            ai_stars_iap_debt=int(new_debt),
+            ai_stars_wallet_revision=rev,
+        )
+    )
+    locked.ai_stars = int(new_balance)
+    locked.ai_stars_iap_debt = int(new_debt)
+    locked.ai_stars_wallet_revision = rev
+    user.ai_stars = int(new_balance)
+    user.ai_stars_iap_debt = int(new_debt)
+    user.ai_stars_wallet_revision = rev
+    return rev
+
+
+@dataclass(frozen=True)
+class LedgerMutationResult:
+    balance: int
+    debt: int
+    revision: int
+    txn: StarsWalletTransaction | None
+    already_applied: bool = False
+
+
+def record_and_mutate(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    txn_type: str,
+    amount_signed: int,
+    new_balance: int,
+    new_debt: int,
+    idempotency_key: str,
+    feature: str | None = None,
+    advertised_cost: int | None = None,
+    charged_amount: int | None = None,
+    logical_operation_id: str | None = None,
+    exemption_reason: str | None = None,
+    related_txn_id: uuid.UUID | None = None,
+    related_ai_job_id: uuid.UUID | None = None,
+    related_purchase_id: uuid.UUID | None = None,
+    related_reward_payout_key: str | None = None,
+    related_admin_grant_id: uuid.UUID | None = None,
+    related_iap_adjustment_id: uuid.UUID | None = None,
+    related_reservation_id: uuid.UUID | None = None,
+    reason: str | None = None,
+    meta: dict[str, Any] | None = None,
+    skip_balance_write: bool = False,
+) -> LedgerMutationResult:
+    """Idempotent mutate + ledger append under an already-locked wallet row."""
+    existing = find_txn_by_idempotency(db, idempotency_key)
+    if existing is not None:
+        return LedgerMutationResult(
+            balance=int(locked.ai_stars or 0),
+            debt=int(getattr(locked, "ai_stars_iap_debt", 0) or 0),
+            revision=wallet_revision(locked),
+            txn=existing,
+            already_applied=True,
+        )
+
+    bal_before = int(locked.ai_stars or 0)
+    debt_before = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
+    if skip_balance_write:
+        rev = apply_wallet_update(
+            db, locked, user, new_balance=bal_before, new_debt=debt_before
+        )
+        bal_after, debt_after = bal_before, debt_before
+    else:
+        rev = apply_wallet_update(
+            db, locked, user, new_balance=new_balance, new_debt=new_debt
+        )
+        bal_after, debt_after = int(new_balance), int(new_debt)
+
+    try:
+        with db.begin_nested():
+            txn = _append_txn(
+                db,
+                locked=locked,
+                txn_type=txn_type,
+                amount_signed=amount_signed,
+                balance_before=bal_before,
+                balance_after=bal_after,
+                debt_before=debt_before,
+                debt_after=debt_after,
+                wallet_revision_after=rev,
+                idempotency_key=idempotency_key,
+                feature=feature,
+                advertised_cost=advertised_cost,
+                charged_amount=charged_amount,
+                logical_operation_id=logical_operation_id,
+                exemption_reason=exemption_reason,
+                related_txn_id=related_txn_id,
+                related_ai_job_id=related_ai_job_id,
+                related_purchase_id=related_purchase_id,
+                related_reward_payout_key=related_reward_payout_key,
+                related_admin_grant_id=related_admin_grant_id,
+                related_iap_adjustment_id=related_iap_adjustment_id,
+                related_reservation_id=related_reservation_id,
+                reason=reason,
+                meta=meta,
+            )
+    except IntegrityError:
+        existing = find_txn_by_idempotency(db, idempotency_key)
+        if existing is not None:
+            return LedgerMutationResult(
+                balance=int(locked.ai_stars or 0),
+                debt=int(getattr(locked, "ai_stars_iap_debt", 0) or 0),
+                revision=wallet_revision(locked),
+                txn=existing,
+                already_applied=True,
+            )
+        raise
+
+    return LedgerMutationResult(
+        balance=bal_after,
+        debt=debt_after,
+        revision=rev,
+        txn=txn,
+        already_applied=False,
+    )
+
+
+@dataclass(frozen=True)
+class ReservationResult:
+    reservation: StarsWalletReservation
+    available_after: int
+    already_held: bool
+    unlimited: bool
+    revision: int
+
+
+def reserve_stars(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    feature: str,
+    amount: int,
+    idempotency_key: str,
+    logical_operation_id: str | None = None,
+    ai_job_id: uuid.UUID | None = None,
+    unlimited: bool = False,
+) -> ReservationResult:
+    """Hold Stars against available balance (does not reduce ``ai_stars`` yet)."""
+    existing = find_reservation_by_idempotency(db, idempotency_key)
+    if existing is not None:
+        return ReservationResult(
+            reservation=existing,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=unlimited,
+            revision=wallet_revision(locked),
+        )
+
+    need = max(0, int(amount))
+    if unlimited or need <= 0:
+        # Zero-amount reservation for unlimited / free paths — still tracks lifecycle.
+        res = StarsWalletReservation(
+            id=uuid.uuid4(),
+            user_id=locked.id,
+            feature=str(feature),
+            amount=0,
+            status="held",
+            logical_operation_id=logical_operation_id,
+            idempotency_key=idempotency_key,
+            ai_job_id=ai_job_id,
+        )
+        db.add(res)
+        db.flush()
+        hold_key = f"reservation_hold:{idempotency_key}"
+        mut = record_and_mutate(
+            db,
+            locked,
+            user,
+            txn_type="reservation_hold",
+            amount_signed=0,
+            new_balance=int(locked.ai_stars or 0),
+            new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+            idempotency_key=hold_key,
+            feature=str(feature),
+            advertised_cost=need,
+            charged_amount=0,
+            logical_operation_id=logical_operation_id,
+            related_ai_job_id=ai_job_id,
+            related_reservation_id=res.id,
+            exemption_reason="unlimited" if unlimited else "zero_cost",
+            reason="reservation_hold",
+            skip_balance_write=False,
+            meta={"unlimited": unlimited},
+        )
+        # Revision bumped by record_and_mutate even for zero-amount holds so FE can order.
+        res.ledger_hold_txn_id = mut.txn.id if mut.txn else None
+        return ReservationResult(
+            reservation=res,
+            available_after=available_stars(db, locked),
+            already_held=False,
+            unlimited=unlimited,
+            revision=mut.revision,
+        )
+
+    avail = available_stars(db, locked)
+    if avail < need:
+        label = str(feature)
+        raise ForbiddenError(
+            f"Not enough Stars for {label} (need {need}, available {avail}). "
+            "Buy a Stars package when the shop opens, or use your starter Stars."
+        )
+
+    res = StarsWalletReservation(
+        id=uuid.uuid4(),
+        user_id=locked.id,
+        feature=str(feature),
+        amount=need,
+        status="held",
+        logical_operation_id=logical_operation_id,
+        idempotency_key=idempotency_key,
+        ai_job_id=ai_job_id,
+    )
+    db.add(res)
+    db.flush()
+    hold_key = f"reservation_hold:{idempotency_key}"
+    mut = record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="reservation_hold",
+        amount_signed=0,  # hold does not move balance; availability shrinks via reservation
+        new_balance=int(locked.ai_stars or 0),
+        new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+        idempotency_key=hold_key,
+        feature=str(feature),
+        advertised_cost=need,
+        charged_amount=0,
+        logical_operation_id=logical_operation_id,
+        related_ai_job_id=ai_job_id,
+        related_reservation_id=res.id,
+        reason="reservation_hold",
+        meta={"held_amount": need},
+    )
+    res.ledger_hold_txn_id = mut.txn.id if mut.txn else None
+    _log.info(
+        "stars_reservation_held user_id=%s amount=%s feature=%s key=%s available=%s",
+        locked.id,
+        need,
+        feature,
+        idempotency_key,
+        available_stars(db, locked),
+    )
+    return ReservationResult(
+        reservation=res,
+        available_after=available_stars(db, locked),
+        already_held=False,
+        unlimited=False,
+        revision=mut.revision,
+    )
+
+
+def release_reservation(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    reservation: StarsWalletReservation,
+    reason: str = "released",
+) -> ReservationResult:
+    if reservation.status in {"released", "expired"}:
+        return ReservationResult(
+            reservation=reservation,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=reservation.amount == 0,
+            revision=wallet_revision(locked),
+        )
+    if reservation.status == "captured":
+        # Never refund a captured (delivered) charge via release.
+        return ReservationResult(
+            reservation=reservation,
+            available_after=available_stars(db, locked),
+            already_held=True,
+            unlimited=False,
+            revision=wallet_revision(locked),
+        )
+
+    reservation.status = "released"
+    reservation.released_at = _utcnow()
+    release_key = f"reservation_release:{reservation.idempotency_key}"
+    mut = record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="reservation_release",
+        amount_signed=0,
+        new_balance=int(locked.ai_stars or 0),
+        new_debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+        idempotency_key=release_key,
+        feature=reservation.feature,
+        advertised_cost=int(reservation.amount),
+        charged_amount=0,
+        logical_operation_id=reservation.logical_operation_id,
+        related_ai_job_id=reservation.ai_job_id,
+        related_reservation_id=reservation.id,
+        related_txn_id=reservation.ledger_hold_txn_id,
+        reason=reason,
+    )
+    reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+    return ReservationResult(
+        reservation=reservation,
+        available_after=available_stars(db, locked),
+        already_held=False,
+        unlimited=reservation.amount == 0,
+        revision=mut.revision,
+    )
+
+
+def capture_reservation(
+    db: Session,
+    locked: User,
+    user: User,
+    *,
+    reservation: StarsWalletReservation,
+    unlimited: bool = False,
+) -> LedgerMutationResult:
+    """Convert a held reservation into a durable debit (or exemption)."""
+    if reservation.status == "captured":
+        existing = find_txn_by_idempotency(
+            db, f"reservation_capture:{reservation.idempotency_key}"
+        )
+        return LedgerMutationResult(
+            balance=int(locked.ai_stars or 0),
+            debt=max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0)),
+            revision=wallet_revision(locked),
+            txn=existing,
+            already_applied=True,
+        )
+    if reservation.status != "held":
+        raise ForbiddenError("Stars reservation is not held")
+
+    cost = int(reservation.amount)
+    bal = int(locked.ai_stars or 0)
+    debt = max(0, int(getattr(locked, "ai_stars_iap_debt", 0) or 0))
+    capture_key = f"reservation_capture:{reservation.idempotency_key}"
+
+    if unlimited or cost <= 0:
+        mut = record_and_mutate(
+            db,
+            locked,
+            user,
+            txn_type="exemption" if unlimited else "reservation_capture",
+            amount_signed=0,
+            new_balance=bal,
+            new_debt=debt,
+            idempotency_key=capture_key,
+            feature=reservation.feature,
+            advertised_cost=cost if cost > 0 else feature_cost_safe(reservation.feature),
+            charged_amount=0,
+            logical_operation_id=reservation.logical_operation_id,
+            related_ai_job_id=reservation.ai_job_id,
+            related_reservation_id=reservation.id,
+            related_txn_id=reservation.ledger_hold_txn_id,
+            exemption_reason="unlimited" if unlimited else "zero_cost",
+            reason="reservation_capture",
+        )
+        reservation.status = "captured"
+        reservation.captured_at = _utcnow()
+        reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+        return mut
+
+    if bal < cost:
+        raise ForbiddenError(
+            f"Not enough Stars for {reservation.feature} (need {cost}, you have {bal})."
+        )
+    new_bal = bal - cost
+    mut = record_and_mutate(
+        db,
+        locked,
+        user,
+        txn_type="debit",
+        amount_signed=-cost,
+        new_balance=new_bal,
+        new_debt=debt,
+        idempotency_key=capture_key,
+        feature=reservation.feature,
+        advertised_cost=cost,
+        charged_amount=cost,
+        logical_operation_id=reservation.logical_operation_id,
+        related_ai_job_id=reservation.ai_job_id,
+        related_reservation_id=reservation.id,
+        related_txn_id=reservation.ledger_hold_txn_id,
+        reason="reservation_capture",
+    )
+    # Also stamp a capture marker type for audits that filter by reservation_capture.
+    # Primary durable debit is the ``debit`` row above (amount_signed=-cost).
+    reservation.status = "captured"
+    reservation.captured_at = _utcnow()
+    reservation.ledger_settle_txn_id = mut.txn.id if mut.txn else None
+    return mut
+
+
+def feature_cost_safe(feature: str) -> int:
+    from app.services import ai_stars
+
+    return int(ai_stars.feature_cost(feature))

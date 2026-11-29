@@ -915,10 +915,30 @@ def process_claimed_croquis_job(db: Session, job: AIJob) -> None:
                 db.add(version_row)
         elif owner is not None:
             try:
-                ai_stars.debit_stars(db, owner, "croquis")
+                try:
+                    ai_stars.capture_stars_reservation(
+                        db,
+                        owner,
+                        idempotency_key=f"stars_res:croquis:{owner.id}:{job.id}",
+                    )
+                except ForbiddenError:
+                    ai_stars.debit_stars(
+                        db,
+                        owner,
+                        "croquis",
+                        idempotency_key=f"debit:croquis:job:{job.id}",
+                        related_ai_job_id=job.id,
+                    )
                 result_data["stars_debited"] = True
             except ForbiddenError:
                 pass
+        if cancelled and owner is not None:
+            ai_stars.release_stars_reservation(
+                db,
+                owner,
+                idempotency_key=f"stars_res:croquis:{owner.id}:{job.id}",
+                reason="croquis_cancelled",
+            )
         job.result_data = result_data
         db.add(job)
         db.commit()

@@ -429,6 +429,15 @@ def enqueue_personal_croquis_generate(
     next_ver = int(max_ver or 0) + 1
     version_id = uuid.uuid4()
     job_id = uuid.uuid4()
+    # P4 reservation keyed to the AI job that will capture on success.
+    ai_stars.reserve_stars_for_feature(
+        db,
+        user,
+        "croquis",
+        idempotency_key=f"stars_res:croquis:{user.id}:{job_id}",
+        logical_operation_id=str(job_id),
+        ai_job_id=job_id,
+    )
     version = PersonalCroquisVersion(
         id=version_id,
         croquis_id=croquis.id,

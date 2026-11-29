@@ -8,6 +8,7 @@ export type WalletSnapshot = {
   userId: string
   ai_stars?: number | null
   ai_stars_unlimited?: boolean | null
+  ai_stars_wallet_revision?: number | null
   /** Client capture time (ms). Defaults to now at apply time when omitted. */
   capturedAt?: number
 }

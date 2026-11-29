@@ -14,4 +14,6 @@ class UserRead(BaseModel):
     is_admin: bool
     ai_stars: int = 0
     ai_stars_unlimited: bool = False
+    # Monotonic wallet revision (P4) — clients reject older snapshots /me.
+    ai_stars_wallet_revision: int = 0
     created_at: datetime

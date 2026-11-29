@@ -1972,9 +1972,17 @@ def enqueue_generate_one_tap_professional(
 
     # Affordability gate only — Stars debit after Professional AI succeeds.
     ai_stars.assert_can_spend(db, user, "pdf")
+    run_id = uuid.uuid4()
+    ai_stars.reserve_stars_for_feature(
+        db,
+        user,
+        "pdf",
+        idempotency_key=f"stars_res:pdf:{user.id}:{run_id}",
+        logical_operation_id=str(run_id),
+    )
 
     run = TechpackAIRun(
-        id=uuid.uuid4(),
+        id=run_id,
         draft_id=draft.id,
         user_id=user.id,
         stage="professional",
@@ -2059,7 +2067,19 @@ def debit_pdf_stars_on_success(db: Session, run_id: uuid.UUID) -> None:
     from app.services import ai_stars
 
     try:
-        ai_stars.debit_stars(db, user, "pdf")
+        try:
+            ai_stars.capture_stars_reservation(
+                db,
+                user,
+                idempotency_key=f"stars_res:pdf:{user.id}:{run.id}",
+            )
+        except ForbiddenError:
+            ai_stars.debit_stars(
+                db,
+                user,
+                "pdf",
+                idempotency_key=f"debit:pdf:run:{run.id}",
+            )
     except ForbiddenError:
         return
     req["stars_debited"] = True

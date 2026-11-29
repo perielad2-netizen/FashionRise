@@ -123,46 +123,73 @@ def create_ai_fabric_asset(
     from app.core.errors import ForbiddenError
     from app.services import ai_stars
 
-    # Affordability gate only — Stars debit after a usable tile is saved.
+    # P4: reserve before provider work; capture after usable tile; release on failure.
+    import uuid as _uuid
+
+    fabric_op = str(_uuid.uuid4())
+    res_key = f"stars_res:fabric:{user.id}:{fabric_op}"
     try:
-        ai_stars.assert_can_spend(db, user, "fabric")
+        ai_stars.reserve_stars_for_feature(
+            db,
+            user,
+            "fabric",
+            idempotency_key=res_key,
+            logical_operation_id=fabric_op,
+        )
+        db.commit()
     except ForbiddenError as exc:
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
-    # generate_png hook receives the generate prompt string for easy mocking.
-    if generate_png is not None:
-        png = generate_png(plan.generate_prompt)
-    else:
-        png = default_generate_fabric_png(plan)
-
-    row = create_fabric_asset_from_png(
-        db,
-        user,
-        png_bytes=png,
-        name=plan.name,
-        source="ai",
-        prompt_raw=plan.prompt_raw,
-        prompt_short=plan.prompt_short,
-        color_hex=plan.color_hex,
-    )
-    # Touch storage path exists (defense — create already saved).
-    storage = LocalStorageBackend()
-    if storage.resolve_private_file(key=row.storage_key) is None:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Fabric file failed to save.",
-        )
     try:
-        ai_stars.debit_stars(db, user, "fabric")
-        # Keep finite-override DB flag aligned with effective spend (no privilege change).
-        ai_stars.reconcile_finite_override_db_flag(db, user)
-        # create_fabric_asset_from_png already committed the fabric row.
-        # Request-scoped get_db() only closes the session (no auto-commit), so
-        # the Stars UPDATE must be committed here or it is rolled back on close.
-        db.commit()
-    except ForbiddenError:
-        # Tile already generated; rare race — keep the fabric, skip wallet debit.
-        logger.warning("fabric_ai stars debit skipped after success user_id=%s", user.id)
-    return row
+        # generate_png hook receives the generate prompt string for easy mocking.
+        if generate_png is not None:
+            png = generate_png(plan.generate_prompt)
+        else:
+            png = default_generate_fabric_png(plan)
+
+        row = create_fabric_asset_from_png(
+            db,
+            user,
+            png_bytes=png,
+            name=plan.name,
+            source="ai",
+            prompt_raw=plan.prompt_raw,
+            prompt_short=plan.prompt_short,
+            color_hex=plan.color_hex,
+        )
+        # Touch storage path exists (defense — create already saved).
+        storage = LocalStorageBackend()
+        if storage.resolve_private_file(key=row.storage_key) is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Fabric file failed to save.",
+            )
+        try:
+            ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+            ai_stars.reconcile_finite_override_db_flag(db, user)
+            db.commit()
+        except ForbiddenError:
+            # Tile already generated; rare race — keep the fabric, skip wallet debit.
+            logger.warning(
+                "fabric_ai stars capture skipped after success user_id=%s", user.id
+            )
+            try:
+                ai_stars.release_stars_reservation(
+                    db, user, idempotency_key=res_key, reason="capture_failed"
+                )
+                db.commit()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+        return row
+    except Exception:
+        try:
+            ai_stars.release_stars_reservation(
+                db, user, idempotency_key=res_key, reason="fabric_failed"
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        raise

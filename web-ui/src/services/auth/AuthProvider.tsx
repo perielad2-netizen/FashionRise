@@ -50,6 +50,8 @@ export type WalletSnapshot = {
   userId: string
   ai_stars?: number | null
   ai_stars_unlimited?: boolean | null
+  /** Authoritative server revision — older revisions never overwrite newer. */
+  ai_stars_wallet_revision?: number | null
   /** Client capture time (ms). Older writes never overwrite newer wallet state. */
   capturedAt?: number
 }
@@ -172,12 +174,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!snap.userId || snap.userId !== prev.id) return prev
       // Reject delayed writes that would regress a newer wallet apply.
       if (capturedAt < walletWriteAtRef.current) return prev
+      const prevRev = prev.ai_stars_wallet_revision ?? 0
+      const snapRev =
+        typeof snap.ai_stars_wallet_revision === 'number' &&
+        Number.isFinite(snap.ai_stars_wallet_revision)
+          ? Math.floor(snap.ai_stars_wallet_revision)
+          : null
+      // Authoritative server revision beats clock ordering when present.
+      if (snapRev != null && snapRev < prevRev) return prev
       const next = { ...prev }
       if (typeof snap.ai_stars === 'number' && Number.isFinite(snap.ai_stars)) {
         next.ai_stars = Math.max(0, Math.floor(snap.ai_stars))
       }
       if (typeof snap.ai_stars_unlimited === 'boolean') {
         next.ai_stars_unlimited = snap.ai_stars_unlimited
+      }
+      if (snapRev != null) {
+        next.ai_stars_wallet_revision = snapRev
       }
       walletWriteAtRef.current = capturedAt
       return next
@@ -201,12 +214,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (prev && prev.id !== me.id) return prev
         applied = true
         bindFabricCacheToUser(me.id)
-        // A newer spend snapshot must not be overwritten by a delayed /me.
-        if (prev && receivedAt < walletWriteAtRef.current) {
+        const prevRev = prev?.ai_stars_wallet_revision ?? 0
+        const meRev = me.ai_stars_wallet_revision ?? 0
+        // Prefer higher wallet revision; also keep newer local clock snapshot.
+        if (prev && (meRev < prevRev || receivedAt < walletWriteAtRef.current)) {
           return {
             ...me,
             ai_stars: prev.ai_stars,
             ai_stars_unlimited: prev.ai_stars_unlimited,
+            ai_stars_wallet_revision: Math.max(prevRev, meRev),
           }
         }
         walletWriteAtRef.current = receivedAt

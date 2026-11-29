@@ -465,6 +465,7 @@ def enqueue_fitting_room_try_on(
             look_detected_by = "content"
 
     # Flat Stars check before enqueue — debit only after success (worker).
+    # Reservation is created once the job id exists (below).
     assert_can_spend_fitting_room(db, user)
 
     garment_png = compose_outfit_collage(piece_bytes)
@@ -575,6 +576,18 @@ def enqueue_fitting_room_try_on(
         },
     )
     db.add(job)
+    db.flush()
+    # P4: hold Stars against this job id until success capture or cancel release.
+    from app.services import ai_stars as _stars
+
+    _stars.reserve_stars_for_feature(
+        db,
+        user,
+        "fitting_room",
+        idempotency_key=f"stars_res:fitting_room:{user.id}:{job.id}",
+        logical_operation_id=str(job.id),
+        ai_job_id=job.id,
+    )
     db.commit()
     db.refresh(job)
     return job

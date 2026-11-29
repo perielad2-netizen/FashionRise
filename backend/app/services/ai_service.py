@@ -141,21 +141,33 @@ def _smart_operation_id_from_input(input_data: dict[str, Any] | None) -> str:
     return ""
 
 
+def _stars_reservation_key_magic(user_id: uuid.UUID, operation_id: str | None) -> str:
+    op = (operation_id or "").strip() or "none"
+    return f"stars_res:magic:{user_id}:{op}"
+
+
 def _assert_magic_spend_if_needed(
     db: Session,
     user: User,
     *,
     operation_id: str | None = None,
 ) -> None:
-    """Gate enqueue on affordability. Charge happens only after full-flow success.
+    """Gate enqueue on affordability and hold Stars (P4 reservation).
 
-    If this Magic / smart Try On operation was already charged, skip the gate so
-    a failed sibling (dual side or Max fallback) can continue without another
-    10 Stars hold.
+    Charge/capture happens only after full-flow success. If this Magic / smart
+    Try On operation was already charged, skip so a failed sibling can continue
+    without another 10 Stars hold.
     """
     if operation_id and _magic_operation_already_charged(db, user.id, operation_id):
         return
-    ai_stars.assert_can_spend_magic(db, user)
+    # Reserve (idempotent) so concurrent ops cannot spend the same available Stars.
+    ai_stars.reserve_stars_for_feature(
+        db,
+        user,
+        "magic",
+        idempotency_key=_stars_reservation_key_magic(user.id, operation_id),
+        logical_operation_id=(operation_id or None),
+    )
 
 
 def _dual_polish_fully_succeeded(
@@ -379,6 +391,36 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
     feature = _feature_for_ai_job(job)
     cost = ai_stars.feature_cost(feature)
     if ai_stars.user_has_unlimited_stars(user):
+        # Capture zero-amount / unlimited reservation when present.
+        if job.job_type != "fitting_room_try_on":
+            try:
+                ai_stars.capture_stars_reservation(
+                    db,
+                    user,
+                    idempotency_key=_stars_reservation_key_magic(user.id, op_str or None),
+                )
+            except ForbiddenError:
+                ai_stars.debit_magic_stars(
+                    db,
+                    user,
+                    idempotency_key=f"debit:magic:job:{job.id}",
+                    logical_operation_id=op_str or None,
+                    related_ai_job_id=job.id,
+                )
+        else:
+            try:
+                ai_stars.capture_stars_reservation(
+                    db,
+                    user,
+                    idempotency_key=f"stars_res:fitting_room:{user.id}:{job.id}",
+                )
+            except ForbiddenError:
+                ai_stars.debit_fitting_room_stars(
+                    db,
+                    user,
+                    idempotency_key=f"debit:fitting_room:job:{job.id}",
+                    related_ai_job_id=job.id,
+                )
         _mark_job_stars_debited(job, charged_amount=0, charge_evidence="unlimited_exempt")
         if job.job_type == "sketch_polish" and op_str:
             siblings = (
@@ -401,13 +443,32 @@ def debit_magic_stars_on_success(db: Session, job: AIJob) -> None:
 
     try:
         if job.job_type == "fitting_room_try_on":
-            ai_stars.debit_fitting_room_stars(db, user)
+            res_key = f"stars_res:fitting_room:{user.id}:{job.id}"
+            try:
+                ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+            except ForbiddenError:
+                ai_stars.debit_fitting_room_stars(
+                    db,
+                    user,
+                    idempotency_key=f"debit:fitting_room:job:{job.id}",
+                    related_ai_job_id=job.id,
+                )
         else:
-            ai_stars.debit_magic_stars(db, user)
+            res_key = _stars_reservation_key_magic(user.id, op_str or None)
+            try:
+                ai_stars.capture_stars_reservation(db, user, idempotency_key=res_key)
+            except ForbiddenError:
+                # Legacy jobs enqueued before P4 — debit directly with job idempotency.
+                ai_stars.debit_magic_stars(
+                    db,
+                    user,
+                    idempotency_key=f"debit:magic:job:{job.id}",
+                    logical_operation_id=op_str or None,
+                    related_ai_job_id=job.id,
+                )
     except ForbiddenError:
-        # AI already produced the look; rare race if Stars were spent elsewhere
-        # between enqueue assert and completion. Deliver the look; do not fail.
-        # P4: concurrent-spend / insufficient-balance delivery risk remains here.
+        # Reservation should have prevented this. If hold was released by cancel,
+        # deliver without charge (P1: never charge after legitimate abandon).
         return
 
     _mark_job_stars_debited(job, charged_amount=cost, charge_evidence="debited")
@@ -519,6 +580,21 @@ def cancel_ai_job(db: Session, user: User, job_id: uuid.UUID) -> AIJob:
         if row.status in {"queued", "claimed", "running"}:
             row.status = "failed"
             row.error_message = "Cancelled by owner."
+            # P4: release Stars hold so available balance returns (never undoes capture).
+            for op in _operation_ids_for_cancel(row):
+                ai_stars.release_stars_reservation(
+                    db,
+                    locked_user,
+                    idempotency_key=_stars_reservation_key_magic(locked_user.id, op),
+                    reason="cancel_before_complete",
+                )
+            if row.job_type == "fitting_room_try_on":
+                ai_stars.release_stars_reservation(
+                    db,
+                    locked_user,
+                    idempotency_key=f"stars_res:fitting_room:{locked_user.id}:{row.id}",
+                    reason="cancel_before_complete",
+                )
 
         # Refund only when we have verified charge evidence on a non-completed
         # row (anomaly / future charge-before-complete paths). Never refund from
