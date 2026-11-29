@@ -225,6 +225,16 @@ def credit_payout_idempotent(
     except IntegrityError:
         return False
     ai_stars.credit_stars(db, user, int(amount), reason=reason)
+    # Universal celebrate queue — only after the wallet credit commits locally.
+    from app.services.reward_confirmations import enqueue_reward_confirmation
+
+    enqueue_reward_confirmation(
+        db,
+        user_id=user_id,
+        payout_key=payout_key,
+        reason=reason,
+        stars_amount=int(amount),
+    )
     return True
 
 
@@ -310,13 +320,14 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
 
     already_claimed = award.claimed_at is not None
     newly_credited = False
+    reason = f"competition_{award.category}"
     if not already_claimed:
         newly_credited = credit_payout_idempotent(
             db,
             user_id=user.id,
             amount=int(award.stars_amount),
             payout_key=award.payout_key,
-            reason=f"competition_{award.category}",
+            reason=reason,
         )
         payout = db.scalar(select(StarPayout).where(StarPayout.payout_key == award.payout_key))
         if payout is None:
@@ -325,6 +336,19 @@ def claim_competition_award(db: Session, user: User, award_id: uuid.UUID) -> dic
         db.add(award)
         db.commit()
         db.refresh(award)
+        db.refresh(user)
+    else:
+        # Ensure celebrate popup exists even if credit happened before confirmations shipped.
+        from app.services.reward_confirmations import enqueue_reward_confirmation
+
+        enqueue_reward_confirmation(
+            db,
+            user_id=user.id,
+            payout_key=award.payout_key,
+            reason=reason,
+            stars_amount=int(award.stars_amount),
+        )
+        db.commit()
         db.refresh(user)
     return {
         "id": str(award.id),

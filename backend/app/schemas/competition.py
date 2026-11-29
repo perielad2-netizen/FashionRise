@@ -117,3 +117,20 @@ class StreakStatusRead(BaseModel):
     reward_streak: int = 0
     # 1..reward_every_days for UI (never exceeds the cycle, e.g. never 8/7).
     cycle_day: int = 0
+
+
+class RewardConfirmationRead(BaseModel):
+    id: str
+    payout_key: str
+    reason: str
+    title: str
+    achievement: str
+    stars_amount: int
+    created_at: str | None = None
+    acknowledged_at: str | None = None
+
+
+class RewardConfirmationAckRead(BaseModel):
+    id: str
+    acknowledged_at: str | None = None
+    ai_stars: int = 0

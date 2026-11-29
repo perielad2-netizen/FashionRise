@@ -26,4 +26,28 @@ describe('streakCycleDay', () => {
   it('prefers server cycle_day when present', () => {
     expect(streakCycleDay(streak({ current_streak: 99, cycle_day: 3 }))).toBe(3)
   })
+
+  it('uses reward_streak when rewards are live (not visit-only streak)', () => {
+    expect(
+      streakCycleDay(
+        streak({
+          current_streak: 14,
+          reward_streak: 6,
+          rewards_enabled: true,
+        }),
+      ),
+    ).toBe(6)
+  })
+
+  it('hides progress when rewards are disabled', () => {
+    expect(
+      streakCycleDay(
+        streak({
+          current_streak: 14,
+          reward_streak: 6,
+          rewards_enabled: false,
+        }),
+      ),
+    ).toBe(0)
+  })
 })

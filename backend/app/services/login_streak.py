@@ -104,6 +104,8 @@ def streak_status(db: Session, user: User, *, now: datetime | None = None) -> St
     current = effective_streak(row, today)
     rewards_live = streak_day_is_reward_eligible(today)
     reward_current = effective_reward_streak(row, today) if rewards_live else 0
+    # Progress shown to users must match reward eligibility, not visit streak.
+    progress_source = reward_current if rewards_live else 0
     return StreakStatus(
         current_streak=current,
         last_checkin_date=row.last_checkin_date,
@@ -113,7 +115,7 @@ def streak_status(db: Session, user: User, *, now: datetime | None = None) -> St
         stars_awarded=0,
         rewards_enabled=rewards_live,
         reward_streak=reward_current,
-        cycle_day=cycle_day_from_streak(current),
+        cycle_day=cycle_day_from_streak(progress_source),
     )
 
 
@@ -190,6 +192,7 @@ def record_daily_checkin(
             stars = STREAK_REWARD_STARS
 
     db.commit()
+    reward_out = new_reward_streak if rewards_live else 0
     return StreakStatus(
         current_streak=new_streak,
         last_checkin_date=today,
@@ -198,8 +201,8 @@ def record_daily_checkin(
         rewarded_this_checkin=rewarded,
         stars_awarded=stars,
         rewards_enabled=rewards_live,
-        reward_streak=new_reward_streak if rewards_live else 0,
-        cycle_day=cycle_day_from_streak(new_streak),
+        reward_streak=reward_out,
+        cycle_day=cycle_day_from_streak(reward_out if rewards_live else 0),
     )
 
 

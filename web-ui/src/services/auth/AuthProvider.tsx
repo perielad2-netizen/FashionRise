@@ -37,7 +37,7 @@ import {
   setNotificationNavigationReady,
 } from '@/services/native/notificationNavigation'
 import { isNativeShell, nativePlatform } from '@/services/native/platform'
-import { postStreakCheckIn } from '@/services/competitionsApi'
+import { notifyRewardPopupsRefresh, postStreakCheckIn } from '@/services/competitionsApi'
 
 type AuthState = {
   user: User | null
@@ -228,6 +228,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             /* ignore */
           }
           if (status.rewarded_this_checkin) {
+            notifyRewardPopupsRefresh()
             void fetchMe()
               .then((me) => {
                 if (!cancelled) setUser(me)

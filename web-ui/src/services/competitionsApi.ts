@@ -52,15 +52,43 @@ export type StreakStatus = {
   cycle_day?: number
 }
 
-/** Map unbounded consecutive days onto a 1..N reward-cycle progress. */
+/** Map reward-eligible days onto a 1..N cycle (never use visit-only streak when rewards are live). */
 export function streakCycleDay(streak: StreakStatus): number {
   const every = Math.max(1, streak.reward_every_days || 7)
   if (typeof streak.cycle_day === 'number' && streak.cycle_day > 0) {
     return Math.min(every, streak.cycle_day)
   }
-  const raw = Math.max(0, streak.current_streak || 0)
+  const raw =
+    streak.rewards_enabled === false
+      ? 0
+      : Math.max(0, streak.reward_streak ?? streak.current_streak ?? 0)
   if (raw <= 0) return 0
   return ((raw - 1) % every) + 1
+}
+
+export type RewardConfirmation = {
+  id: string
+  payout_key: string
+  reason: string
+  title: string
+  achievement: string
+  stars_amount: number
+  created_at?: string | null
+  acknowledged_at?: string | null
+}
+
+export type RewardConfirmationAck = {
+  id: string
+  acknowledged_at: string | null
+  ai_stars: number
+}
+
+/** Broadcast so celebrate/claim hosts refresh after silent check-in credits. */
+export const REWARD_POPUPS_REFRESH_EVENT = 'fr-reward-popups-refresh'
+
+export function notifyRewardPopupsRefresh() {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new Event(REWARD_POPUPS_REFRESH_EVENT))
 }
 
 export type CompetitionAward = {
@@ -146,6 +174,19 @@ export function fetchPendingAwardClaims() {
 export function claimCompetitionAward(awardId: string) {
   return apiRequest<ClaimAwardResult>(
     `/competitions/awards/${encodeURIComponent(awardId)}/claim`,
+    { method: 'POST' },
+  )
+}
+
+export function fetchPendingRewardConfirmations() {
+  return apiRequest<RewardConfirmation[]>('/competitions/rewards/confirmations/pending', {
+    method: 'GET',
+  })
+}
+
+export function acknowledgeRewardConfirmation(confirmationId: string) {
+  return apiRequest<RewardConfirmationAck>(
+    `/competitions/rewards/confirmations/${encodeURIComponent(confirmationId)}/ack`,
     { method: 'POST' },
   )
 }
