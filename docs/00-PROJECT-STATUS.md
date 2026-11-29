@@ -3,8 +3,36 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 14:22 Asia/Jerusalem — **P5 LIVE** (read-only Admin Stars Integrity) · tip **`2ba66cf8`** · alembic **050** (no new migration) · owner Admin test pending
+**Last updated:** 2026-11-29 14:28 Asia/Jerusalem — **comment like LIVE** · tip **`a7f68e1b`** · alembic **050** · P5 owner Admin test still pending
 
+
+## FashionRise chat — comment like (2026-11-29 Asia/Jerusalem) — LIVE
+
+Tapping the heart on a look comment did nothing: own comments rendered a non-button, and `type=button` likes missed `data-fr-kbd-safe` so the first tap with the composer keyboard open only dismissed the keyboard.
+
+**[#582](https://github.com/perielad2-netizen/FashionRise/pull/582)** squash **`a7f68e1b`**.
+
+| Layer | Change |
+| --- | --- |
+| FE | Every comment has a like button + `data-fr-kbd-safe="1"` |
+| BE | Self-like on comments allowed (look self-like still forbidden; push still skips self-notify) |
+| Tests | `test_runway_comments.py` · `RunwayScreen.test.tsx` |
+
+### Production (2026-11-29 ~14:27 Asia/Jerusalem)
+
+| Step | Result |
+| --- | --- |
+| Merge | #582 squash **`a7f68e1b095dc153ea641bfb00af70d8ca3362b6`** |
+| BE | `/opt/fashionrise/src` @ **`a7f68e1b`** · `fashionrise-api` restarted · workers **active** |
+| Alembic | **050** — not upgraded |
+| FE | `/var/www/fashionrise/releases/a7f68e1b-comment-like-kbd` · `/version.json`=`a7f68e1b` |
+| Rollback FE | `ln -sfn /var/www/fashionrise/releases/2ba66cf8-admin-stars-integrity /var/www/fashionrise/current && nginx -t && systemctl reload nginx` |
+
+### Exact next action
+
+**STOP for owner.** Hard-refresh FashionRise chat (PWA may cache). Tap the heart on a comment — including your own, with the keyboard open. Heart should fill and count should increment.
+
+---
 
 ## P5 — Admin 2.0 Stars & Reward Integrity (2026-11-29 Asia/Jerusalem) — LIVE, owner test pending
 
