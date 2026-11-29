@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.ai_job import AIJob
@@ -37,13 +37,47 @@ _BILLABLE_JOB_TYPES = (
 )
 
 _STALE_HOLD_SECONDS = 7200
-_ALERT_LIMIT = 50
+_ALERT_SAMPLE_LIMIT = 50
 
 _ACCOUNTING_NOTE = (
     "Stars are in-app units from the P4 ledger. They are not store proceeds, "
     "catalog USD, or AI provider invoices. Opening-balance rows preserve "
     "pre-migration wallets without inventing historical spend."
 )
+
+_TXN_TYPE_LABELS: dict[str, str] = {
+    "opening_balance": "Opening balance",
+    "debit": "Spend",
+    "credit": "Purchase credit",
+    "clawback": "Clawback",
+    "restore": "Restore",
+    "grant": "Admin grant",
+    "reward": "Reward",
+    "cancel_refund": "Cancel refund",
+    "exemption": "Unlimited exemption",
+    "reservation_hold": "Reservation hold",
+    "reservation_release": "Reservation release",
+    "reservation_capture": "Reservation capture",
+    "debt_settlement": "Debt settlement",
+}
+
+_FEATURE_LABELS: dict[str, str] = {
+    "magic": "Fashion Magic",
+    "fashion_magic": "Fashion Magic",
+    "try_on_person": "Try On Person",
+    "fitting_room": "Fitting Room",
+    "croquis": "Create Model",
+    "fabric": "Fabric",
+    "pdf": "Tech Pack",
+    "unspecified": "Unspecified",
+}
+
+_JOB_TYPE_TO_FEATURE: dict[str, str] = {
+    "sketch_polish": "fashion_magic",
+    "personal_try_on": "try_on_person",
+    "fitting_room_try_on": "fitting_room",
+    "personal_croquis_generate": "croquis",
+}
 
 
 def _utcnow() -> datetime:
@@ -66,12 +100,62 @@ def _opening_cutoff(db: Session) -> datetime | None:
     )
 
 
-def _txn_public(row: StarsWalletTransaction) -> dict[str, Any]:
-    return {
+def _confirmation_cutoff(db: Session) -> datetime | None:
+    """Earliest reward confirmation — proxy for confirmation-system go-live."""
+    return db.scalar(select(func.min(RewardConfirmation.created_at)))
+
+
+def _sql_effective_unlimited():
+    """SQL boolean: effective unlimited Stars (finite override emails win)."""
+    finite = sorted(ai_stars._finite_override_emails())
+    unlimited = sorted(ai_stars._unlimited_emails())
+    email_l = func.lower(User.email)
+    listed = [User.ai_stars_unlimited.is_(True)]
+    if unlimited:
+        listed.append(email_l.in_(unlimited))
+    is_listed = or_(*listed)
+    if finite:
+        return and_(~email_l.in_(finite), is_listed)
+    return is_listed
+
+
+def _txn_type_label(txn_type: str | None) -> str:
+    key = (txn_type or "").strip()
+    return _TXN_TYPE_LABELS.get(key, key.replace("_", " ").title() if key else "—")
+
+
+def _resolve_feature_key(feature: str | None, job_type: str | None) -> str:
+    if job_type and job_type in _JOB_TYPE_TO_FEATURE:
+        return _JOB_TYPE_TO_FEATURE[job_type]
+    raw = (feature or "").strip() or "unspecified"
+    if raw == "magic":
+        # Ledger still stores Magic + Try On under magic when no job is linked.
+        return "magic"
+    return raw
+
+
+def _feature_label(feature_key: str | None) -> str:
+    key = (feature_key or "unspecified").strip() or "unspecified"
+    return _FEATURE_LABELS.get(key, key.replace("_", " ").title())
+
+
+def _txn_public(
+    row: StarsWalletTransaction,
+    *,
+    job_type: str | None = None,
+    username: str | None = None,
+    email: str | None = None,
+) -> dict[str, Any]:
+    feature_key = _resolve_feature_key(row.feature, job_type)
+    payload: dict[str, Any] = {
         "id": str(row.id),
         "user_id": str(row.user_id),
         "txn_type": row.txn_type,
+        "txn_type_label": _txn_type_label(row.txn_type),
         "feature": row.feature,
+        "feature_key": feature_key,
+        "feature_label": _feature_label(feature_key),
+        "job_type": job_type,
         "amount_signed": int(row.amount_signed or 0),
         "advertised_cost": row.advertised_cost,
         "charged_amount": row.charged_amount,
@@ -96,13 +180,21 @@ def _txn_public(row: StarsWalletTransaction) -> dict[str, Any]:
         "created_at": _iso(row.created_at),
         "is_opening_balance": row.txn_type == "opening_balance",
     }
+    if username is not None:
+        payload["username"] = username
+    if email is not None:
+        payload["email"] = email
+    return payload
 
 
 def _res_public(row: StarsWalletReservation) -> dict[str, Any]:
+    feature_key = _resolve_feature_key(row.feature, None)
     return {
         "id": str(row.id),
         "user_id": str(row.user_id),
         "feature": row.feature,
+        "feature_key": feature_key,
+        "feature_label": _feature_label(feature_key),
         "amount": int(row.amount or 0),
         "status": row.status,
         "idempotency_key": row.idempotency_key,
@@ -112,6 +204,10 @@ def _res_public(row: StarsWalletReservation) -> dict[str, Any]:
         "captured_at": _iso(row.captured_at),
         "released_at": _iso(row.released_at),
     }
+
+
+def _scalar_count(db: Session, stmt) -> int:
+    return int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
 
 
 def integrity_overview(
@@ -128,12 +224,14 @@ def integrity_overview(
     audience = admin_analytics.parse_audience(audience)
 
     user_filt = admin_analytics._audience_user_filter(audience)
+    effective_unlimited = _sql_effective_unlimited()
+    user_conds = [user_filt] if user_filt is not None else []
 
     outstanding = int(
         db.scalar(
             select(func.coalesce(func.sum(User.ai_stars), 0)).where(
-                User.ai_stars_unlimited.is_(False),
-                *([user_filt] if user_filt is not None else []),
+                ~effective_unlimited,
+                *user_conds,
             )
         )
         or 0
@@ -141,7 +239,7 @@ def integrity_overview(
     debt = int(
         db.scalar(
             select(func.coalesce(func.sum(User.ai_stars_iap_debt), 0)).where(
-                *([user_filt] if user_filt is not None else []),
+                *user_conds,
             )
         )
         or 0
@@ -149,8 +247,8 @@ def integrity_overview(
     unlimited = int(
         db.scalar(
             select(func.count()).select_from(User).where(
-                User.ai_stars_unlimited.is_(True),
-                *([user_filt] if user_filt is not None else []),
+                effective_unlimited,
+                *user_conds,
             )
         )
         or 0
@@ -158,8 +256,8 @@ def integrity_overview(
     finite = int(
         db.scalar(
             select(func.count()).select_from(User).where(
-                User.ai_stars_unlimited.is_(False),
-                *([user_filt] if user_filt is not None else []),
+                ~effective_unlimited,
+                *user_conds,
             )
         )
         or 0
@@ -174,13 +272,33 @@ def integrity_overview(
     reserved = int(db.scalar(reserved_stmt) or 0)
     available = max(0, outstanding - reserved)
 
-    opening_stmt = select(
-        func.count(),
-        func.coalesce(func.sum(StarsWalletTransaction.balance_after), 0),
-        func.coalesce(func.sum(StarsWalletTransaction.debt_after), 0),
-    ).where(StarsWalletTransaction.txn_type == "opening_balance")
-    opening_stmt = _apply_user_audience(opening_stmt, audience)
-    opening_count, opening_stars, opening_debt = db.execute(opening_stmt).one()
+    opening_base = (
+        select(
+            StarsWalletTransaction.id,
+            StarsWalletTransaction.balance_after,
+            StarsWalletTransaction.debt_after,
+        )
+        .join(User, User.id == StarsWalletTransaction.user_id)
+        .where(StarsWalletTransaction.txn_type == "opening_balance")
+    )
+    opening_base = _apply_user_audience(opening_base, audience)
+
+    opening_finite = opening_base.where(~effective_unlimited)
+    opening_unlimited = opening_base.where(effective_unlimited)
+
+    def _opening_agg(stmt):
+        sub = stmt.subquery()
+        return db.execute(
+            select(
+                func.count(),
+                func.coalesce(func.sum(sub.c.balance_after), 0),
+                func.coalesce(func.sum(sub.c.debt_after), 0),
+            )
+        ).one()
+
+    opening_count, opening_stars, opening_debt = _opening_agg(opening_base)
+    fin_count, fin_stars, fin_debt = _opening_agg(opening_finite)
+    unl_count, unl_stars, unl_debt = _opening_agg(opening_unlimited)
 
     def _sum_signed(types: tuple[str, ...], *, purchases_only: bool = False) -> int:
         stmt = select(func.coalesce(func.sum(StarsWalletTransaction.amount_signed), 0)).where(
@@ -230,29 +348,47 @@ def integrity_overview(
         )
     ).all()
     by_type = {
-        str(t): {"count": int(c), "amount_signed": int(s)}
+        str(t): {
+            "count": int(c),
+            "amount_signed": int(s),
+            "label": _txn_type_label(str(t)),
+        }
         for t, c, s in type_rows
     }
 
-    feat_rows = db.execute(
-        _apply_user_audience(
-            select(
-                func.coalesce(StarsWalletTransaction.feature, "unspecified"),
-                func.coalesce(func.sum(StarsWalletTransaction.charged_amount), 0),
-                func.count(),
-            )
-            .where(
-                StarsWalletTransaction.txn_type == "debit",
-                admin_analytics._in_range(
-                    StarsWalletTransaction.created_at, range_start, range_end
-                ),
-            )
-            .group_by(func.coalesce(StarsWalletTransaction.feature, "unspecified")),
-            audience,
+    # Prefer AIJob.job_type evidence so Fashion Magic ≠ Try On Person.
+    feature_key_expr = case(
+        (AIJob.job_type == "sketch_polish", "fashion_magic"),
+        (AIJob.job_type == "personal_try_on", "try_on_person"),
+        (AIJob.job_type == "fitting_room_try_on", "fitting_room"),
+        (AIJob.job_type == "personal_croquis_generate", "croquis"),
+        else_=func.coalesce(StarsWalletTransaction.feature, "unspecified"),
+    )
+
+    feat_stmt = (
+        select(
+            feature_key_expr.label("feature_key"),
+            func.coalesce(func.sum(StarsWalletTransaction.charged_amount), 0),
+            func.count(),
         )
-    ).all()
+        .select_from(StarsWalletTransaction)
+        .outerjoin(AIJob, AIJob.id == StarsWalletTransaction.related_ai_job_id)
+        .where(
+            StarsWalletTransaction.txn_type == "debit",
+            admin_analytics._in_range(
+                StarsWalletTransaction.created_at, range_start, range_end
+            ),
+        )
+        .group_by(feature_key_expr)
+    )
+    feat_stmt = _apply_user_audience(feat_stmt, audience)
+    feat_rows = db.execute(feat_stmt).all()
     by_feature = {
-        str(f): {"consumed": int(amt), "debit_count": int(cnt)}
+        str(f): {
+            "consumed": int(amt),
+            "debit_count": int(cnt),
+            "label": _feature_label(str(f)),
+        }
         for f, amt, cnt in feat_rows
     }
 
@@ -297,6 +433,7 @@ def integrity_overview(
             "refund_debt": debt,
             "finite_wallets": finite,
             "unlimited_wallets": unlimited,
+            "unlimited_basis": "effective_including_finite_override",
             "period": "snapshot",
             "kind": "exact",
         },
@@ -304,9 +441,20 @@ def integrity_overview(
             "users": int(opening_count or 0),
             "stars": int(opening_stars or 0),
             "debt": int(opening_debt or 0),
+            "finite": {
+                "users": int(fin_count or 0),
+                "stars": int(fin_stars or 0),
+                "debt": int(fin_debt or 0),
+            },
+            "unlimited": {
+                "users": int(unl_count or 0),
+                "stars": int(unl_stars or 0),
+                "debt": int(unl_debt or 0),
+            },
             "kind": "exact",
             "note": (
-                "Migration 050 opening_balance rows only — pre-P4 spend is not reconstructed."
+                "Migration 050 opening_balance rows only — pre-P4 spend is not reconstructed. "
+                "Finite vs unlimited uses effective privileges (finite override emails win)."
             ),
         },
         "movements_in_range": {
@@ -367,8 +515,27 @@ def list_transactions(
         count_stmt = count_stmt.where(StarsWalletTransaction.txn_type == t)
     if feature:
         f = feature.strip()
-        stmt = stmt.where(StarsWalletTransaction.feature == f)
-        count_stmt = count_stmt.where(StarsWalletTransaction.feature == f)
+        # Accept friendly keys: fashion_magic / try_on_person map via job evidence
+        # plus legacy ledger feature values.
+        if f in ("fashion_magic", "try_on_person"):
+            job_type = (
+                "sketch_polish" if f == "fashion_magic" else "personal_try_on"
+            )
+            job_ids = select(AIJob.id).where(AIJob.job_type == job_type)
+            filt = or_(
+                StarsWalletTransaction.related_ai_job_id.in_(job_ids),
+                and_(
+                    StarsWalletTransaction.related_ai_job_id.is_(None),
+                    StarsWalletTransaction.feature == "magic",
+                )
+                if f == "fashion_magic"
+                else StarsWalletTransaction.related_ai_job_id.in_(job_ids),
+            )
+            stmt = stmt.where(filt)
+            count_stmt = count_stmt.where(filt)
+        else:
+            stmt = stmt.where(StarsWalletTransaction.feature == f)
+            count_stmt = count_stmt.where(StarsWalletTransaction.feature == f)
     needle = (q or "").strip()
     if needle:
         like = f"%{needle}%"
@@ -398,13 +565,23 @@ def list_transactions(
         u.id: u
         for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()
     } if user_ids else {}
+    job_ids = {r.related_ai_job_id for r in rows if r.related_ai_job_id}
+    jobs = {
+        j.id: j
+        for j in db.scalars(select(AIJob).where(AIJob.id.in_(job_ids))).all()
+    } if job_ids else {}
     items = []
     for row in rows:
-        payload = _txn_public(row)
         owner = users.get(row.user_id)
-        payload["username"] = owner.username if owner else None
-        payload["email"] = owner.email if owner else None
-        items.append(payload)
+        job = jobs.get(row.related_ai_job_id) if row.related_ai_job_id else None
+        items.append(
+            _txn_public(
+                row,
+                job_type=job.job_type if job else None,
+                username=owner.username if owner else None,
+                email=owner.email if owner else None,
+            )
+        )
     return {
         "items": items,
         "total": total,
@@ -413,7 +590,45 @@ def list_transactions(
         "has_more": offset + len(items) < total,
         "include_opening": include_opening,
         "read_only": True,
+        "labels": {
+            "txn_types": _TXN_TYPE_LABELS,
+            "features": _FEATURE_LABELS,
+        },
     }
+
+
+def find_user_for_wallet_lookup(db: Session, q: str) -> User | None:
+    """Resolve a wallet lookup query to a single user (UUID, exact, then contains)."""
+    needle = (q or "").strip()
+    if not needle:
+        return None
+    try:
+        uid = uuid.UUID(needle)
+    except ValueError:
+        uid = None
+    if uid is not None:
+        return db.get(User, uid)
+
+    exact = db.scalar(
+        select(User)
+        .where(
+            or_(
+                func.lower(User.username) == needle.lower(),
+                func.lower(User.email) == needle.lower(),
+            )
+        )
+        .limit(1)
+    )
+    if exact is not None:
+        return exact
+
+    like = f"%{needle}%"
+    return db.scalar(
+        select(User)
+        .where(or_(User.username.ilike(like), User.email.ilike(like)))
+        .order_by(User.username.asc())
+        .limit(1)
+    )
 
 
 def user_wallet_integrity(db: Session, user_id: uuid.UUID) -> dict[str, Any] | None:
@@ -466,6 +681,11 @@ def user_wallet_integrity(db: Session, user_id: uuid.UUID) -> dict[str, Any] | N
         )
         .limit(100)
     ).all()
+    job_ids = {t.related_ai_job_id for t in txns if t.related_ai_job_id}
+    jobs = {
+        j.id: j
+        for j in db.scalars(select(AIJob).where(AIJob.id.in_(job_ids))).all()
+    } if job_ids else {}
     reservations = db.scalars(
         select(StarsWalletReservation)
         .where(StarsWalletReservation.user_id == user.id)
@@ -511,6 +731,8 @@ def user_wallet_integrity(db: Session, user_id: uuid.UUID) -> dict[str, Any] | N
             "classification": getattr(user, "account_classification", None)
             or "UNCLASSIFIED",
             "unlimited": bool(ai_stars.user_has_unlimited_stars(user)),
+            "db_unlimited_flag": bool(getattr(user, "ai_stars_unlimited", False)),
+            "finite_override": bool(ai_stars.email_has_finite_override(user.email)),
         },
         "wallet": {
             "ai_stars": int(user.ai_stars or 0),
@@ -524,8 +746,27 @@ def user_wallet_integrity(db: Session, user_id: uuid.UUID) -> dict[str, Any] | N
         "ledger_match": match,
         "mismatch_detail": mismatch_detail,
         "opening_balance": _txn_public(opening) if opening else None,
-        "last_txn": _txn_public(last) if last else None,
-        "transactions": [_txn_public(t) for t in txns],
+        "last_txn": _txn_public(
+            last,
+            job_type=(
+                jobs.get(last.related_ai_job_id).job_type
+                if last and last.related_ai_job_id and jobs.get(last.related_ai_job_id)
+                else None
+            ),
+        )
+        if last
+        else None,
+        "transactions": [
+            _txn_public(
+                t,
+                job_type=(
+                    jobs.get(t.related_ai_job_id).job_type
+                    if t.related_ai_job_id and jobs.get(t.related_ai_job_id)
+                    else None
+                ),
+            )
+            for t in txns
+        ],
         "reservations": [_res_public(r) for r in reservations],
         "rewards": {
             "payouts": [
@@ -597,6 +838,7 @@ def rewards_integrity(
 ) -> dict[str, Any]:
     audience = admin_analytics.parse_audience(audience)
     limit = max(1, min(200, int(limit)))
+    sample_limit = min(_ALERT_SAMPLE_LIMIT, limit)
 
     payout_stmt = select(StarPayout).order_by(StarPayout.created_at.desc()).limit(limit)
     payout_stmt = admin_analytics._apply_audience_fk(payout_stmt, StarPayout.user_id, audience)
@@ -620,17 +862,51 @@ def rewards_integrity(
     conf_keys = admin_analytics._apply_audience_fk(
         conf_keys, RewardConfirmation.user_id, audience
     )
-    missing_conf = db.scalars(
-        select(StarPayout)
-        .where(StarPayout.payout_key.not_in(conf_keys))
-        .order_by(StarPayout.created_at.desc())
-        .limit(_ALERT_LIMIT)
+
+    missing_conf_base = select(StarPayout).where(
+        StarPayout.payout_key.not_in(conf_keys)
+    )
+    missing_conf_base = admin_analytics._apply_audience_fk(
+        missing_conf_base, StarPayout.user_id, audience
+    )
+    missing_payout_base = select(RewardConfirmation).where(
+        RewardConfirmation.payout_key.not_in(payout_keys)
+    )
+    missing_payout_base = admin_analytics._apply_audience_fk(
+        missing_payout_base, RewardConfirmation.user_id, audience
+    )
+
+    conf_cut = _confirmation_cutoff(db)
+    if conf_cut is not None:
+        missing_conf_actionable_q = missing_conf_base.where(
+            StarPayout.created_at >= conf_cut
+        )
+        missing_conf_historical_q = missing_conf_base.where(
+            StarPayout.created_at < conf_cut
+        )
+    else:
+        # Confirmation system never wrote a row — treat all gaps as historical.
+        missing_conf_actionable_q = missing_conf_base.where(False)
+        missing_conf_historical_q = missing_conf_base
+
+    missing_conf_actionable = _scalar_count(db, missing_conf_actionable_q)
+    missing_conf_historical = _scalar_count(db, missing_conf_historical_q)
+    missing_payout_count = _scalar_count(db, missing_payout_base)
+
+    missing_conf_samples = db.scalars(
+        missing_conf_actionable_q.order_by(StarPayout.created_at.desc()).limit(
+            sample_limit
+        )
+    ).all()
+    missing_conf_hist_samples = db.scalars(
+        missing_conf_historical_q.order_by(StarPayout.created_at.desc()).limit(
+            sample_limit
+        )
     ).all()
     missing_payout = db.scalars(
-        select(RewardConfirmation)
-        .where(RewardConfirmation.payout_key.not_in(payout_keys))
-        .order_by(RewardConfirmation.created_at.desc())
-        .limit(_ALERT_LIMIT)
+        missing_payout_base.order_by(RewardConfirmation.created_at.desc()).limit(
+            sample_limit
+        )
     ).all()
 
     unclaimed = db.execute(
@@ -656,11 +932,13 @@ def rewards_integrity(
     return {
         "read_only": True,
         "audience": audience,
+        "confirmation_system_since": _iso(conf_cut),
         "summary": {
             "unclaimed_weekly_awards": int(unclaimed or 0),
             "unacked_confirmations": int(pending_ack or 0),
-            "payouts_missing_confirmation": len(missing_conf),
-            "confirmations_missing_payout": len(missing_payout),
+            "payouts_missing_confirmation": missing_conf_actionable,
+            "payouts_missing_confirmation_historical": missing_conf_historical,
+            "confirmations_missing_payout": missing_payout_count,
         },
         "recent_payouts": [
             {
@@ -691,8 +969,21 @@ def rewards_integrity(
                     "user_id": str(p.user_id),
                     "amount": int(p.amount or 0),
                     "reason": p.reason,
+                    "created_at": _iso(p.created_at),
+                    "bucket": "actionable",
                 }
-                for p in missing_conf
+                for p in missing_conf_samples
+            ],
+            "payouts_without_confirmation_historical": [
+                {
+                    "payout_key": p.payout_key,
+                    "user_id": str(p.user_id),
+                    "amount": int(p.amount or 0),
+                    "reason": p.reason,
+                    "created_at": _iso(p.created_at),
+                    "bucket": "historical_pre_confirmation_system",
+                }
+                for p in missing_conf_hist_samples
             ],
             "confirmations_without_payout": [
                 {
@@ -703,6 +994,11 @@ def rewards_integrity(
                 for c in missing_payout
             ],
         },
+        "notes": [
+            "Actionable payout gaps are only those at/after the first RewardConfirmation row.",
+            "Earlier StarPayout rows predate the confirmation system and are listed as historical.",
+            "Counts are uncapped; samples are limited for display.",
+        ],
         "auto_correct": False,
     }
 
@@ -715,7 +1011,7 @@ def integrity_alerts(
     include_samples: bool = True,
 ) -> dict[str, Any]:
     audience = admin_analytics.parse_audience(audience)
-    limit = max(1, min(_ALERT_LIMIT, int(limit)))
+    limit = max(1, min(_ALERT_SAMPLE_LIMIT, int(limit)))
     samples: dict[str, list[dict[str, Any]]] = {}
 
     # Last-row mismatch via DISTINCT ON (PostgreSQL).
@@ -756,12 +1052,7 @@ def integrity_alerts(
     )
     mismatch_q = admin_analytics._apply_audience_fk(mismatch_q, User.id, audience)
     mismatch_rows = db.execute(mismatch_q.limit(limit)).all()
-    mismatch_count = int(
-        db.scalar(
-            select(func.count()).select_from(mismatch_q.subquery())
-        )
-        or 0
-    )
+    mismatch_count = _scalar_count(db, mismatch_q)
 
     dup_q = (
         select(
@@ -784,7 +1075,7 @@ def integrity_alerts(
     )
     dup_q = _apply_user_audience(dup_q, audience)
     dup_rows = db.execute(dup_q.limit(limit)).all()
-    dup_count = int(db.scalar(select(func.count()).select_from(dup_q.subquery())) or 0)
+    dup_count = _scalar_count(db, dup_q)
 
     stale_cut = _utcnow() - timedelta(seconds=_STALE_HOLD_SECONDS)
     stale_q = select(StarsWalletReservation).where(
@@ -831,9 +1122,7 @@ def integrity_alerts(
     unpaid_rows = db.scalars(
         unpaid_q.order_by(AIJob.updated_at.desc()).limit(limit)
     ).all()
-    unpaid_count = int(
-        db.scalar(select(func.count()).select_from(unpaid_q.subquery())) or 0
-    )
+    unpaid_count = _scalar_count(db, unpaid_q)
 
     # Completed techpack runs with P4 stamp and no debit marker.
     pdf_unpaid_q = select(TechpackAIRun).where(
@@ -850,13 +1139,17 @@ def integrity_alerts(
     pdf_unpaid = db.scalars(
         pdf_unpaid_q.order_by(TechpackAIRun.updated_at.desc()).limit(limit)
     ).all()
-    pdf_unpaid_count = int(
-        db.scalar(select(func.count()).select_from(pdf_unpaid_q.subquery())) or 0
-    )
+    pdf_unpaid_count = _scalar_count(db, pdf_unpaid_q)
 
-    orphan_iap_q = admin_analytics._apply_audience_fk(
+    orphan_iap_base = admin_analytics._apply_audience_fk(
         select(
-            IapPurchase.id, IapPurchase.user_id, IapPurchase.product_id, IapPurchase.status
+            IapPurchase.id,
+            IapPurchase.user_id,
+            IapPurchase.product_id,
+            IapPurchase.status,
+            IapPurchase.stars_credited,
+            IapPurchase.created_at,
+            IapPurchase.environment,
         ).where(
             IapPurchase.stars_credited > 0,
             IapPurchase.id.not_in(
@@ -868,10 +1161,21 @@ def integrity_alerts(
         IapPurchase.user_id,
         audience,
     )
-    orphan_iap = db.execute(orphan_iap_q.limit(limit)).all()
-    orphan_iap_count = int(
-        db.scalar(select(func.count()).select_from(orphan_iap_q.subquery())) or 0
-    )
+    if cutoff is not None:
+        orphan_actionable_q = orphan_iap_base.where(IapPurchase.created_at >= cutoff)
+        orphan_historical_q = orphan_iap_base.where(IapPurchase.created_at < cutoff)
+    else:
+        orphan_actionable_q = orphan_iap_base.where(False)
+        orphan_historical_q = orphan_iap_base
+
+    orphan_iap = db.execute(
+        orphan_actionable_q.order_by(IapPurchase.created_at.desc()).limit(limit)
+    ).all()
+    orphan_iap_hist = db.execute(
+        orphan_historical_q.order_by(IapPurchase.created_at.desc()).limit(limit)
+    ).all()
+    orphan_iap_count = _scalar_count(db, orphan_actionable_q)
+    orphan_iap_hist_count = _scalar_count(db, orphan_historical_q)
 
     if include_samples:
         samples["ledger_mismatches"] = [
@@ -901,6 +1205,9 @@ def integrity_alerts(
                 "id": str(j.id),
                 "user_id": str(j.user_id),
                 "job_type": j.job_type,
+                "job_type_label": _feature_label(
+                    _JOB_TYPE_TO_FEATURE.get(j.job_type or "", j.job_type or "")
+                ),
                 "status": j.status,
                 "created_at": _iso(j.created_at),
             }
@@ -920,8 +1227,25 @@ def integrity_alerts(
                 "user_id": str(uid),
                 "product_id": product_id,
                 "status": status,
+                "stars_credited": int(credited or 0),
+                "created_at": _iso(created),
+                "environment": environment,
+                "bucket": "actionable",
             }
-            for pid, uid, product_id, status in orphan_iap
+            for pid, uid, product_id, status, credited, created, environment in orphan_iap
+        ]
+        samples["purchases_without_ledger_historical"] = [
+            {
+                "purchase_id": str(pid),
+                "user_id": str(uid),
+                "product_id": product_id,
+                "status": status,
+                "stars_credited": int(credited or 0),
+                "created_at": _iso(created),
+                "environment": environment,
+                "bucket": "historical_pre_p4",
+            }
+            for pid, uid, product_id, status, credited, created, environment in orphan_iap_hist
         ]
 
     counts = {
@@ -931,9 +1255,21 @@ def integrity_alerts(
         "unpaid_completed_jobs": unpaid_count,
         "unpaid_completed_pdf": pdf_unpaid_count,
         "purchases_without_ledger": orphan_iap_count,
+        "purchases_without_ledger_historical": orphan_iap_hist_count,
     }
-    total = sum(counts.values())
-    severity = "ok" if total == 0 else ("warn" if total < 10 else "alert")
+    actionable_total = (
+        mismatch_count
+        + dup_count
+        + stale_count
+        + unpaid_count
+        + pdf_unpaid_count
+        + orphan_iap_count
+    )
+    severity = (
+        "ok"
+        if actionable_total == 0
+        else ("warn" if actionable_total < 10 else "alert")
+    )
     return {
         "read_only": True,
         "auto_correct": False,
@@ -941,9 +1277,15 @@ def integrity_alerts(
         "severity": severity,
         "counts": counts,
         "samples": samples if include_samples else {},
+        "sample_limit": limit,
+        "counts_uncapped": True,
+        "p4_opening_since": _iso(cutoff),
         "notes": [
             "Alerts are observational. Do not auto-adjust wallets from this panel.",
             "Unpaid jobs are limited to P4-stamped or post-opening-balance work.",
+            "Purchases without ledger: actionable = at/after P4 opening cutover; "
+            "historical = pre-P4 credits already absorbed into opening balances.",
+            "Counts are full totals; samples are capped for display.",
             "Purchase tokens and store credentials are omitted.",
         ],
     }
@@ -954,7 +1296,10 @@ def metric_dictionary_entries() -> list[dict[str, Any]]:
         {
             "id": "stars_integrity.outstanding",
             "name": "Outstanding Stars (finite wallets)",
-            "definition": "Sum of users.ai_stars for finite wallets in audience.",
+            "definition": (
+                "Sum of users.ai_stars for wallets that are effectively finite "
+                "(finite override emails win over unlimited flag/list)."
+            ),
             "source": "users.ai_stars",
             "kind": "exact",
             "period": "snapshot",
@@ -972,7 +1317,10 @@ def metric_dictionary_entries() -> list[dict[str, Any]]:
         {
             "id": "stars_integrity.opening_balances",
             "name": "Opening balances (migration 050)",
-            "definition": "Preserved pre-P4 wallets. Not historical spend reconstruction.",
+            "definition": (
+                "Preserved pre-P4 wallets, split into finite vs effective-unlimited. "
+                "Not historical spend reconstruction."
+            ),
             "source": "stars_wallet_transactions.opening_balance",
             "kind": "exact",
             "period": "cutover",
@@ -981,8 +1329,11 @@ def metric_dictionary_entries() -> list[dict[str, Any]]:
         {
             "id": "stars_integrity.consumed",
             "name": "Stars consumed (post-migration)",
-            "definition": "Sum of debit charged_amount in range. Opening rows excluded.",
-            "source": "stars_wallet_transactions",
+            "definition": (
+                "Sum of debit charged_amount in range. Opening rows excluded. "
+                "Fashion Magic vs Try On Person uses AIJob.job_type when linked."
+            ),
+            "source": "stars_wallet_transactions + ai_jobs",
             "kind": "exact",
             "period": "range",
             "audience_scoped": True,

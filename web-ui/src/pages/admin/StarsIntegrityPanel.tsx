@@ -4,7 +4,7 @@ import {
   fetchStarsIntegrityOverview,
   fetchStarsIntegrityRewards,
   fetchStarsIntegrityTransactions,
-  fetchStarsIntegrityUser,
+  lookupStarsIntegrityUser,
   type StarsIntegrityAlerts,
   type StarsIntegrityOverview,
   type StarsIntegrityRewards,
@@ -30,6 +30,33 @@ const TXN_TYPES = [
   'debt_settlement',
 ]
 
+const TXN_TYPE_LABELS: Record<string, string> = {
+  '': 'All types',
+  opening_balance: 'Opening balance',
+  debit: 'Spend',
+  credit: 'Purchase credit',
+  clawback: 'Clawback',
+  restore: 'Restore',
+  grant: 'Admin grant',
+  reward: 'Reward',
+  cancel_refund: 'Cancel refund',
+  exemption: 'Unlimited exemption',
+  reservation_hold: 'Reservation hold',
+  reservation_release: 'Reservation release',
+  reservation_capture: 'Reservation capture',
+  debt_settlement: 'Debt settlement',
+}
+
+const ALERT_LABELS: Record<string, string> = {
+  ledger_mismatches: 'Ledger mismatches',
+  duplicate_debits: 'Duplicate debits',
+  stale_reservations: 'Stale reservations',
+  unpaid_completed_jobs: 'Unpaid completed jobs',
+  unpaid_completed_pdf: 'Unpaid completed Tech Pack',
+  purchases_without_ledger: 'Purchases without ledger (post-P4)',
+  purchases_without_ledger_historical: 'Purchases without ledger (pre-P4 historical)',
+}
+
 function fmt(n: number | undefined | null): string {
   if (n == null || Number.isNaN(n)) return '—'
   return new Intl.NumberFormat('en-US').format(n)
@@ -37,6 +64,26 @@ function fmt(n: number | undefined | null): string {
 
 function PeriodTag({ label }: { label: string }) {
   return <span className={styles.periodTag}>{label}</span>
+}
+
+function StatusPill({ severity }: { severity: string }) {
+  const sev = (severity || 'ok').toLowerCase()
+  const cls =
+    sev === 'alert'
+      ? styles.statusAlert
+      : sev === 'warn'
+        ? styles.statusWarn
+        : styles.statusOk
+  const label = sev === 'ok' ? 'Healthy' : sev === 'warn' ? 'Watch' : 'Attention'
+  return <span className={`${styles.statusPill} ${cls}`}>{label}</span>
+}
+
+function MatchPill({ ok, detail }: { ok: boolean; detail?: string | null }) {
+  return (
+    <span className={`${styles.statusPill} ${ok ? styles.statusOk : styles.statusAlert}`}>
+      {ok ? 'Match' : detail || 'Mismatch'}
+    </span>
+  )
 }
 
 export function StarsIntegrityPanel({
@@ -103,13 +150,15 @@ export function StarsIntegrityPanel({
     void loadTxns()
   }, [loadTxns])
 
-  async function openWallet() {
-    const id = walletQ.trim()
+  async function openWallet(query?: string) {
+    const id = (query ?? walletQ).trim()
     if (!id) return
     try {
-      const detail = await fetchStarsIntegrityUser(id)
+      const detail = await lookupStarsIntegrityUser(id)
       setWallet(detail)
+      setWalletQ(detail.user.username || detail.user.email || id)
       setError(null)
+      document.getElementById('stars-integrity-wallet')?.scrollIntoView({ behavior: 'smooth' })
     } catch (err) {
       setWallet(null)
       setError(err instanceof Error ? err.message : 'User not found')
@@ -124,6 +173,12 @@ export function StarsIntegrityPanel({
   const move = overview?.movements_in_range
   const opening = overview?.opening_balances
   const sev = alerts?.severity ?? overview?.integrity?.severity ?? 'ok'
+
+  const alertEntries = Object.entries(alerts?.counts || {}).sort(([a], [b]) => {
+    const ah = a.includes('historical') ? 1 : 0
+    const bh = b.includes('historical') ? 1 : 0
+    return ah - bh || a.localeCompare(b)
+  })
 
   return (
     <>
@@ -140,7 +195,7 @@ export function StarsIntegrityPanel({
             <article className={styles.kpi}>
               <div className={styles.kpiLabel}>Outstanding</div>
               <div className={styles.kpiValue}>{fmt(snap?.outstanding_stars)}</div>
-              <div className={styles.kpiHint}>Finite wallets · snapshot</div>
+              <div className={styles.kpiHint}>Effective finite wallets</div>
             </article>
             <article className={styles.kpi}>
               <div className={styles.kpiLabel}>Available</div>
@@ -160,12 +215,14 @@ export function StarsIntegrityPanel({
             <article className={styles.kpi}>
               <div className={styles.kpiLabel}>Unlimited</div>
               <div className={styles.kpiValue}>{fmt(snap?.unlimited_wallets)}</div>
-              <div className={styles.kpiHint}>Exempt wallets</div>
+              <div className={styles.kpiHint}>Effective (override-aware)</div>
             </article>
             <article className={styles.kpi}>
               <div className={styles.kpiLabel}>Integrity</div>
-              <div className={styles.kpiValue}>{sev}</div>
-              <div className={styles.kpiHint}>Observational only</div>
+              <div className={styles.kpiValue}>
+                <StatusPill severity={sev} />
+              </div>
+              <div className={styles.kpiHint}>Actionable alerts only</div>
             </article>
           </section>
 
@@ -218,12 +275,25 @@ export function StarsIntegrityPanel({
                   <span>{fmt(opening?.users)}</span>
                 </div>
                 <div className={styles.statRow}>
-                  <span>Stars at cutover</span>
-                  <span>{fmt(opening?.stars)}</span>
+                  <span>Finite · stars / debt</span>
+                  <span>
+                    {fmt(opening?.finite?.stars ?? opening?.stars)} /{' '}
+                    {fmt(opening?.finite?.debt ?? opening?.debt)}
+                    <span className={styles.noteInline}>
+                      {' '}
+                      · {fmt(opening?.finite?.users ?? opening?.users)} users
+                    </span>
+                  </span>
                 </div>
                 <div className={styles.statRow}>
-                  <span>Debt at cutover</span>
-                  <span>{fmt(opening?.debt)}</span>
+                  <span>Unlimited · stars / debt</span>
+                  <span>
+                    {fmt(opening?.unlimited?.stars)} / {fmt(opening?.unlimited?.debt)}
+                    <span className={styles.noteInline}>
+                      {' '}
+                      · {fmt(opening?.unlimited?.users)} users
+                    </span>
+                  </span>
                 </div>
               </div>
               <p className={styles.note}>{opening?.note}</p>
@@ -237,7 +307,7 @@ export function StarsIntegrityPanel({
                 ) : (
                   Object.entries(move?.by_feature || {}).map(([feat, row]) => (
                     <div className={styles.statRow} key={feat}>
-                      <span>{feat}</span>
+                      <span>{row.label || feat}</span>
                       <span>
                         {fmt(row.consumed)} · {fmt(row.debit_count)} debits
                       </span>
@@ -252,17 +322,22 @@ export function StarsIntegrityPanel({
 
       <section className={styles.grid}>
         <article className={styles.card}>
-          <h2>Integrity alerts</h2>
+          <h2>
+            Integrity alerts <StatusPill severity={sev} />
+          </h2>
           <div className={styles.statList}>
-            {Object.entries(alerts?.counts || {}).map(([k, v]) => (
+            {alertEntries.map(([k, v]) => (
               <div className={styles.statRow} key={k}>
-                <span>{k.replaceAll('_', ' ')}</span>
+                <span className={k.includes('historical') ? styles.note : undefined}>
+                  {ALERT_LABELS[k] || k.replaceAll('_', ' ')}
+                </span>
                 <span>{fmt(v)}</span>
               </div>
             ))}
           </div>
           <p className={styles.note}>
             {(alerts?.notes || []).join(' ')} Auto-correct is disabled.
+            {alerts?.counts_uncapped ? ' Counts are uncapped totals.' : ''}
           </p>
           {alerts?.samples?.ledger_mismatches?.length ? (
             <div className={styles.tableWrap}>
@@ -278,7 +353,13 @@ export function StarsIntegrityPanel({
                   {alerts.samples.ledger_mismatches.map((row) => (
                     <tr key={row.user_id}>
                       <td>
-                        @{row.username}
+                        <button
+                          type="button"
+                          className={styles.linkBtn}
+                          onClick={() => void openWallet(row.user_id)}
+                        >
+                          @{row.username}
+                        </button>
                         <div className={styles.note}>{row.email}</div>
                       </td>
                       <td>
@@ -306,21 +387,28 @@ export function StarsIntegrityPanel({
               <span>{fmt(rewards?.summary.unacked_confirmations)}</span>
             </div>
             <div className={styles.statRow}>
-              <span>Payouts missing confirmation</span>
+              <span>Payouts missing confirmation (post-system)</span>
               <span>{fmt(rewards?.summary.payouts_missing_confirmation)}</span>
+            </div>
+            <div className={styles.statRow}>
+              <span className={styles.note}>Payouts missing confirmation (historical)</span>
+              <span>{fmt(rewards?.summary.payouts_missing_confirmation_historical)}</span>
             </div>
             <div className={styles.statRow}>
               <span>Confirmations missing payout</span>
               <span>{fmt(rewards?.summary.confirmations_missing_payout)}</span>
             </div>
           </div>
-          <p className={styles.note}>Eligibility and payouts are displayed only. No rewards are triggered here.</p>
+          <p className={styles.note}>
+            {(rewards?.notes || []).join(' ') ||
+              'Eligibility and payouts are displayed only. No rewards are triggered here.'}
+          </p>
         </article>
       </section>
 
       <article className={styles.card}>
         <h2>Transaction history</h2>
-        <div className={styles.filterChips}>
+        <div className={styles.integrityFilters}>
           <label className={styles.filterSelect}>
             <span className={styles.filterLabel}>Type</span>
             <select
@@ -333,7 +421,7 @@ export function StarsIntegrityPanel({
             >
               {TXN_TYPES.map((t) => (
                 <option key={t || 'all'} value={t}>
-                  {t || 'All types'}
+                  {TXN_TYPE_LABELS[t] || t}
                 </option>
               ))}
             </select>
@@ -379,14 +467,20 @@ export function StarsIntegrityPanel({
                 <tr key={row.id}>
                   <td>{row.created_at ? new Date(row.created_at).toLocaleString('en-IL') : '—'}</td>
                   <td>
-                    @{row.username || '—'}
+                    <button
+                      type="button"
+                      className={styles.linkBtn}
+                      onClick={() => void openWallet(row.user_id)}
+                    >
+                      @{row.username || '—'}
+                    </button>
                     <div className={styles.note}>{row.email}</div>
                   </td>
                   <td>
-                    {row.txn_type}
+                    {row.txn_type_label || row.txn_type}
                     {row.is_opening_balance ? ' · opening' : ''}
                   </td>
-                  <td>{row.feature || '—'}</td>
+                  <td>{row.feature_label || row.feature || '—'}</td>
                   <td>{fmt(row.amount_signed)}</td>
                   <td>{fmt(row.balance_after)}</td>
                 </tr>
@@ -395,7 +489,8 @@ export function StarsIntegrityPanel({
           </table>
         </div>
         <p className={styles.note}>
-          {fmt(txns?.total)} rows · showing {fmt((txns?.items || []).length)} from offset {fmt(txns?.offset)}
+          {fmt(txns?.total)} rows · showing {fmt((txns?.items || []).length)} from offset{' '}
+          {fmt(txns?.offset)}
         </p>
         <div className={styles.chipRow}>
           <button
@@ -417,16 +512,19 @@ export function StarsIntegrityPanel({
         </div>
       </article>
 
-      <article className={styles.card}>
+      <article className={styles.card} id="stars-integrity-wallet">
         <h2>Per-user wallet</h2>
-        <div className={styles.filterChips}>
+        <div className={styles.integrityFilters}>
           <label className={styles.filterSelect}>
-            <span className={styles.filterLabel}>User UUID</span>
+            <span className={styles.filterLabel}>Customer</span>
             <input
               className={styles.select}
               value={walletQ}
               onChange={(e) => setWalletQ(e.target.value)}
-              placeholder="Paste user id"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void openWallet()
+              }}
+              placeholder="Username, email, or UUID"
             />
           </label>
           <button type="button" className={styles.refresh} onClick={() => void openWallet()}>
@@ -449,7 +547,16 @@ export function StarsIntegrityPanel({
               </div>
               <div className={styles.statRow}>
                 <span>Ledger match</span>
-                <span>{wallet.ledger_match ? 'yes' : wallet.mismatch_detail}</span>
+                <span>
+                  <MatchPill ok={wallet.ledger_match} detail={wallet.mismatch_detail} />
+                </span>
+              </div>
+              <div className={styles.statRow}>
+                <span>Effective unlimited</span>
+                <span>
+                  {wallet.user.unlimited ? 'yes' : 'no'}
+                  {wallet.user.finite_override ? ' · finite override' : ''}
+                </span>
               </div>
               <div className={styles.statRow}>
                 <span>Opening cutover</span>
@@ -471,6 +578,7 @@ export function StarsIntegrityPanel({
                   <tr>
                     <th>Ledger</th>
                     <th>Type</th>
+                    <th>Feature</th>
                     <th>Δ</th>
                     <th>After</th>
                   </tr>
@@ -479,7 +587,8 @@ export function StarsIntegrityPanel({
                   {wallet.transactions.slice(0, 20).map((row) => (
                     <tr key={row.id}>
                       <td>{row.created_at ? new Date(row.created_at).toLocaleString('en-IL') : '—'}</td>
-                      <td>{row.txn_type}</td>
+                      <td>{row.txn_type_label || row.txn_type}</td>
+                      <td>{row.feature_label || row.feature || '—'}</td>
                       <td>{fmt(row.amount_signed)}</td>
                       <td>{fmt(row.balance_after)}</td>
                     </tr>
@@ -489,7 +598,9 @@ export function StarsIntegrityPanel({
             </div>
           </>
         ) : (
-          <p className={styles.note}>Load a customer UUID from the Customers directory to inspect the ledger.</p>
+          <p className={styles.note}>
+            Search by username or email, or click a user in the transaction table.
+          </p>
         )}
       </article>
     </>

@@ -15,9 +15,11 @@ from app.core.security import create_access_token, hash_password
 from app.db.session import get_db
 from app.main import app
 from app.models.ai_job import AIJob
+from app.models.competition import RewardConfirmation, StarPayout
 from app.models.iap_purchase import STATUS_ACTIVE, IapPurchase
 from app.models.stars_wallet import StarsWalletReservation, StarsWalletTransaction
 from app.models.user import User
+from app.services import ai_stars
 
 
 @pytest.fixture()
@@ -320,3 +322,281 @@ def test_integrity_does_not_mutate_wallet(client: TestClient, db_session: Sessio
     db_session.refresh(cust)
     assert cust.ai_stars == 77
     assert cust.ai_stars_wallet_revision == 1
+
+
+def test_alerts_split_pre_p4_purchases_and_uncapped_counts(
+    client: TestClient, db_session: Session
+):
+    admin = _user(db_session, username="yanivprbk", is_admin=True, classification="OWNER")
+    owner = _user(db_session, username="owner_iap", classification="OWNER", ai_stars=50)
+    cust = _user(db_session, username="cust_iap", classification="CUSTOMER", ai_stars=50)
+    opening = _txn(
+        db_session, cust, txn_type="opening_balance", amount_signed=50, balance_after=50, revision=1
+    )
+    db_session.flush()
+    # Force opening cutover after the historical purchase.
+    db_session.execute(
+        update(StarsWalletTransaction)
+        .where(StarsWalletTransaction.id == opening.id)
+        .values(created_at=datetime.now(timezone.utc) - timedelta(days=1))
+    )
+    historical = IapPurchase(
+        user_id=owner.id,
+        platform="ios",
+        product_id="stars_50",
+        transaction_id=f"hist-{uuid.uuid4()}",
+        original_transaction_id=f"hist-orig-{uuid.uuid4()}",
+        purchase_token=f"tok-hist-{uuid.uuid4()}",
+        environment="Sandbox",
+        status=STATUS_ACTIVE,
+        stars_credited=50,
+    )
+    actionable = IapPurchase(
+        user_id=cust.id,
+        platform="ios",
+        product_id="stars_50",
+        transaction_id=f"act-{uuid.uuid4()}",
+        original_transaction_id=f"act-orig-{uuid.uuid4()}",
+        purchase_token=f"tok-act-{uuid.uuid4()}",
+        environment="Sandbox",
+        status=STATUS_ACTIVE,
+        stars_credited=50,
+    )
+    db_session.add_all([historical, actionable])
+    db_session.flush()
+    db_session.execute(
+        update(IapPurchase)
+        .where(IapPurchase.id == historical.id)
+        .values(created_at=datetime.now(timezone.utc) - timedelta(days=10))
+    )
+    db_session.commit()
+
+    all_aud = client.get(
+        "/api/v1/admin/stars/integrity/alerts",
+        params={"audience": "all"},
+        headers=_auth(admin),
+    )
+    assert all_aud.status_code == 200
+    body = all_aud.json()
+    assert body["counts"]["purchases_without_ledger"] == 1
+    assert body["counts"]["purchases_without_ledger_historical"] == 1
+    assert body["counts_uncapped"] is True
+    assert body["severity"] in {"warn", "alert"}
+
+    customers = client.get(
+        "/api/v1/admin/stars/integrity/alerts",
+        params={"audience": "customers"},
+        headers=_auth(admin),
+    )
+    assert customers.status_code == 200
+    cust_body = customers.json()
+    assert cust_body["counts"]["purchases_without_ledger"] == 1
+    assert cust_body["counts"]["purchases_without_ledger_historical"] == 0
+
+
+def test_rewards_split_historical_confirmation_gaps_and_audience(
+    client: TestClient, db_session: Session
+):
+    admin = _user(db_session, username="yanivprbk", is_admin=True, classification="OWNER")
+    owner = _user(db_session, username="owner_pay", classification="OWNER")
+    cust = _user(db_session, username="cust_pay", classification="CUSTOMER")
+    first_conf = RewardConfirmation(
+        user_id=cust.id,
+        payout_key=f"streak:{cust.id}:day1",
+        reason="streak",
+        title="Streak",
+        achievement="Day 1",
+        stars_amount=5,
+        stars_settled_debt=0,
+        stars_wallet_credit=5,
+    )
+    db_session.add(first_conf)
+    db_session.flush()
+    db_session.execute(
+        update(RewardConfirmation)
+        .where(RewardConfirmation.id == first_conf.id)
+        .values(created_at=datetime.now(timezone.utc) - timedelta(days=2))
+    )
+    hist = StarPayout(
+        user_id=owner.id,
+        payout_key=f"fitting_room_designer_tryon:{uuid.uuid4()}",
+        amount=2,
+        reason="fitting_room_designer_tryon",
+    )
+    post = StarPayout(
+        user_id=cust.id,
+        payout_key=f"streak:{cust.id}:day2",
+        amount=5,
+        reason="streak",
+    )
+    db_session.add_all([hist, post])
+    db_session.flush()
+    db_session.execute(
+        update(StarPayout)
+        .where(StarPayout.id == hist.id)
+        .values(created_at=datetime.now(timezone.utc) - timedelta(days=10))
+    )
+    db_session.commit()
+
+    all_aud = client.get(
+        "/api/v1/admin/stars/integrity/rewards",
+        params={"audience": "all"},
+        headers=_auth(admin),
+    )
+    assert all_aud.status_code == 200
+    summary = all_aud.json()["summary"]
+    assert summary["payouts_missing_confirmation"] == 1
+    assert summary["payouts_missing_confirmation_historical"] == 1
+
+    customers = client.get(
+        "/api/v1/admin/stars/integrity/rewards",
+        params={"audience": "customers"},
+        headers=_auth(admin),
+    )
+    assert customers.status_code == 200
+    cust_summary = customers.json()["summary"]
+    assert cust_summary["payouts_missing_confirmation"] == 1
+    assert cust_summary["payouts_missing_confirmation_historical"] == 0
+
+
+def test_overview_effective_unlimited_and_opening_split(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    admin = _user(db_session, username="yanivprbk", is_admin=True, classification="OWNER")
+    finite = _user(
+        db_session, username="finite_u", classification="CUSTOMER", ai_stars=40, unlimited=False
+    )
+    unlimited = _user(
+        db_session,
+        username="unlim_u",
+        classification="CUSTOMER",
+        ai_stars=999,
+        unlimited=True,
+    )
+    override = _user(
+        db_session,
+        username="override_u",
+        classification="CUSTOMER",
+        ai_stars=25,
+        unlimited=True,
+    )
+    override.email = "finite.override@example.com"
+    db_session.flush()
+    monkeypatch.setattr(
+        ai_stars,
+        "_finite_override_emails",
+        lambda: {"finite.override@example.com"},
+    )
+    monkeypatch.setattr(ai_stars, "_unlimited_emails", lambda: set())
+    _txn(db_session, finite, txn_type="opening_balance", amount_signed=40, balance_after=40, revision=1)
+    _txn(
+        db_session, unlimited, txn_type="opening_balance", amount_signed=999, balance_after=999, revision=1
+    )
+    _txn(
+        db_session, override, txn_type="opening_balance", amount_signed=25, balance_after=25, revision=1
+    )
+    db_session.commit()
+
+    r = client.get(
+        "/api/v1/admin/stars/integrity/overview",
+        params={"audience": "customers", "range": "all_time"},
+        headers=_auth(admin),
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["snapshot"]["unlimited_basis"] == "effective_including_finite_override"
+    # override counts as finite despite DB unlimited flag
+    assert body["snapshot"]["finite_wallets"] == 2
+    assert body["snapshot"]["unlimited_wallets"] == 1
+    assert body["snapshot"]["outstanding_stars"] == 65  # 40 + 25
+    assert body["opening_balances"]["finite"]["users"] == 2
+    assert body["opening_balances"]["finite"]["stars"] == 65
+    assert body["opening_balances"]["unlimited"]["users"] == 1
+    assert body["opening_balances"]["unlimited"]["stars"] == 999
+
+
+def test_wallet_lookup_by_username_and_clickable_labels(
+    client: TestClient, db_session: Session
+):
+    admin = _user(db_session, username="yanivprbk", is_admin=True, classification="OWNER")
+    cust = _user(db_session, username="lookmeup", classification="CUSTOMER", ai_stars=15)
+    magic_job = AIJob(
+        user_id=cust.id,
+        job_type="sketch_polish",
+        status="completed",
+        input_data={},
+        result_data={"stars_debited": True},
+    )
+    tryon_job = AIJob(
+        user_id=cust.id,
+        job_type="personal_try_on",
+        status="completed",
+        input_data={},
+        result_data={"stars_debited": True},
+    )
+    db_session.add_all([magic_job, tryon_job])
+    db_session.flush()
+    _txn(db_session, cust, txn_type="opening_balance", amount_signed=35, balance_after=35, revision=1)
+    magic_txn = _txn(
+        db_session,
+        cust,
+        txn_type="debit",
+        amount_signed=-10,
+        balance_after=25,
+        revision=2,
+        feature="magic",
+        charged=10,
+        advertised=10,
+    )
+    tryon_txn = _txn(
+        db_session,
+        cust,
+        txn_type="debit",
+        amount_signed=-10,
+        balance_after=15,
+        revision=3,
+        feature="magic",
+        charged=10,
+        advertised=10,
+    )
+    magic_txn.related_ai_job_id = magic_job.id
+    tryon_txn.related_ai_job_id = tryon_job.id
+    db_session.commit()
+
+    looked = client.get(
+        "/api/v1/admin/stars/integrity/users/lookup",
+        params={"q": "lookmeup"},
+        headers=_auth(admin),
+    )
+    assert looked.status_code == 200
+    assert looked.json()["user"]["username"] == "lookmeup"
+
+    email_lookup = client.get(
+        "/api/v1/admin/stars/integrity/users/lookup",
+        params={"q": "lookmeup@example.com"},
+        headers=_auth(admin),
+    )
+    assert email_lookup.status_code == 200
+
+    txns = client.get(
+        "/api/v1/admin/stars/integrity/transactions",
+        params={"audience": "customers", "include_opening": False},
+        headers=_auth(admin),
+    )
+    assert txns.status_code == 200
+    items = txns.json()["items"]
+    labels = {row["feature_label"] for row in items}
+    assert "Fashion Magic" in labels
+    assert "Try On Person" in labels
+    assert all(row.get("txn_type_label") for row in items)
+
+    overview = client.get(
+        "/api/v1/admin/stars/integrity/overview",
+        params={"audience": "customers", "range": "all_time"},
+        headers=_auth(admin),
+    )
+    assert overview.status_code == 200
+    by_feature = overview.json()["movements_in_range"]["by_feature"]
+    assert by_feature["fashion_magic"]["consumed"] == 10
+    assert by_feature["try_on_person"]["consumed"] == 10
+    assert by_feature["fashion_magic"]["label"] == "Fashion Magic"

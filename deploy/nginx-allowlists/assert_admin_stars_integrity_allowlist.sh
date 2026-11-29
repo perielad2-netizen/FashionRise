@@ -34,6 +34,7 @@ require 'location = /api/v1/admin/stars/integrity/overview' 'integrity overview'
 require 'location = /api/v1/admin/stars/integrity/transactions' 'integrity transactions'
 require 'location = /api/v1/admin/stars/integrity/rewards' 'integrity rewards'
 require 'location = /api/v1/admin/stars/integrity/alerts' 'integrity alerts'
+require 'location = /api/v1/admin/stars/integrity/users/lookup' 'integrity user lookup'
 require 'location ~ "\^/api/v1/admin/stars/integrity/users/\[0-9a-fA-F-\]\{36\}\$"' \
   'integrity user regex'
 
