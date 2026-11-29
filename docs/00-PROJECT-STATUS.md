@@ -3,7 +3,71 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 07:43 Asia/Jerusalem — **Stars fabric debit LIVE + #565 MERGED** · BE/FE `db2fcf65` · main `3e6c1dc0` · P1 cancel harden preserved · #561/#563 untouched
+**Last updated:** 2026-11-29 07:50 Asia/Jerusalem — **P2 Model B #563 MERGED + LIVE owner validation** · BE `71d68722` · FE `db2fcf65` · job `e495b6e3` · Stars **999362→999352 (−10)** · owner-only reuse ON · private Magic prep OFF
+
+## P2 — Shared Model B merge, deploy, owner validation (2026-11-29 Asia/Jerusalem) — LIVE
+
+PM approved [#563](https://github.com/perielad2-netizen/FashionRise/pull/563). Merged onto `main` preserving P1 Stars harden + Fabric debit commit fix. Owner-only polished Magic reuse enabled for **one** controlled Try On validation.
+
+### PeriShilat wallet (read-only — privileges unchanged)
+
+| Check | Result |
+| --- | --- |
+| Account | `PeriShilat` / `perielad2@gmail.com` |
+| DB `ai_stars_unlimited` | **true** (stale flag) |
+| `email_has_finite_override` | **true** |
+| `user_has_unlimited_stars()` | **false** (finite override wins) |
+| Balance before controlled Try On | **999362** |
+| Balance after | **999352** (−10 Magic-bucket debit) |
+
+### Milestone / commits / deploy
+
+| Item | State |
+| --- | --- |
+| PR | [#563](https://github.com/perielad2-netizen/FashionRise/pull/563) **MERGED** · tip **`0e38d69b`** · merge **`71d68722`** (2026-11-29 07:47 Asia/Jerusalem / 05:47 UTC) |
+| BE tip | `/opt/fashionrise/src` @ **`71d68722`** · backup `/root/fashionrise-backups/model-b-unify-*` + `.env` · API + `ai-worker@{1..3}` restarted |
+| FE tip | Unchanged **`db2fcf65`** (Fabric debit FE) — no FE delta in this tip |
+| Migration head | **049** (unchanged) |
+| Preserved | P1 cancel/debit harden · Fabric Stars `db.commit()` after debit · FR Model B prompt v5 / flags untouched |
+
+### Rollout flags (owner-only — not public GA)
+
+| Flag | Value |
+| --- | --- |
+| `TRY_ON_PERSON_MODEL_B_LOOK_ENABLED` | **true** |
+| `TRY_ON_PERSON_MODEL_B_LOOK_OWNER_ALLOWLIST` | **`perielad2@gmail.com`** (empty still = nobody for others) |
+| `TRY_ON_PERSON_PRIVATE_MAGIC_PREP_ENABLED` | **false** |
+| Queued-job gate | Worker re-checks flag + allowlist before provider; missing Magic plate aborts with `MAGIC_LOOK_PLATE_REQUIRED` (no Max/realism/retry) |
+
+### Controlled one-call validation (authorized)
+
+| Field | Value |
+| --- | --- |
+| Job | **`e495b6e3-be0b-4484-8ef1-e08ab1dc6d4e`** |
+| Path | non-smart `provider=openai` · shared Model B renderer |
+| Magic plate | **`a4d643a3-c458-41ac-ad8d-ca9b79a17dcb`** (front · design `26b9f024-…` · rev **7431** · fp match) |
+| Person | croquis `2b336b91-…` / asset `5e43de81-…` (original photograph) |
+| Prompt / path | **`fitting-room-model-b-sunburst-v5`** · `openai_model_b_sunburst_raw` · garment_input **`magic_look_plate`** |
+| Provider | exactly **one** images.edit · soft estimate **12¢** · usage-derived **7¢** (non-authoritative) · `no_automatic_paid_fallback=true` |
+| Stars | **charged_amount=10** · evidence **`debited`** · **999362→999352** |
+| My Looks | private look id = job id · `looks_eligible=true` · `social_published=false` · `designer_reward_eligible=false` |
+| Artifacts | `/opt/cursor/artifacts/p2-model-b-owner-validate.png` · FR golden compare `/opt/cursor/artifacts/p2-model-b-fr-golden-e0b44edf.png` · evidence JSON `/opt/cursor/artifacts/p2-model-b-one-edit-evidence.json` |
+
+### Safety flags (unchanged billing)
+
+Apple purch/credit **true** · Google purch/credit **false** · Google reconcile **on** · APPLY **true** · interval **300s** · costs magic=10 croquis=10 pdf=50 fabric=5 fitting_room=20 · no pricing changes · no native builds · no public Model B GA.
+
+### Remaining blockers
+
+1. PM / owner visual compare Try On `e495b6e3` vs FR golden `e0b44edf` — quality acceptance.
+2. Keep allowlist owner-only until broader rollout authorized.
+3. Public GA / FE surfacing later — not this tip.
+
+### Exact next action
+
+Owner reviews returned image vs Fitting Room golden. If accepted: decide whether to widen allowlist or keep owner-only. If rejected: keep flag/allowlist as-is; do not regenerate Magic plate without new authorize.
+
+---
 
 ## Stars fabric debit fix (2026-11-29 Asia/Jerusalem) — LIVE
 
