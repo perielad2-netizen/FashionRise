@@ -3,7 +3,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 12:05 Asia/Jerusalem — **P4 accounting blockers fixed in #577 — STOP for PM** · tip pending push · Try On **10** / FR **20** / Fabric **5** · migration **050** rehearsed offline · **NOT applied** on prod
+**Last updated:** 2026-11-29 12:05 Asia/Jerusalem — **P4 accounting blockers fixed in #577 — STOP for PM** · tip **`fea5c74e`** · Try On **10** / FR **20** / Fabric **5** · migration **050** rehearsed offline · **NOT applied** on prod
 
 
 ## P4 — Authoritative Stars Wallet Ledger (2026-11-29 Asia/Jerusalem) — STOP FOR PM
