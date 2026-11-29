@@ -9,8 +9,18 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 14:55 Asia/Jerusalem — **P5 CLOSED by owner** · tip **`432774e8`** · alembic **050** · KISS owner instruction applies
+**Last updated:** 2026-11-29 15:16 Asia/Jerusalem — **Following = one best look per designer** · tip pending deploy · alembic **050** · KISS
 
+
+## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem)
+
+Same rule as Friends circle: `sort=following` returns one quality-ranked look per followed designer (likes → rating → recency), not every look.
+
+### Exact next action
+
+Deploy BE/Web, hard-refresh Following — expect one card per followed designer.
+
+---
 
 ## P5 — Final Admin usability & alert corrections (2026-11-29 Asia/Jerusalem) — CLOSED
 
