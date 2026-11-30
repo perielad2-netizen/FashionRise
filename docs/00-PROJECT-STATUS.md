@@ -9,7 +9,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-30 09:12 Asia/Jerusalem — **P3 CLOSED** (7-day streak +10★ verified for perielad2 · balance 999202) · KISS
+**Last updated:** 2026-11-30 09:52 Asia/Jerusalem — **Rewards audit PASS** (streak/weekly/FR designer · 394★ / 22 payouts) · KISS
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
@@ -46,6 +46,64 @@ Decision: +3 workers ≈ **~480 MiB** conservative vs ~**4.4 GiB** available and
 Same SKIP LOCKED queue · same Stars debit-on-success / cancel paths · `AI_WORKER_ENABLED=false` on API · batch/poll defaults unchanged.
 
 Rollback: `bash deploy/enable_ai_worker_instances.sh 3`
+
+
+## Production rewards verification (2026-11-30 Asia/Jerusalem) — PASS
+
+Read-only audit of all `star_payouts` + post-ledger reward rows. **No code changes, simulated rewards, or wallet adjustments.**
+
+### PASS / FAIL by reward type
+
+| Type | Verdict | Evidence |
+| --- | --- | --- |
+| **Login streak (7→10★)** | **PASS** | Only `perielad2` has `reward_streak≥7` → exactly **1** payout (+10). Others at 0–6 → **0** payouts. No premature credits. |
+| **Weekly competition** | **PASS** | Every `competition_awards` row claimed matches payout user+amount. **0** payouts without award. **0** amount/user mismatches. Week **2026-11-22** has no `top_commenter`/`top_rater` row (no winner created — not an overpay). |
+| **Fitting Room designer try-on (+2★)** | **PASS** | **12** payouts × **2★** · each ties to a **completed** `fitting_room_try_on` job · payee ≠ actor (no self-tryon credits). |
+| **Duplicates / unexplained** | **PASS** | Unique `payout_key` / reward idempotency · **0** dupes · **0** orphan confirmations · ledger `txn_type=reward` only the streak (+10). Admin grants **0**. |
+| **Premature streak** | **PASS** | `perielad`/`yanivprbk` at `reward_streak=6` unpaid; ineligible users unpaid. |
+
+**Note:** Competition + FR designer payouts before ledger cutover (**2026-11-29 11:17Z** / migration **050**) have `star_payouts` rows but no `stars_wallet_transactions` reward lines — balances were absorbed into opening balances. Post-cutover streak credit is fully ledger-backed.
+
+### Rewards given (complete `star_payouts` inventory — **394★** / **22** rows)
+
+#### Login streak — **10★** (1)
+
+| When (UTC) | User | ★ | Key |
+| --- | --- | --- | --- |
+| 2026-11-30 04:37 | `perielad2@gmail.com` | 10 | `streak:…:2026-11-30:cycle1` |
+
+#### Weekly competition — **360★** (9 claimed)
+
+**Week 2026-11-15** (190★)
+
+| User | Category | ★ |
+| --- | --- | --- |
+| `perielad@gmail.com` | top_design | 50 |
+| `perielad2@gmail.com` | top_designer | 50 |
+| `yanivprbk@gmail.com` | community_champion | 50 |
+| `fashiontestuser@example.com` | top_supporter | 20 |
+| `fashionuser12@example.com` | top_commenter | 20 |
+
+**Week 2026-11-22** (170★)
+
+| User | Category | ★ |
+| --- | --- | --- |
+| `perielad2@gmail.com` | top_designer | 50 |
+| `perielad@gmail.com` | community_champion | 50 |
+| `yanivprbk@gmail.com` | top_design | 50 |
+| `fashionriseapp@gmail.com` | top_supporter | 20 |
+
+#### Fitting Room designer try-on — **24★** (12 × 2)
+
+| When (UTC) | Designer paid | Actor (try-on) |
+| --- | --- | --- |
+| 2026-11-20 | `yanivprbk@gmail.com` | `perielad2@gmail.com` |
+| 2026-11-21 ×8 | `perielad2@gmail.com` | `perielad@gmail.com` (7) / see jobs |
+| 2026-11-21 | `yanivprbk@gmail.com` | `perielad2@gmail.com` |
+| 2026-11-24 | `perielad2@gmail.com` | `yanivprbk@gmail.com` |
+| 2026-11-26 | `perielad@gmail.com` | `perielad2@gmail.com` |
+
+(Exact job ids in `star_payouts.payout_key` = `fitting_room_designer_tryon:<ai_job_id>`.)
 
 
 ## P3 — 7-day streak reward verification (2026-11-30 Asia/Jerusalem) — CLOSED
