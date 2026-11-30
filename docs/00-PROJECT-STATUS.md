@@ -9,7 +9,89 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 15:40 Asia/Jerusalem — **Native AAB 309 + IPA 210** from main **`7c095eae`** · no Play upload · ASC binary uploaded (not submitted) · alembic **050** · KISS
+**Last updated:** 2026-11-30 07:05 Asia/Jerusalem — **Capacity read-only** (500 concurrent Magic sizing) · tip still live separately · KISS
+
+
+## Capacity — VPS + Magic workers for 500 concurrent Magics (2026-11-30 Asia/Jerusalem)
+
+Read-only inspection only. **No code changes, deploys, or paid AI calls.**
+
+### Current VPS (`45.63.98.209` / `appserver`)
+
+| Resource | Observed |
+| --- | --- |
+| CPU | **2 vCPU** (1 core / 2 threads, AMD EPYC-Turin @ ~2.0 GHz) |
+| RAM | **7.7 GiB** total · ~**3.5 GiB** used · ~**4.2 GiB** available |
+| Swap | **8 GiB** file · **~2.6 GiB in use** (already under pressure) |
+| Disk | **112 GiB** root · **~51%** used (~55 GiB / 53 GiB free) |
+| FashionRise storage | `/var/lib/fashionrise/storage` ~**2.0 GiB** |
+| Load | ~**0.6** (quiet at inspect time) |
+| Co-tenants | Same box also runs PickWise, CureCompass, other apps + shared Postgres |
+
+### FashionRise process footprint (inspect)
+
+| Unit | State | Notes |
+| --- | --- | --- |
+| `fashionrise-api` | active | uvicorn **`--workers 2`** · ~**1.0 GiB** unit memory |
+| `fashionrise-ai-worker@{1,2,3}` | **3 active** | ~**130–160 MiB RSS each** · `python -m app.ai_worker` |
+| Orphan `fashionrise-ai-worker` (no `@`) | inactive | correct |
+| FashionRise RSS (API+workers, rough) | ~**2.8 GiB** | |
+
+### AI worker concurrency (configured)
+
+| Setting | Prod value | Meaning |
+| --- | --- | --- |
+| `AI_WORKER_ENABLED` | **`false`** on API | Correct — workers are standalone systemd units, not in-API loop |
+| Worker instances | **3** (`@1`…`@3`) | Each claims **one job at a time** via Postgres `SKIP LOCKED` |
+| `AI_WORKER_BATCH_SIZE` | **12** (default; unset in `.env`) | Max jobs **sequentially** per tick — **not** parallel in-process |
+| `AI_WORKER_POLL_INTERVAL_SECONDS` | **1.5** | Idle poll |
+| Effective Magic parallelism | **= 3** | One in-flight OpenAI/FASHN call per worker process |
+| `TECHPACK_AI_MAX_CONCURRENT_RUNS` | **2** | Techpack only |
+
+### Provider limits (app-configured)
+
+| Provider | App knobs | Notes |
+| --- | --- | --- |
+| OpenAI (Magic / most looks) | `OPENAI_IMAGE_MODEL=gpt-image-2.5-sunburst` · timeout **180s** · quality **high** | **No RPM/TPM/concurrency cap in app** — account/tier limits apply outside the repo |
+| FASHN | live try-on/Max flags on · soft budget **100000** credits | Magic path is OpenAI-primary; FASHN is try-on/Max |
+| Stars | Magic **10** · Fitting Room **10** · Try On Person **20** | Wallet gates demand, not throughput |
+
+### Observed Magic latency (last ~30d completed, e2e created→updated)
+
+| Job | Sample | p50 | Note |
+| --- | --- | --- | --- |
+| `sketch_polish` (Magic) | dozens | ~**38s** | Aligns with prior ~35–45s OpenAI wait |
+| Queue at inspect | **0** queued / **0** running | — | Idle |
+
+### Math for **500 simultaneous Magic submits** (all at t=0)
+
+Assume ~**40s** provider time per Magic; workers = in-flight slots:
+
+| Workers (parallel slots) | Waves to clear 500 | Last user waits ~ |
+| --- | --- | --- |
+| **3** (today) | ~167 | ~**110+ min** |
+| **12** | ~42 | ~**28 min** |
+| **64** | ~8 | ~**5–6 min** |
+| **125** | ~4 | ~**2.5–3 min** |
+| **250** | ~2 | ~**80–90s** |
+| **500** | 1 | ~**40s** (provider only) |
+
+Workers alone cannot beat **OpenAI image concurrency / RPM**. Raising workers without provider headroom → 429s and longer waits.
+
+### Recommendation (KISS)
+
+**Current 2 vCPU / 8 GB shared VPS + 3 workers cannot support 500 concurrent Magics with minimal waiting.** Swap is already ~2.6 GiB used; co-tenants share the box.
+
+1. **Product target:** aim for **P95 wait ≤ ~90s** on a 500-at-once spike (≈2 provider waves), not literal zero-queue for all 500 unless OpenAI tier + budget allow it.
+2. **Worker slots:** plan **~200–250** parallel `fashionrise-ai-worker@N` processes for that P95; **~500** only if OpenAI allows ~500 concurrent image edits and cost is accepted.
+3. **Server resources (workers dedicated, separate from API/UI):**
+   - Each worker today ~**150 MiB RSS** → **250 workers ≈ 37+ GiB RAM** for workers alone, plus OS, Pg connections, buffers.
+   - Practical shape: **dedicated worker fleet ~16 vCPU / 64 GB** (or **2× 8 vCPU / 32 GB**), private network to Postgres; keep API/FE on a separate API box (current or upgraded).
+   - API/DB box: at least **4–8 vCPU / 16–32 GB** once Magics spike (connection pooling / PgBouncer before hundreds of workers).
+4. **Do first (cheap):** confirm OpenAI image **concurrent request / RPM** headroom for the billing project; without that, hardware spend does not buy short queues.
+5. **Do not:** scale past ~3–4 workers on the current shared 8 GB box.
+
+See also `docs/deploy/AI-WORKER-PARALLEL-CAPACITY.md` (3-worker “A” / 8–12-worker “B” for smaller spikes).
 
 
 ## Native signed AAB + IPA from main (2026-11-29 Asia/Jerusalem) — DOWNLOADS READY
