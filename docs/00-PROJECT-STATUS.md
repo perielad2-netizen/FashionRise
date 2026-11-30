@@ -369,6 +369,24 @@ No code/billing/rendering changes. No native builds.
 
 ## Try On Person ↔ Fitting Room quality unify (2026-11-29 Asia/Jerusalem) — STOP FOR PM (accepted / later shipped)
 
+**Live (2026-11-29 Asia/Jerusalem):** App **`d243b33d`** (PR #589). Pricing parity — Magic **10★** · Fitting Room **10★** · Try On Person **20★** (Magic plate prep stars-exempt + Model B fit). Hard-refresh before testing.
+
+## LIVE — Native builds @ `d243b33d` (2026-11-29 Asia/Jerusalem)
+
+Owner-requested Codemagic rebuilds after Try On / Fitting Room pricing + pipeline ship (#589). **No Play upload.** iOS ASC upload for TestFlight processing only (no review submit).
+
+| Platform | Workflow | Build | Index | Stamp | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| iOS | `fashionrise-ios-app-store` | [6b0c989cc11d5a1874c9f53b](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989cc11d5a1874c9f53b) | **41** | **1.0.2 / CFBundleVersion 211** | [App.ipa](https://api.codemagic.io/artifacts/f9b9cc79-b139-41b4-a523-6346dc470511/c66f2458-10e8-4395-9b75-9c91a5763383/App.ipa) |
+| Android | `fashionrise-android-play-internal` | [6b0c989c7a6d54348883f208](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989c7a6d54348883f208) | **69** | **versionCode 312** / versionName **1.0** | [app-release.aab](https://api.codemagic.io/artifacts/4063b633-5a5a-4267-bb50-dc8803ef7ab3/7c6337bd-c794-466d-9ca7-686fb508d1fe/app-release.aab) · VPS `/var/www/fashionrise/artifacts/android/FashionRise-d243b33d-vc312.aab` |
+
+| Field | Value |
+| --- | --- |
+| Commit | **`d243b33d`** (`main` — Try On Magic→Model B @ 20★ · Fitting Room **10★**) |
+| Publish | iOS ASC upload OK · `submit_to_testflight=false` · `submit_to_app_store=false` · Android **artifact only** (no Play upload) |
+| Offsets | `IOS_BUILD_NUMBER_OFFSET=100` · `ANDROID_VERSION_CODE_OFFSET=200` |
+| FE tip | `/version.json` = **`d243b33d`** |
+
 Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
 
 ### 1. Confirmed root cause
@@ -3019,7 +3037,7 @@ Covers merged **#349 / #352 / #353 / #354** (+ docs #355). **Separate PM authori
 | Scope | **F1–F5** only (My Photo · Choose Clothing · AI Try-On · Build Outfit · Save/Share). No Wardrobe / Stylist / shopping / new billing. |
 | Merge | **#332** (`1b12f6ab`) F1–F5 + FASHN Max swimwear · **#333** (`751fe332`) Stars confirm + FE enable + clean Try on label — **both on `main`** |
 | Production FE tip | **`751fe332`** → `/var/www/fashionrise/releases/751fe332-fitting-room-enable-333` · public `/version.json` matches · prior tip `adf65fde-fitting-room-stars-confirm` |
-| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
+| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=10` · `AI_STARS_TRY_ON_PERSON_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
 | Stars | Flat **20** per successful try-on · Magic-style **`AiSpendConfirmDialog`** before enqueue · pink **Try on** / **Retry** labels have **no −20 text** · no charge on failure · no “−20 on success” generating copy |
 | FE flags | `isFittingRoomUiEnabled()` defaults **ON** when unset · `.env.native` + `.env.production.example` set `VITE_FITTING_ROOM_UI_ENABLED=true` |
 | BE flags (repo) | `FITTING_ROOM_*` remain fail-closed **OFF** in code defaults; **ON** only via VPS `.env` |
