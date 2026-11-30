@@ -9,7 +9,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-30 07:18 Asia/Jerusalem — **AI workers ×6 LIVE** · ops-only · KISS
+**Last updated:** 2026-11-30 07:40 Asia/Jerusalem — **Docs merge** (#588+#590+#591+#592) · AI workers **×6** LIVE · native **211/VC312** recorded · KISS
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
@@ -78,10 +78,10 @@ Read-only inspection only. **No code changes, deploys, or paid AI calls.**
 | Setting | Prod value | Meaning |
 | --- | --- | --- |
 | `AI_WORKER_ENABLED` | **`false`** on API | Correct — workers are standalone systemd units, not in-API loop |
-| Worker instances | **3** (`@1`…`@3`) | Each claims **one job at a time** via Postgres `SKIP LOCKED` |
+| Worker instances | **6** (`@1`…`@6`) | Each claims **one job at a time** via Postgres `SKIP LOCKED` |
 | `AI_WORKER_BATCH_SIZE` | **12** (default; unset in `.env`) | Max jobs **sequentially** per tick — **not** parallel in-process |
 | `AI_WORKER_POLL_INTERVAL_SECONDS` | **1.5** | Idle poll |
-| Effective Magic parallelism | **= 3** | One in-flight OpenAI/FASHN call per worker process |
+| Effective Magic parallelism | **= 6** (scaled 2026-11-30) | One in-flight OpenAI/FASHN call per worker process |
 | `TECHPACK_AI_MAX_CONCURRENT_RUNS` | **2** | Techpack only |
 
 ### Provider limits (app-configured)
