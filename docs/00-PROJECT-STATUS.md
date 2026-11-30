@@ -9,7 +9,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-30 07:40 Asia/Jerusalem — **Docs merge** (#588+#590+#591+#592) · AI workers **×6** LIVE · native **211/VC312** recorded · KISS
+**Last updated:** 2026-11-30 09:12 Asia/Jerusalem — **P3 CLOSED** (7-day streak +10★ verified for perielad2 · balance 999202) · KISS
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
@@ -46,6 +46,26 @@ Decision: +3 workers ≈ **~480 MiB** conservative vs ~**4.4 GiB** available and
 Same SKIP LOCKED queue · same Stars debit-on-success / cancel paths · `AI_WORKER_ENABLED=false` on API · batch/poll defaults unchanged.
 
 Rollback: `bash deploy/enable_ai_worker_instances.sh 3`
+
+
+## P3 — 7-day streak reward verification (2026-11-30 Asia/Jerusalem) — CLOSED
+
+Read-only prod verification for **`perielad2@gmail.com`** (`54880c4a-…` / `PeriShilat`). **No code changes, no manual rewards, no paid AI.**
+
+### Verdict: **PASS — P3 CLOSED**
+
+Displayed balance **999,202** matches ledger tip.
+
+| Check | Evidence |
+| --- | --- |
+| Streak state | `reward_streak=7` · `current_streak=15` · `last_reward_checkin_date=2026-11-30` · `last_checkin_date=2026-11-30` (UTC) |
+| Payout | `star_payouts` **1** row · key `streak:54880c4a-…:2026-11-30:cycle1` · **+10** · reason `login_streak` · `2026-11-30 04:37:35Z` |
+| Ledger credit | `stars_wallet_transactions` reward · **999192 → 999202** · `amount_signed=+10` · idempotency `reward:streak:…:cycle1` |
+| Confirmation | `reward_confirmations` title **7-Day Streak Completed** · `stars_wallet_credit=10` · `stars_settled_debt=0` · ack **07:08:26Z** |
+| Duplicate protection | `uq_star_payouts_key` · `uq_stars_wallet_transactions_idempotency_key` · counts for this key: payout **1** / ledger **1** / confirmation **1** |
+| Gates | `FASHIONRISE_STREAK_REWARDS_ENABLED=true` · start **2026-11-17** |
+
+Closes the #558 exact-next observation (“owner real streak credit on **2026-11-30 UTC**”).
 
 
 ## Capacity — VPS + Magic workers for 500 concurrent Magics (2026-11-30 Asia/Jerusalem)
@@ -481,7 +501,7 @@ No code/billing/rendering changes. No native builds.
 | Probes | unauth pending/streak **401** FastAPI · unknown rewards path **403** · OPTIONS CORS **200** |
 | Gates | Weekly ON / **2026-11-15** · Streak ON / **2026-11-17** · Apple purch/credit **true** · Google purch/credit **false** · reconcile APPLY **true** / **300** |
 | Native | **No** new AAB/IPA · Android VC **308** / iOS **1.0.2/206** Waiting for Review unchanged |
-| Exact next | Observe owner real streak credit on **2026-11-30 UTC** (no simulated check-ins) |
+| Exact next | **DONE** — owner streak **+10★** verified **2026-11-30 UTC** · **P3 CLOSED** |
 
 ---
 
@@ -1118,9 +1138,9 @@ Merge **#558** → alembic **049** → BE → nginx competitions allowlist apply
 
 ### Exact next action
 
-1. Land/merge #558 when CI green  
-2. Production: migration 049 + nginx confirmation routes + FE  
-3. Observe owner real streak credit on **2026-11-30 UTC** (no simulated check-ins)
+1. ✅ Land/merge #558  
+2. ✅ Production: migration 049 + nginx confirmation routes + FE  
+3. ✅ Observe owner real streak credit on **2026-11-30 UTC** — **P3 CLOSED** (see section above)
 
 ## LIVE — Reward integrity investigation (2026-11-29 Asia/Jerusalem) — PM REVIEW BEFORE ANY RECOVERY
 
