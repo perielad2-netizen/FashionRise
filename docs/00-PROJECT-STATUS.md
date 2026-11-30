@@ -9,8 +9,158 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 15:18 Asia/Jerusalem — **Following top-per-user LIVE** · tip **`2fe2582f`** · alembic **050** · KISS
+**Last updated:** 2026-11-30 07:40 Asia/Jerusalem — **Docs merge** (#588+#590+#591+#592) · AI workers **×6** LIVE · native **211/VC312** recorded · KISS
 
+
+## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
+
+Ops-only (`deploy/enable_ai_worker_instances.sh 6`). **No code / Stars / job-accounting changes. No paid test jobs.**
+
+### Pre-check (before)
+
+| Metric | Value |
+| --- | --- |
+| CPU / load | **2 vCPU** · load ~**0.3** |
+| RAM available | ~**4405 MiB** |
+| Swap | **8 GiB** · used ~**2615 MiB** · `si/so` ~**0** (not thrashing) |
+| Workers | **3** active · RSS ~**136 / 164 / 140 MiB** |
+| Postgres | `fashionrise_beta` clients **11** / `max_connections` **100** |
+| Co-tenants | PickWise, CureCompass, next-server, shared Postgres still present |
+
+Decision: +3 workers ≈ **~480 MiB** conservative vs ~**4.4 GiB** available and **≥1 GiB** reserve → **scale**.
+
+### Post-check (after)
+
+| Metric | Value |
+| --- | --- |
+| Workers | **`fashionrise-ai-worker@{1..6}` all active** · legacy unit inactive/disabled |
+| Worker RSS | **6 × ~123–128 MiB** · sum ~**744 MiB** (fresh start leaner than prior long-lived @1–3) |
+| RAM available | ~**4160–4260 MiB** |
+| Swap | used ~**2330 MiB** (slightly **down**) · `si/so` still ~**0** |
+| Load | ~**0.5** |
+| Postgres clients | still **11** / **100** (lazy connect on tick; headroom OK) |
+| API | `/ready` **ok** · uvicorn×2 unchanged |
+
+### Behavior preserved
+
+Same SKIP LOCKED queue · same Stars debit-on-success / cancel paths · `AI_WORKER_ENABLED=false` on API · batch/poll defaults unchanged.
+
+Rollback: `bash deploy/enable_ai_worker_instances.sh 3`
+
+
+## Capacity — VPS + Magic workers for 500 concurrent Magics (2026-11-30 Asia/Jerusalem)
+
+Read-only inspection only. **No code changes, deploys, or paid AI calls.**
+
+### Current VPS (`45.63.98.209` / `appserver`)
+
+| Resource | Observed |
+| --- | --- |
+| CPU | **2 vCPU** (1 core / 2 threads, AMD EPYC-Turin @ ~2.0 GHz) |
+| RAM | **7.7 GiB** total · ~**3.5 GiB** used · ~**4.2 GiB** available |
+| Swap | **8 GiB** file · **~2.6 GiB in use** (already under pressure) |
+| Disk | **112 GiB** root · **~51%** used (~55 GiB / 53 GiB free) |
+| FashionRise storage | `/var/lib/fashionrise/storage` ~**2.0 GiB** |
+| Load | ~**0.6** (quiet at inspect time) |
+| Co-tenants | Same box also runs PickWise, CureCompass, other apps + shared Postgres |
+
+### FashionRise process footprint (inspect)
+
+| Unit | State | Notes |
+| --- | --- | --- |
+| `fashionrise-api` | active | uvicorn **`--workers 2`** · ~**1.0 GiB** unit memory |
+| `fashionrise-ai-worker@{1,2,3}` | **3 active** | ~**130–160 MiB RSS each** · `python -m app.ai_worker` |
+| Orphan `fashionrise-ai-worker` (no `@`) | inactive | correct |
+| FashionRise RSS (API+workers, rough) | ~**2.8 GiB** | |
+
+### AI worker concurrency (configured)
+
+| Setting | Prod value | Meaning |
+| --- | --- | --- |
+| `AI_WORKER_ENABLED` | **`false`** on API | Correct — workers are standalone systemd units, not in-API loop |
+| Worker instances | **6** (`@1`…`@6`) | Each claims **one job at a time** via Postgres `SKIP LOCKED` |
+| `AI_WORKER_BATCH_SIZE` | **12** (default; unset in `.env`) | Max jobs **sequentially** per tick — **not** parallel in-process |
+| `AI_WORKER_POLL_INTERVAL_SECONDS` | **1.5** | Idle poll |
+| Effective Magic parallelism | **= 6** (scaled 2026-11-30) | One in-flight OpenAI/FASHN call per worker process |
+| `TECHPACK_AI_MAX_CONCURRENT_RUNS` | **2** | Techpack only |
+
+### Provider limits (app-configured)
+
+| Provider | App knobs | Notes |
+| --- | --- | --- |
+| OpenAI (Magic / most looks) | `OPENAI_IMAGE_MODEL=gpt-image-2.5-sunburst` · timeout **180s** · quality **high** | **No RPM/TPM/concurrency cap in app** — account/tier limits apply outside the repo |
+| FASHN | live try-on/Max flags on · soft budget **100000** credits | Magic path is OpenAI-primary; FASHN is try-on/Max |
+| Stars | Magic **10** · Fitting Room **10** · Try On Person **20** | Wallet gates demand, not throughput |
+
+### Observed Magic latency (last ~30d completed, e2e created→updated)
+
+| Job | Sample | p50 | Note |
+| --- | --- | --- | --- |
+| `sketch_polish` (Magic) | dozens | ~**38s** | Aligns with prior ~35–45s OpenAI wait |
+| Queue at inspect | **0** queued / **0** running | — | Idle |
+
+### Math for **500 simultaneous Magic submits** (all at t=0)
+
+Assume ~**40s** provider time per Magic; workers = in-flight slots:
+
+| Workers (parallel slots) | Waves to clear 500 | Last user waits ~ |
+| --- | --- | --- |
+| **3** (today) | ~167 | ~**110+ min** |
+| **12** | ~42 | ~**28 min** |
+| **64** | ~8 | ~**5–6 min** |
+| **125** | ~4 | ~**2.5–3 min** |
+| **250** | ~2 | ~**80–90s** |
+| **500** | 1 | ~**40s** (provider only) |
+
+Workers alone cannot beat **OpenAI image concurrency / RPM**. Raising workers without provider headroom → 429s and longer waits.
+
+### Recommendation (KISS)
+
+**Current 2 vCPU / 8 GB shared VPS + 3 workers cannot support 500 concurrent Magics with minimal waiting.** Swap is already ~2.6 GiB used; co-tenants share the box.
+
+1. **Product target:** aim for **P95 wait ≤ ~90s** on a 500-at-once spike (≈2 provider waves), not literal zero-queue for all 500 unless OpenAI tier + budget allow it.
+2. **Worker slots:** plan **~200–250** parallel `fashionrise-ai-worker@N` processes for that P95; **~500** only if OpenAI allows ~500 concurrent image edits and cost is accepted.
+3. **Server resources (workers dedicated, separate from API/UI):**
+   - Each worker today ~**150 MiB RSS** → **250 workers ≈ 37+ GiB RAM** for workers alone, plus OS, Pg connections, buffers.
+   - Practical shape: **dedicated worker fleet ~16 vCPU / 64 GB** (or **2× 8 vCPU / 32 GB**), private network to Postgres; keep API/FE on a separate API box (current or upgraded).
+   - API/DB box: at least **4–8 vCPU / 16–32 GB** once Magics spike (connection pooling / PgBouncer before hundreds of workers).
+4. **Do first (cheap):** confirm OpenAI image **concurrent request / RPM** headroom for the billing project; without that, hardware spend does not buy short queues.
+5. **Do not:** scale past ~3–4 workers on the current shared 8 GB box.
+
+See also `docs/deploy/AI-WORKER-PARALLEL-CAPACITY.md` (3-worker “A” / 8–12-worker “B” for smaller spikes).
+
+
+## Native signed AAB + IPA from main (2026-11-29 Asia/Jerusalem) — DOWNLOADS READY
+
+KISS build-only from latest **main** **`7c095eae`** (`docs: Following top-per-user live at 2fe2582f (#587)`). Production web/BE **not** redeployed. Billing flags / IAP / Play / App Store **submissions** not modified. No extra product work.
+
+| Item | Value |
+| --- | --- |
+| Source | `main` **`7c095eaee54b16aa61896feaf6f1da704b1775c7`** |
+| Packaged FE | `version.json` sha **`7c095eae`** |
+| Android | signed Play AAB · **versionCode 309** · versionName **1.0** · package `app.fashionrise.studio` |
+| iOS | signed IPA · marketing **1.0.2** · **CFBundleVersion 210** · bundle `app.fashionrise.studio` |
+| Codemagic Android | workflow `fashionrise-android-play-internal` · build **[6b0c28b04f77fb08b70a00b0](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c28b04f77fb08b70a00b0)** · index **68** · finished 15:32 Asia/Jerusalem |
+| Codemagic iOS | workflow `fashionrise-ios-app-store` · build **[6b0c28b0565e3fc01f6ac3d4](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c28b0565e3fc01f6ac3d4)** · index **40** · finished 15:36 Asia/Jerusalem |
+| **AAB download** | [FashionRise-7c095eae-vc309.aab](https://fashionrise.app/native-artifacts/android/FashionRise-7c095eae-vc309.aab) (21 997 224 bytes · `application/octet-stream`) |
+| **IPA download** | [FashionRise-7c095eae-ios-1.0.2-b210.ipa](https://fashionrise.app/native-artifacts/ios/FashionRise-7c095eae-ios-1.0.2-b210.ipa) (24 054 277 bytes · `application/octet-stream`) |
+| VPS paths | `/var/www/fashionrise/artifacts/android/FashionRise-7c095eae-vc309.aab` · `/var/www/fashionrise/artifacts/ios/FashionRise-7c095eae-ios-1.0.2-b210.ipa` |
+| Nginx | `location /native-artifacts/` → alias those dirs (prod, before `location /assets/`) |
+
+### Store actions
+
+| Action | Result |
+| --- | --- |
+| Google Play upload | **Not done** (workflow publishes Codemagic artifacts only) |
+| App Store / TestFlight **submit** | **Not done** (`submit_to_testflight=false` · `submit_to_app_store=false`) |
+| Existing Play / ASC submissions | **Not modified** (1.0.2 / CFBundle **206** Waiting for Review left as-is) |
+| ASC IPA upload | **Did happen** — Codemagic yaml `app-store-connect publish` ran; altool **UPLOAD SUCCEEDED** (delivery UUID `e4a3a0b3-c1e0-4c73-9624-c32a746d7142`). New processing binary **210** on train **1.0.2**. Warning 90725 (iOS 26.5 SDK). **Not** attached to the live review submission. |
+
+### Exact next action
+
+**STOP for owner.** Sideload/internal-install from the two public links above. Do **not** attach 210 to App Review or upload 309 to Play unless the owner asks.
+
+---
 
 ## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem) — LIVE
 
@@ -336,6 +486,24 @@ No code/billing/rendering changes. No native builds.
 ---
 
 ## Try On Person ↔ Fitting Room quality unify (2026-11-29 Asia/Jerusalem) — STOP FOR PM (accepted / later shipped)
+
+**Live (2026-11-29 Asia/Jerusalem):** App **`d243b33d`** (PR #589). Pricing parity — Magic **10★** · Fitting Room **10★** · Try On Person **20★** (Magic plate prep stars-exempt + Model B fit). Hard-refresh before testing.
+
+## LIVE — Native builds @ `d243b33d` (2026-11-29 Asia/Jerusalem)
+
+Owner-requested Codemagic rebuilds after Try On / Fitting Room pricing + pipeline ship (#589). **No Play upload.** iOS ASC upload for TestFlight processing only (no review submit).
+
+| Platform | Workflow | Build | Index | Stamp | Artifact |
+| --- | --- | --- | --- | --- | --- |
+| iOS | `fashionrise-ios-app-store` | [6b0c989cc11d5a1874c9f53b](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989cc11d5a1874c9f53b) | **41** | **1.0.2 / CFBundleVersion 211** | [App.ipa](https://api.codemagic.io/artifacts/f9b9cc79-b139-41b4-a523-6346dc470511/c66f2458-10e8-4395-9b75-9c91a5763383/App.ipa) |
+| Android | `fashionrise-android-play-internal` | [6b0c989c7a6d54348883f208](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b0c989c7a6d54348883f208) | **69** | **versionCode 312** / versionName **1.0** | [app-release.aab](https://api.codemagic.io/artifacts/4063b633-5a5a-4267-bb50-dc8803ef7ab3/7c6337bd-c794-466d-9ca7-686fb508d1fe/app-release.aab) · VPS `/var/www/fashionrise/artifacts/android/FashionRise-d243b33d-vc312.aab` |
+
+| Field | Value |
+| --- | --- |
+| Commit | **`d243b33d`** (`main` — Try On Magic→Model B @ 20★ · Fitting Room **10★**) |
+| Publish | iOS ASC upload OK · `submit_to_testflight=false` · `submit_to_app_store=false` · Android **artifact only** (no Play upload) |
+| Offsets | `IOS_BUILD_NUMBER_OFFSET=100` · `ANDROID_VERSION_CODE_OFFSET=200` |
+| FE tip | `/version.json` = **`d243b33d`** |
 
 Read-only investigation of owner quality incident (~**04:05** Asia/Jerusalem / **02:05** UTC). **No paid provider validation, no production rendering changes, no price changes, no wallet mutations.** Coordinate with Stars wallet integrity audit; do not interrupt #558 / Apple review / Android Alpha. No native builds.
 
@@ -2987,7 +3155,7 @@ Covers merged **#349 / #352 / #353 / #354** (+ docs #355). **Separate PM authori
 | Scope | **F1–F5** only (My Photo · Choose Clothing · AI Try-On · Build Outfit · Save/Share). No Wardrobe / Stylist / shopping / new billing. |
 | Merge | **#332** (`1b12f6ab`) F1–F5 + FASHN Max swimwear · **#333** (`751fe332`) Stars confirm + FE enable + clean Try on label — **both on `main`** |
 | Production FE tip | **`751fe332`** → `/var/www/fashionrise/releases/751fe332-fitting-room-enable-333` · public `/version.json` matches · prior tip `adf65fde-fitting-room-stars-confirm` |
-| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
+| Production BE | `FITTING_ROOM_ENABLED=true` · `FITTING_ROOM_LIVE_HTTP=true` · `AI_STARS_FITTING_ROOM_COST=10` · `AI_STARS_TRY_ON_PERSON_COST=20` · FASHN Max live (owner allowlist) · Nginx allowlist **`/api/v1/ai/fitting-room/*`** |
 | Stars | Flat **20** per successful try-on · Magic-style **`AiSpendConfirmDialog`** before enqueue · pink **Try on** / **Retry** labels have **no −20 text** · no charge on failure · no “−20 on success” generating copy |
 | FE flags | `isFittingRoomUiEnabled()` defaults **ON** when unset · `.env.native` + `.env.production.example` set `VITE_FITTING_ROOM_UI_ENABLED=true` |
 | BE flags (repo) | `FITTING_ROOM_*` remain fail-closed **OFF** in code defaults; **ON** only via VPS `.env` |
