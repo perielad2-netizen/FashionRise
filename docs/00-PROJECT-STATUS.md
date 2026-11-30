@@ -9,7 +9,43 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-29 15:18 Asia/Jerusalem — **Following top-per-user LIVE** · tip **`2fe2582f`** · alembic **050** · KISS
+**Last updated:** 2026-11-30 07:18 Asia/Jerusalem — **AI workers ×6 LIVE** · ops-only · KISS
+
+
+## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
+
+Ops-only (`deploy/enable_ai_worker_instances.sh 6`). **No code / Stars / job-accounting changes. No paid test jobs.**
+
+### Pre-check (before)
+
+| Metric | Value |
+| --- | --- |
+| CPU / load | **2 vCPU** · load ~**0.3** |
+| RAM available | ~**4405 MiB** |
+| Swap | **8 GiB** · used ~**2615 MiB** · `si/so` ~**0** (not thrashing) |
+| Workers | **3** active · RSS ~**136 / 164 / 140 MiB** |
+| Postgres | `fashionrise_beta` clients **11** / `max_connections` **100** |
+| Co-tenants | PickWise, CureCompass, next-server, shared Postgres still present |
+
+Decision: +3 workers ≈ **~480 MiB** conservative vs ~**4.4 GiB** available and **≥1 GiB** reserve → **scale**.
+
+### Post-check (after)
+
+| Metric | Value |
+| --- | --- |
+| Workers | **`fashionrise-ai-worker@{1..6}` all active** · legacy unit inactive/disabled |
+| Worker RSS | **6 × ~123–128 MiB** · sum ~**744 MiB** (fresh start leaner than prior long-lived @1–3) |
+| RAM available | ~**4160–4260 MiB** |
+| Swap | used ~**2330 MiB** (slightly **down**) · `si/so` still ~**0** |
+| Load | ~**0.5** |
+| Postgres clients | still **11** / **100** (lazy connect on tick; headroom OK) |
+| API | `/ready` **ok** · uvicorn×2 unchanged |
+
+### Behavior preserved
+
+Same SKIP LOCKED queue · same Stars debit-on-success / cancel paths · `AI_WORKER_ENABLED=false` on API · batch/poll defaults unchanged.
+
+Rollback: `bash deploy/enable_ai_worker_instances.sh 3`
 
 
 ## Following feed — one best look per designer (2026-11-29 Asia/Jerusalem) — LIVE
