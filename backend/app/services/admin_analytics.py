@@ -1271,6 +1271,11 @@ def list_customers(
     stmt = select(User)
     count_stmt = select(func.count()).select_from(User)
 
+    # Disabled accounts (bounce / typo / manually deactivated) stay out of the
+    # Customers roster — they remain reachable via detail by id if needed.
+    stmt = stmt.where(User.is_active.is_(True))
+    count_stmt = count_stmt.where(User.is_active.is_(True))
+
     class_filters = _parse_classification_filters(classification)
     if class_filters:
         filt = _classification_filter(class_filters)
