@@ -743,6 +743,28 @@ def test_customers_multi_classification_checkbox_filter(
     assert body["classifications"] == ["QA_AUTOMATION", "INTERNAL_TESTER"]
 
 
+def test_customers_list_hides_inactive_accounts(client: TestClient, db_session: Session):
+    """Bounce / typo accounts deactivated with is_active=false leave the roster."""
+    admin = _user(db_session, username="yanivprbk")
+    live = _user(db_session, username="live_hili", classification="CUSTOMER")
+    dead = _user(
+        db_session,
+        username="typo_hili",
+        classification="DEMO_ACCOUNT",
+        is_active=False,
+    )
+    r = client.get(
+        "/api/v1/admin/customers?audience=all&q=hili&sort=username_asc",
+        headers=_auth(admin),
+    )
+    assert r.status_code == 200
+    body = r.json()
+    ids = {item["id"] for item in body["items"]}
+    assert str(live.id) in ids
+    assert str(dead.id) not in ids
+    assert all(item["is_active"] is True for item in body["items"])
+
+
 def test_metric_dictionary(client: TestClient, db_session: Session):
     admin = _user(db_session, username="yanivprbk")
     r = client.get("/api/v1/admin/metrics/dictionary", headers=_auth(admin))

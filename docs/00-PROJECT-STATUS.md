@@ -9,7 +9,20 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-11-30 09:52 Asia/Jerusalem — **Rewards audit PASS** (streak/weekly/FR designer · 394★ / 22 payouts) · KISS
+**Last updated:** 2026-12-05 18:30 Asia/Jerusalem — Admin Customers hides disabled accounts; typo bounce deactivated · KISS
+
+
+## LIVE — Admin Customers: hide inactive + typo bounce (2026-12-05 Asia/Jerusalem)
+
+**Signal:** Owner bounce (Gmail `550 5.1.1` NoSuchUser) for `komei.hili@gmail.com` (`@Hili_komemi13`, DEMO, 10★). Real account `komemi.hili@gmail.com` (`@Hili13`, CUSTOMER, 160★) kept.
+
+**What FashionRise can / cannot know**
+- **Cannot** auto-detect “Gmail address does not exist” without SMTP bounce ingestion or an external verify API.
+- **Can** deactivate bad accounts (`is_active=false`) and keep them off the admin Customers roster.
+
+**Done**
+- Prod: `komei.hili@gmail.com` → `is_active=false` (no gallery / jobs; starter 10★ only).
+- Code: `list_customers` excludes `is_active=false` (count + items).
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
