@@ -9,20 +9,22 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-05 18:30 Asia/Jerusalem — Admin Customers hides disabled accounts; typo bounce deactivated · KISS
+**Last updated:** 2026-12-05 18:50 Asia/Jerusalem — Admin Customers: 44 bounce/test accounts deactivated · KISS
 
 
-## LIVE — Admin Customers: hide inactive + typo bounce (2026-12-05 Asia/Jerusalem)
+## LIVE — Admin Customers: hide inactive + bounce cleanup (2026-12-05 Asia/Jerusalem)
 
-**Signal:** Owner bounce (Gmail `550 5.1.1` NoSuchUser) for `komei.hili@gmail.com` (`@Hili_komemi13`, DEMO, 10★). Real account `komemi.hili@gmail.com` (`@Hili13`, CUSTOMER, 160★) kept.
+**Signal:** Owner bounce screenshots — `@example.com` Null MX, `@testmail.com` timeout, Gmail `550 NoSuchUser` (`komei.hili@gmail.com`, `solankijainis4@gmail.com`), soft-fail QA `@fashionrise.com`.
 
 **What FashionRise can / cannot know**
-- **Cannot** auto-detect “Gmail address does not exist” without SMTP bounce ingestion or an external verify API.
-- **Can** deactivate bad accounts (`is_active=false`) and keep them off the admin Customers roster.
+- **Cannot** auto-detect “mailbox dead” without SMTP bounce ingestion or an external verify API.
+- **Can** deactivate known-fake domains / bounce-proven accounts (`is_active=false`) and keep them off the admin Customers roster.
 
 **Done**
-- Prod: `komei.hili@gmail.com` → `is_active=false` (no gallery / jobs; starter 10★ only).
-- Code: `list_customers` excludes `is_active=false` (count + items).
+- Code: `list_customers` excludes `is_active=false` (live on API @ `9d7860c8`).
+- Prod deactivate **44** non-admin accounts: `@example.com` / `@testmail.com` / `@test.com` / `@fashiontest.com` / QA `@fashionrise.com`+`@fashionrise.app` + `solankijainis4@gmail.com` (+ prior `komei.hili@gmail.com`).
+- Active users **87 → 43**. Admin list total **43**; no fake domains leaked.
+- Kept: real customers (e.g. `komemi.hili@gmail.com`) and `fashionriseapp@gmail.com` demo.
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
