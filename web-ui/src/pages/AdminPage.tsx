@@ -13,6 +13,7 @@ import {
   fetchAdminStarsGrantsOverview,
   fetchClassificationDryRun,
   fetchMetricDictionary,
+  deleteAdminCustomer,
   patchAdminClassification,
   readPendingStarsGrant,
   type AccountClassification,
@@ -305,6 +306,37 @@ function AdminShell() {
       setError(msg)
     } finally {
       setClassSaving(false)
+    }
+  }
+
+  async function deleteCustomer(c: {
+    id: string
+    username: string
+    email: string
+    is_admin?: boolean
+    classification?: string
+  }) {
+    if (c.is_admin || c.classification === 'OWNER') {
+      setError('Admin / owner accounts cannot be deleted from this list.')
+      return
+    }
+    if (user?.id && c.id === user.id) {
+      setError('Cannot delete your own admin account.')
+      return
+    }
+    const ok = window.confirm(
+      `Delete @${c.username} (${c.email})?\n\nThey will leave the Customers list. This disables the account (sessions signed out).`,
+    )
+    if (!ok) return
+    setError(null)
+    try {
+      await deleteAdminCustomer(c.id)
+      if (selectedCustomer?.id === c.id) setSelectedCustomer(null)
+      setCustomers((prev) => prev.filter((row) => row.id !== c.id))
+      setCustomerTotal((t) => Math.max(0, t - 1))
+      void load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed')
     }
   }
 
@@ -1278,19 +1310,34 @@ function AdminShell() {
                       <span>{c.is_active ? 'Enabled' : 'Disabled'}</span>
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    className={styles.grantBtn}
-                    disabled={c.ai_stars_unlimited}
-                    title={
-                      c.ai_stars_unlimited
-                        ? 'Unlimited wallets cannot receive manual grants'
-                        : `Grant Stars to @${c.username}`
-                    }
-                    onClick={() => void openGrantFor(c.id)}
-                  >
-                    + Grant Stars
-                  </button>
+                  <div className={styles.customerActions}>
+                    <button
+                      type="button"
+                      className={styles.grantBtn}
+                      disabled={c.ai_stars_unlimited}
+                      title={
+                        c.ai_stars_unlimited
+                          ? 'Unlimited wallets cannot receive manual grants'
+                          : `Grant Stars to @${c.username}`
+                      }
+                      onClick={() => void openGrantFor(c.id)}
+                    >
+                      + Grant Stars
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.deleteBtn}
+                      disabled={Boolean(c.is_admin) || c.classification === 'OWNER'}
+                      title={
+                        c.is_admin || c.classification === 'OWNER'
+                          ? 'Admin / owner accounts cannot be deleted here'
+                          : `Delete @${c.username}`
+                      }
+                      onClick={() => void deleteCustomer(c)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </div>
               ))}
               {customers.length === 0 ? (
@@ -1589,6 +1636,22 @@ function AdminShell() {
                 onClick={() => void openGrantFor(selectedCustomer.id)}
               >
                 + Grant Stars
+              </button>
+              <button
+                type="button"
+                className={styles.deleteBtnWide}
+                disabled={
+                  Boolean(selectedCustomer.is_admin) ||
+                  selectedCustomer.classification === 'OWNER'
+                }
+                title={
+                  selectedCustomer.is_admin || selectedCustomer.classification === 'OWNER'
+                    ? 'Admin / owner accounts cannot be deleted here'
+                    : `Delete @${selectedCustomer.username}`
+                }
+                onClick={() => void deleteCustomer(selectedCustomer)}
+              >
+                Delete user
               </button>
               <div className={styles.classConfirmBox}>
                 <p className={styles.kpiHint}>

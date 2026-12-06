@@ -902,12 +902,18 @@ th {
   width: 100%;
 }
 
+.customerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 .grantBtn,
-.grantBtnWide {
+.grantBtnWide,
+.deleteBtn,
+.deleteBtnWide {
   appearance: none;
-  border: 1px solid #b7e0c8;
-  background: #e8f6ee;
-  color: #1b7a4a;
   border-radius: 999px;
   padding: 10px 14px;
   font: inherit;
@@ -917,13 +923,30 @@ th {
   justify-self: start;
 }
 
+.grantBtn,
+.grantBtnWide {
+  border: 1px solid #b7e0c8;
+  background: #e8f6ee;
+  color: #1b7a4a;
+}
+
+.deleteBtn,
+.deleteBtnWide {
+  border: 1px solid #e8b4b4;
+  background: #faf0f0;
+  color: #8a2f2f;
+}
+
 .grantBtn:disabled,
-.grantBtnWide:disabled {
+.grantBtnWide:disabled,
+.deleteBtn:disabled,
+.deleteBtnWide:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.grantBtnWide {
+.grantBtnWide,
+.deleteBtnWide {
   width: 100%;
   justify-self: stretch;
 }

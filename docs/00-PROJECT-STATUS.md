@@ -9,7 +9,14 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-05 18:50 Asia/Jerusalem — Admin Customers: 44 bounce/test accounts deactivated · KISS
+**Last updated:** 2026-12-06 07:15 Asia/Jerusalem — Admin Customers: Delete user button (soft-delete) · KISS
+
+
+## LIVE — Admin Customers: Delete user + bounce cleanup (2026-12-05/06 Asia/Jerusalem)
+
+**UI:** Customers list + detail drawer → **Delete** / **Delete user** (confirm). Soft-deletes (`is_active=false`), revokes sessions, leaves roster. Blocks self / admin / OWNER.
+
+**API:** `DELETE /api/v1/admin/customers/{user_id}`
 
 
 ## LIVE — Admin Customers: hide inactive + bounce cleanup (2026-12-05 Asia/Jerusalem)

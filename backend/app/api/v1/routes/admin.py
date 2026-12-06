@@ -198,6 +198,25 @@ def admin_set_classification(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@router.delete("/customers/{user_id}")
+def admin_delete_customer(
+    user_id: uuid.UUID,
+    admin: AdminUser,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Soft-delete a customer (``is_active=false``). Leaves Admin Customers roster."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    try:
+        result = admin_analytics.deactivate_customer(db, target=target, actor=admin)
+        db.commit()
+        return result
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/classification/dry-run")
 def admin_classification_dry_run(
     _admin: AdminUser,
