@@ -9,7 +9,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-06 07:15 Asia/Jerusalem — Admin Customers: Delete user button (soft-delete) · KISS
+**Last updated:** 2026-12-06 11:25 Asia/Jerusalem — Admin Customers delete + docs redaction (no account identifiers) · KISS
 
 
 ## LIVE — Admin Customers: Delete user + bounce cleanup (2026-12-05/06 Asia/Jerusalem)
@@ -18,20 +18,11 @@
 
 **API:** `DELETE /api/v1/admin/customers/{user_id}`
 
-
-## LIVE — Admin Customers: hide inactive + bounce cleanup (2026-12-05 Asia/Jerusalem)
-
-**Signal:** Owner bounce screenshots — `@example.com` Null MX, `@testmail.com` timeout, Gmail `550 NoSuchUser` (`komei.hili@gmail.com`, `solankijainis4@gmail.com`), soft-fail QA `@fashionrise.com`.
-
-**What FashionRise can / cannot know**
-- **Cannot** auto-detect “mailbox dead” without SMTP bounce ingestion or an external verify API.
-- **Can** deactivate known-fake domains / bounce-proven accounts (`is_active=false`) and keep them off the admin Customers roster.
-
-**Done**
-- Code: `list_customers` excludes `is_active=false` (live on API @ `9d7860c8`).
-- Prod deactivate **44** non-admin accounts: `@example.com` / `@testmail.com` / `@test.com` / `@fashiontest.com` / QA `@fashionrise.com`+`@fashionrise.app` + `solankijainis4@gmail.com` (+ prior `komei.hili@gmail.com`).
-- Active users **87 → 43**. Admin list total **43**; no fake domains leaked.
-- Kept: real customers (e.g. `komemi.hili@gmail.com`) and `fashionriseapp@gmail.com` demo.
+**Bounce / test cleanup (ops, no identifiers)**
+- Owner bounce screenshots (Null MX / timeout / Gmail `550 NoSuchUser`) against known-fake domains and QA placeholders — FashionRise cannot auto-detect dead mailboxes without bounce ingestion.
+- Soft-deactivated **44** non-admin bounce/QA accounts by domain/class rules; later **18** remaining `QA_AUTOMATION` accounts.
+- Active users **87 → 43** after first pass; **43 → 25** after QA pass. Admin Customers list excludes `is_active=false`.
+- Real customer and product-demo accounts kept.
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
@@ -72,65 +63,40 @@ Rollback: `bash deploy/enable_ai_worker_instances.sh 3`
 
 ## Production rewards verification (2026-11-30 Asia/Jerusalem) — PASS
 
-Read-only audit of all `star_payouts` + post-ledger reward rows. **No code changes, simulated rewards, or wallet adjustments.**
+Read-only audit of all `star_payouts` + post-ledger reward rows. **No code changes, simulated rewards, or wallet adjustments.** Account identifiers redacted; aggregates retained.
 
 ### PASS / FAIL by reward type
 
 | Type | Verdict | Evidence |
 | --- | --- | --- |
-| **Login streak (7→10★)** | **PASS** | Only `perielad2` has `reward_streak≥7` → exactly **1** payout (+10). Others at 0–6 → **0** payouts. No premature credits. |
-| **Weekly competition** | **PASS** | Every `competition_awards` row claimed matches payout user+amount. **0** payouts without award. **0** amount/user mismatches. Week **2026-11-22** has no `top_commenter`/`top_rater` row (no winner created — not an overpay). |
+| **Login streak (7→10★)** | **PASS** | Exactly **1** account with `reward_streak≥7` → **1** payout (+10). All others at 0–6 → **0** payouts. No premature credits. |
+| **Weekly competition** | **PASS** | Every `competition_awards` row claimed matches payout amount. **0** payouts without award. **0** amount mismatches. Week **2026-11-22** has no `top_commenter`/`top_rater` row (no winner created — not an overpay). |
 | **Fitting Room designer try-on (+2★)** | **PASS** | **12** payouts × **2★** · each ties to a **completed** `fitting_room_try_on` job · payee ≠ actor (no self-tryon credits). |
 | **Duplicates / unexplained** | **PASS** | Unique `payout_key` / reward idempotency · **0** dupes · **0** orphan confirmations · ledger `txn_type=reward` only the streak (+10). Admin grants **0**. |
-| **Premature streak** | **PASS** | `perielad`/`yanivprbk` at `reward_streak=6` unpaid; ineligible users unpaid. |
+| **Premature streak** | **PASS** | **2** accounts at `reward_streak=6` unpaid; ineligible users unpaid. |
 
 **Note:** Competition + FR designer payouts before ledger cutover (**2026-11-29 11:17Z** / migration **050**) have `star_payouts` rows but no `stars_wallet_transactions` reward lines — balances were absorbed into opening balances. Post-cutover streak credit is fully ledger-backed.
 
-### Rewards given (complete `star_payouts` inventory — **394★** / **22** rows)
+### Rewards given (aggregate inventory — **394★** / **22** rows)
 
 #### Login streak — **10★** (1)
 
-| When (UTC) | User | ★ | Key |
-| --- | --- | --- | --- |
-| 2026-11-30 04:37 | `perielad2@gmail.com` | 10 | `streak:…:2026-11-30:cycle1` |
+- **1** payout of **+10★** on **2026-11-30** (key pattern `streak:…:2026-11-30:cycle1`).
 
 #### Weekly competition — **360★** (9 claimed)
 
-**Week 2026-11-15** (190★)
+**Week 2026-11-15** — **190★** / **5** awards: top_design 50 · top_designer 50 · community_champion 50 · top_supporter 20 · top_commenter 20.
 
-| User | Category | ★ |
-| --- | --- | --- |
-| `perielad@gmail.com` | top_design | 50 |
-| `perielad2@gmail.com` | top_designer | 50 |
-| `yanivprbk@gmail.com` | community_champion | 50 |
-| `fashiontestuser@example.com` | top_supporter | 20 |
-| `fashionuser12@example.com` | top_commenter | 20 |
-
-**Week 2026-11-22** (170★)
-
-| User | Category | ★ |
-| --- | --- | --- |
-| `perielad2@gmail.com` | top_designer | 50 |
-| `perielad@gmail.com` | community_champion | 50 |
-| `yanivprbk@gmail.com` | top_design | 50 |
-| `fashionriseapp@gmail.com` | top_supporter | 20 |
+**Week 2026-11-22** — **170★** / **4** awards: top_designer 50 · community_champion 50 · top_design 50 · top_supporter 20.
 
 #### Fitting Room designer try-on — **24★** (12 × 2)
 
-| When (UTC) | Designer paid | Actor (try-on) |
-| --- | --- | --- |
-| 2026-11-20 | `yanivprbk@gmail.com` | `perielad2@gmail.com` |
-| 2026-11-21 ×8 | `perielad2@gmail.com` | `perielad@gmail.com` (7) / see jobs |
-| 2026-11-21 | `yanivprbk@gmail.com` | `perielad2@gmail.com` |
-| 2026-11-24 | `perielad2@gmail.com` | `yanivprbk@gmail.com` |
-| 2026-11-26 | `perielad@gmail.com` | `perielad2@gmail.com` |
-
-(Exact job ids in `star_payouts.payout_key` = `fitting_room_designer_tryon:<ai_job_id>`.)
+- **12** payouts across **2026-11-20…26**; each payee ≠ actor; keys `fitting_room_designer_tryon:<ai_job_id>`.
 
 
 ## P3 — 7-day streak reward verification (2026-11-30 Asia/Jerusalem) — CLOSED
 
-Read-only prod verification for **`perielad2@gmail.com`** (`54880c4a-…` / `PeriShilat`). **No code changes, no manual rewards, no paid AI.**
+Read-only prod verification for one eligible streak account (identifiers omitted here). **No code changes, no manual rewards, no paid AI.**
 
 ### Verdict: **PASS — P3 CLOSED**
 

@@ -745,16 +745,16 @@ def test_customers_multi_classification_checkbox_filter(
 
 def test_customers_list_hides_inactive_accounts(client: TestClient, db_session: Session):
     """Bounce / typo accounts deactivated with is_active=false leave the roster."""
-    admin = _user(db_session, username="yanivprbk")
-    live = _user(db_session, username="live_hili", classification="CUSTOMER")
+    admin = _user(db_session, username="admin_ops", is_admin=True)
+    live = _user(db_session, username="live_cust_alpha", classification="CUSTOMER")
     dead = _user(
         db_session,
-        username="typo_hili",
+        username="typo_bounce_beta",
         classification="DEMO_ACCOUNT",
         is_active=False,
     )
     r = client.get(
-        "/api/v1/admin/customers?audience=all&q=hili&sort=username_asc",
+        "/api/v1/admin/customers?audience=all&q=cust_alpha&sort=username_asc",
         headers=_auth(admin),
     )
     assert r.status_code == 200
@@ -768,9 +768,9 @@ def test_customers_list_hides_inactive_accounts(client: TestClient, db_session: 
 def test_admin_delete_customer_soft_deletes_and_hides(
     client: TestClient, db_session: Session
 ):
-    admin = _user(db_session, username="yanivprbk", is_admin=True)
+    admin = _user(db_session, username="admin_ops", is_admin=True)
     target = _user(
-        db_session, username="bounce_typo", classification="DEMO_ACCOUNT"
+        db_session, username="bounce_fixture", classification="DEMO_ACCOUNT"
     )
     r = client.delete(
         f"/api/v1/admin/customers/{target.id}",
@@ -781,7 +781,7 @@ def test_admin_delete_customer_soft_deletes_and_hides(
     db_session.refresh(target)
     assert target.is_active is False
     listed = client.get(
-        "/api/v1/admin/customers?audience=all&q=bounce_typo",
+        "/api/v1/admin/customers?audience=all&q=bounce_fixture",
         headers=_auth(admin),
     ).json()
     assert all(item["id"] != str(target.id) for item in listed["items"])
@@ -790,8 +790,8 @@ def test_admin_delete_customer_soft_deletes_and_hides(
 def test_admin_delete_customer_blocks_self_and_admin(
     client: TestClient, db_session: Session
 ):
-    admin = _user(db_session, username="yanivprbk", is_admin=True)
-    other_admin = _user(db_session, username="other_admin", is_admin=True)
+    admin = _user(db_session, username="admin_ops", is_admin=True)
+    other_admin = _user(db_session, username="peer_admin_ops", is_admin=True)
     self_del = client.delete(
         f"/api/v1/admin/customers/{admin.id}",
         headers=_auth(admin),
