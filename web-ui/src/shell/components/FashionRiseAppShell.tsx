@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Menu, X } from 'lucide-react'
+import { AndroidRootExitConfirm } from '@/shell/components/AndroidRootExitConfirm'
 import { GlobalHeader } from '@/shell/components/GlobalHeader'
 import { GlobalNavigation, type NavDestination } from '@/shell/components/GlobalNavigation'
 import { RewardPopupHost } from '@/shell/components/RewardPopupHost'
@@ -112,6 +113,7 @@ export function FashionRiseAppShell({
         <div className={`${styles.main} ${immersive ? styles.mainImmersive : ''}`}>{children}</div>
       </div>
       <RewardPopupHost />
+      <AndroidRootExitConfirm />
     </div>
   )
 }

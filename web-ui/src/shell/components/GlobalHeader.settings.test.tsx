@@ -59,6 +59,21 @@ describe('GlobalHeader settings gear (V2-0006)', () => {
     expect(panel).toHaveTextContent('About FashionRise')
     expect(panel).toHaveTextContent('Privacy Policy')
     expect(panel).toHaveTextContent('Contact us')
+    expect(panel).toHaveTextContent('Rate this app')
+    expect(panel).toHaveTextContent('Share this app')
     expect(screen.queryByRole('heading', { name: 'About FashionRise' })).not.toBeInTheDocument()
   })
+
+  it('confirms before signing out', () => {
+    const onLogout = vi.fn()
+    render(<GlobalHeader username="peri" onLogout={onLogout} />)
+    fireEvent.click(screen.getByTestId('global-account-menu'))
+    fireEvent.click(screen.getByTestId('menu-sign-out'))
+    expect(onLogout).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Sign out?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(onLogout).toHaveBeenCalledTimes(1)
+  })
 })
+
+

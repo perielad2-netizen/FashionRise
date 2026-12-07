@@ -11,6 +11,8 @@ import {
   X,
 } from 'lucide-react'
 import { UI_ASSETS } from '@/assets/uiAssets'
+import { ConfirmDialog } from '@/components/studio/ConfirmDialog'
+import { storeListingUrlForPlatform } from '@/config/mobileStoreLinks'
 import { CONTACT_EMAIL, openContactMail } from '@/lib/contact'
 import { useAiStarsWallet } from '@/hooks/useAiStarsWallet'
 import {
@@ -23,6 +25,7 @@ import {
   isNativeAndroidShell,
   isNativeIosStarsShop,
 } from '@/services/native/iap'
+import { isNativeShell, nativePlatform } from '@/services/native/platform'
 import {
   getMyProfile,
   profileAvatarSrc,
@@ -72,6 +75,7 @@ export function GlobalHeader({
 
   const [panel, setPanel] = useState<Panel>(null)
   const [shopOpen, setShopOpen] = useState(false)
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const [subject, setSubject] = useState('')
   const [message, setMessage] = useState('')
   const [replyEmail, setReplyEmail] = useState('')
@@ -79,6 +83,7 @@ export function GlobalHeader({
   const [deleteConfirm, setDeleteConfirm] = useState('')
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  const [shareHint, setShareHint] = useState<string | null>(null)
   const subjectId = useId()
   const messageId = useId()
   const replyId = useId()
@@ -178,6 +183,7 @@ export function GlobalHeader({
     if (deleteBusy) return
     setPanel(null)
     setSentHint(null)
+    setShareHint(null)
     setDeleteError(null)
   }
 
@@ -185,6 +191,59 @@ export function GlobalHeader({
     setMenuOpen(false)
     setPanel(null)
     setShopOpen(true)
+  }
+
+  function requestLogoutConfirm() {
+    setMenuOpen(false)
+    setLogoutConfirmOpen(true)
+  }
+
+  async function rateThisApp() {
+    const url = storeListingUrlForPlatform(nativePlatform())
+    try {
+      if (isNativeShell()) {
+        const { Browser } = await import('@capacitor/browser')
+        await Browser.open({ url, toolbarColor: '#090F1F' })
+        return
+      }
+    } catch {
+      /* fall through */
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  async function shareThisApp() {
+    const url = storeListingUrlForPlatform(nativePlatform())
+    const text = `Check out FashionRise\n${url}`
+    setShareHint(null)
+    try {
+      if (isNativeShell()) {
+        const { Share } = await import('@capacitor/share')
+        await Share.share({
+          title: 'FashionRise',
+          text,
+          dialogTitle: 'Share FashionRise',
+        })
+        return
+      }
+    } catch {
+      /* fall through */
+    }
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: 'FashionRise', text })
+        return
+      }
+    } catch {
+      /* cancelled or unsupported */
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setShareHint('App link copied.')
+    } catch {
+      setShareHint('Could not share — copy the store link manually.')
+    }
   }
 
   function onSubmitContact(event: FormEvent) {
@@ -348,10 +407,8 @@ export function GlobalHeader({
                 type="button"
                 role="menuitem"
                 className={styles.menuItem}
-                onClick={() => {
-                  setMenuOpen(false)
-                  onLogout()
-                }}
+                data-testid="menu-sign-out"
+                onClick={requestLogoutConfirm}
               >
                 <LogOut size={14} />
                 Sign out
@@ -377,6 +434,7 @@ export function GlobalHeader({
           onClick={() => {
             setMenuOpen(false)
             setSentHint(null)
+            setShareHint(null)
             setPanel('settings')
           }}
         >
@@ -424,6 +482,31 @@ export function GlobalHeader({
               <button type="button" className={styles.settingsItem} onClick={openContact}>
                 Contact us
               </button>
+              <button
+                type="button"
+                className={styles.settingsItem}
+                data-testid="settings-rate-app"
+                onClick={() => {
+                  void rateThisApp()
+                }}
+              >
+                Rate this app
+              </button>
+              <button
+                type="button"
+                className={styles.settingsItem}
+                data-testid="settings-share-app"
+                onClick={() => {
+                  void shareThisApp()
+                }}
+              >
+                Share this app
+              </button>
+              {shareHint ? (
+                <p className={styles.aboutBody} role="status" data-testid="settings-share-hint">
+                  {shareHint}
+                </p>
+              ) : null}
               <button
                 type="button"
                 className={styles.settingsItem}
@@ -735,6 +818,30 @@ export function GlobalHeader({
           void reload()
         }}
       />
+
+      {logoutConfirmOpen ? (
+        <ConfirmDialog
+          title="Sign out?"
+          onEscape={() => setLogoutConfirmOpen(false)}
+          actions={[
+            {
+              label: 'Cancel',
+              variant: 'ghost',
+              onClick: () => setLogoutConfirmOpen(false),
+            },
+            {
+              label: 'Sign out',
+              variant: 'primary',
+              onClick: () => {
+                setLogoutConfirmOpen(false)
+                onLogout()
+              },
+            },
+          ]}
+        >
+          <p>You will need to sign in again to use Studio on this device.</p>
+        </ConfirmDialog>
+      ) : null}
     </header>
   )
 }

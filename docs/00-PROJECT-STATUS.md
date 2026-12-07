@@ -9,23 +9,23 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-07 21:20 Asia/Jerusalem — Android Testers Community six findings vs `main` (docs only) · KISS
+**Last updated:** 2026-12-07 21:30 Asia/Jerusalem — Android tester feedback fixes (#2–#5) implementing · AAB ≥313 pending · KISS
 
 
-## REVIEW — Android Testers Community feedback vs `main` (2026-12-07 Asia/Jerusalem)
+## LIVE — Android Testers Community feedback fixes (2026-12-07 Asia/Jerusalem)
 
-Sources: Testers Community **Feedback Report** + **Production Access Questionnaire** (six findings only). Code review against current `main`. **No implementation in this pass.**
+Sources: Testers Community **Feedback Report** + **Production Access Questionnaire** (six findings only). Docs triage merged **#597**. Product fixes on branch `cursor/android-tester-feedback-fixes-77c6` (this ship).
 
-| # | Finding | Status on `main` | Brief recommended fix |
+| # | Finding | Status | Notes |
 | --- | --- | --- | --- |
-| 1 | Android status bar overlap (top chrome) | **Resolved in code** | Keep: Capacitor StatusBar overlay + `html.fr-native-android` `--fr-status-top-floor` (32px) + shell `padding-top: var(--fr-safe-top)`. Re-verify on current Internal AAB after #529 removed broken `EdgeToEdge.enable` double-inset. |
-| 2 | Privacy Policy shows **Sign in** when already authenticated | **Open** | In `PrivacyPolicyPage`, use auth state: hide Sign in (or show Studio / account) when `isAuthenticated`. |
-| 3 | **Save design** → **Try again** after title validation | **Open** | In `SaveDesignDialog`, keep primary label **Save design**; leave validation text in the existing error alert only. |
-| 4 | Exit + logout confirmation | **Open** | Android Back root: confirm before `minimizeApp` (optional). Sign out in `GlobalHeader`: ConfirmDialog (Sign out / Cancel) before `onLogout()`. |
-| 5 | Rate + Share app options | **Open** | Settings: **Rate this app** → Play listing; **Share this app** → native share of Play URL (`app.fashionrise.studio`). |
-| 6 | Play Store description too short | **Open (ops)** | Expand Play Console short/full description (keywords, bullets, audience). Not in-repo listing copy today — Console edit only. |
+| 1 | Android status bar overlap | **Resolved** (verified) | StatusBar `overlay:true` · `html.fr-native-android` `--fr-status-top-floor: 32px` · shell `padding: var(--fr-safe-top)` · no `EdgeToEdge.enable` in `MainActivity` · locked by `androidStatusBarSafeTop.test.ts` |
+| 2 | Privacy Policy **Sign in** when authenticated | **Fixed** | `PrivacyPolicyPage` hides Sign in when `isAuthenticated` |
+| 3 | **Save design** → **Try again** on title validation | **Fixed** | Primary stays **Save design** / **Saving…**; error stays in alert |
+| 4 | Exit + logout confirmation | **Fixed** | Sign out → ConfirmDialog; Android root Back → Leave/Stay before `minimizeApp` |
+| 5 | Rate + Share app | **Fixed** | Settings: Rate / Share use platform store URL (Play package / App Store) |
+| 6 | Play Store description | **Open (ops)** | Play Console short/full description only — no in-repo listing copy |
 
-Production questionnaire answers that assume these changes are done should stay **future tense** until #2–#6 ship.
+**Deploy / AAB:** FE-only (no BE). Signed Play AAB `versionCode` **≥313** · **no Play upload** — links filled after Codemagic finish.
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
