@@ -9,23 +9,31 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-07 21:30 Asia/Jerusalem — Android tester feedback fixes (#2–#5) implementing · AAB ≥313 pending · KISS
+**Last updated:** 2026-12-07 21:45 Asia/Jerusalem — Android tester feedback #2–#5 live · AAB VC **313** · no Play upload · KISS
 
 
 ## LIVE — Android Testers Community feedback fixes (2026-12-07 Asia/Jerusalem)
 
-Sources: Testers Community **Feedback Report** + **Production Access Questionnaire** (six findings only). Docs triage merged **#597**. Product fixes on branch `cursor/android-tester-feedback-fixes-77c6` (this ship).
+Sources: Testers Community **Feedback Report** + **Production Access Questionnaire** (six findings only). Docs triage **#597** · fixes **#598** merged · FE deployed · Internal AAB built. **No Play upload.**
 
 | # | Finding | Status | Notes |
 | --- | --- | --- | --- |
-| 1 | Android status bar overlap | **Resolved** (verified) | StatusBar `overlay:true` · `html.fr-native-android` `--fr-status-top-floor: 32px` · shell `padding: var(--fr-safe-top)` · no `EdgeToEdge.enable` in `MainActivity` · locked by `androidStatusBarSafeTop.test.ts` |
-| 2 | Privacy Policy **Sign in** when authenticated | **Fixed** | `PrivacyPolicyPage` hides Sign in when `isAuthenticated` |
-| 3 | **Save design** → **Try again** on title validation | **Fixed** | Primary stays **Save design** / **Saving…**; error stays in alert |
-| 4 | Exit + logout confirmation | **Fixed** | Sign out → ConfirmDialog; Android root Back → Leave/Stay before `minimizeApp` |
-| 5 | Rate + Share app | **Fixed** | Settings: Rate / Share use platform store URL (Play package / App Store) |
-| 6 | Play Store description | **Open (ops)** | Play Console short/full description only — no in-repo listing copy |
+| 1 | Android status bar overlap | **Resolved** (verified) | StatusBar `overlay:true` · `html.fr-native-android` `--fr-status-top-floor: 32px` · shell `padding: var(--fr-safe-top)` · no `EdgeToEdge.enable` · `androidStatusBarSafeTop.test.ts` |
+| 2 | Privacy Policy **Sign in** when authenticated | **Fixed · live** | Hide Sign in when `isAuthenticated` |
+| 3 | **Save design** → **Try again** on title validation | **Fixed · live** | Primary stays **Save design** / **Saving…** |
+| 4 | Exit + logout confirmation | **Fixed · live** | Sign out ConfirmDialog · Android root Back Leave/Stay before `minimizeApp` |
+| 5 | Rate + Share app | **Fixed · live** | Settings Rate / Share → platform store URL |
+| 6 | Play Store description | **Open (ops)** | Play Console short/full description only |
 
-**Deploy / AAB:** FE-only (no BE). Signed Play AAB `versionCode` **≥313** · **no Play upload** — links filled after Codemagic finish.
+| Item | Value |
+| --- | --- |
+| Tip | **`661b10aa`** (#598) |
+| FE | `/var/www/fashionrise/releases/661b10aa-android-tester-feedback` · `/version.json`=`661b10aa` |
+| Rollback FE | `ln -sfn /var/www/fashionrise/releases/17bc49d2-admin-delete-user /var/www/fashionrise/current && nginx -t && systemctl reload nginx` |
+| Codemagic | `fashionrise-android-play-internal` · build **[6b170a36294832dbb95193b9](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b170a36294832dbb95193b9)** · index **70** · **finished** |
+| AAB | **versionCode 313** / versionName **1.0** · commit **`661b10aa`** |
+| Download | [FashionRise-661b10aa-vc313.aab](https://fashionrise.app/native-artifacts/android/FashionRise-661b10aa-vc313.aab) · Codemagic [app-release.aab](https://api.codemagic.io/artifacts/3384b28b-d43f-474d-a28e-e47ed17b3d38/7e9a0c02-f42e-4ad2-aa70-cce0434d633e/app-release.aab) · VPS `/var/www/fashionrise/artifacts/android/FashionRise-661b10aa-vc313.aab` |
+| Play | **Not uploaded** |
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)
