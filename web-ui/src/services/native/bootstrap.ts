@@ -16,6 +16,7 @@ import {
   installNativePushInteractionListeners,
   syncNativePushAfterAuth,
 } from './nativePush'
+import { requestAndroidRootExitConfirm } from './androidRootExit'
 import { isNativeShell, nativePlatform } from './platform'
 
 /** Soften native chrome once the SPA mounts. Safe no-op on web. */
@@ -63,8 +64,11 @@ export async function bootstrapNativeShell(): Promise<void> {
     }
     // Never App.exitApp() here — finishing MainActivity mid permission callback
     // caused "FashionRise keeps stopping" on the next Camera tap.
-    void App.minimizeApp().catch(() => {
-      /* ignore */
+    // Confirm before backgrounding when the shell has registered a listener.
+    requestAndroidRootExitConfirm(() => {
+      void App.minimizeApp().catch(() => {
+        /* ignore */
+      })
     })
   })
 

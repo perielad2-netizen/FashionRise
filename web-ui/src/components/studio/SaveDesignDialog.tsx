@@ -106,7 +106,7 @@ export function SaveDesignDialog({
             Cancel
           </button>
           <button type="submit" className={styles.primary} disabled={saving}>
-            {saving ? 'Saving…' : error ? 'Try again' : 'Save design'}
+            {saving ? 'Saving…' : 'Save design'}
           </button>
         </div>
       </form>
