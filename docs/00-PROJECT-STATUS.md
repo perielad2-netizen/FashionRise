@@ -9,12 +9,14 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-07 22:15 Asia/Jerusalem — Admin Customers Delete user restored to `main` (#596) · KISS
+**Last updated:** 2026-12-07 22:20 Asia/Jerusalem — Admin Customers Delete user live again (#596) · KISS
 
 
 ## LIVE — Admin Customers: Delete user restored (#596) (2026-12-07 Asia/Jerusalem)
 
 Cause: Delete shipped on branch tip `17bc49d2` earlier, but **#596 stayed unmerged**. Redeploying tester-feedback tip `661b10aa` from `main` dropped the Delete button from live Admin.
+
+**Merged + deployed:** tip **`aa037e97`** · BE `/opt/fashionrise/src` · FE `/var/www/fashionrise/releases/aa037e97-admin-delete-user` · `/version.json`=`aa037e97` · API health/ready **200**. Hard-refresh Admin → Customers to see **Delete**.
 
 **UI:** Customers list + detail drawer → **Delete** / **Delete user** (confirm). Soft-deletes (`is_active=false`), revokes sessions, leaves roster. Blocks self / admin / OWNER.
 
@@ -23,6 +25,8 @@ Cause: Delete shipped on branch tip `17bc49d2` earlier, but **#596 stayed unmerg
 **Bounce / test cleanup (ops, no identifiers)**
 - Soft-deactivated bounce/QA accounts by domain/class rules; Admin list excludes `is_active=false`.
 - Real customer and product-demo accounts kept.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/661b10aa-android-tester-feedback /var/www/fashionrise/current && nginx -t && systemctl reload nginx`
 
 
 ## LIVE — Android Testers Community feedback fixes (2026-12-07 Asia/Jerusalem)
