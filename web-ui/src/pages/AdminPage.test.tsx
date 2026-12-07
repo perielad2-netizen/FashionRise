@@ -17,6 +17,7 @@ const lookupStarsIntegrityUser = vi.fn()
 const fetchMetricDictionary = vi.fn()
 const fetchClassificationDryRun = vi.fn()
 const patchAdminClassification = vi.fn()
+const deleteAdminCustomer = vi.fn()
 
 vi.mock('@/services/adminApi', () => ({
   fetchAdminOverview: (...args: unknown[]) => fetchAdminOverview(...args),
@@ -33,6 +34,9 @@ vi.mock('@/services/adminApi', () => ({
   fetchMetricDictionary: (...args: unknown[]) => fetchMetricDictionary(...args),
   fetchClassificationDryRun: (...args: unknown[]) => fetchClassificationDryRun(...args),
   patchAdminClassification: (...args: unknown[]) => patchAdminClassification(...args),
+  deleteAdminCustomer: (...args: unknown[]) => deleteAdminCustomer(...args),
+  readPendingStarsGrant: () => null,
+  applyStarsGrantToCustomerDetail: (prev: unknown) => prev,
 }))
 
 vi.mock('@/services/native/platform', () => ({
@@ -209,6 +213,7 @@ describe('AdminPage', () => {
     fetchMetricDictionary.mockReset()
     fetchClassificationDryRun.mockReset()
     patchAdminClassification.mockReset()
+    deleteAdminCustomer.mockReset()
 
     fetchAdminOverview.mockResolvedValue(overviewPayload())
     fetchAdminCustomers.mockResolvedValue({
@@ -603,5 +608,35 @@ describe('AdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Reports/i }))
     await waitFor(() => expect(fetchAdminReports).toHaveBeenCalled())
     expect(await screen.findByText(/No reports in this filter/i)).toBeInTheDocument()
+  })
+
+  it('deletes a customer from the list after confirm', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    deleteAdminCustomer.mockResolvedValue({
+      id: 'c1',
+      email: 'alice@example.com',
+      username: 'alice',
+      is_active: false,
+    })
+    render(
+      <MemoryRouter>
+        <AdminPage />
+      </MemoryRouter>,
+    )
+    await screen.findByRole('heading', { name: 'Overview' })
+    fireEvent.click(screen.getByRole('button', { name: /^Customers$/i }))
+    expect(await screen.findByText('@alice')).toBeInTheDocument()
+    // Reload after delete should not bring the soft-deleted account back.
+    fetchAdminCustomers.mockResolvedValue({
+      items: [],
+      total: 39,
+      limit: 25,
+      offset: 0,
+      has_more: false,
+    })
+    fireEvent.click(screen.getByRole('button', { name: /^Delete$/i }))
+    await waitFor(() => expect(deleteAdminCustomer).toHaveBeenCalledWith('c1'))
+    await waitFor(() => expect(screen.queryByText('@alice')).not.toBeInTheDocument())
+    confirmSpy.mockRestore()
   })
 })

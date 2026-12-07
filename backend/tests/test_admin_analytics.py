@@ -743,6 +743,67 @@ def test_customers_multi_classification_checkbox_filter(
     assert body["classifications"] == ["QA_AUTOMATION", "INTERNAL_TESTER"]
 
 
+def test_customers_list_hides_inactive_accounts(client: TestClient, db_session: Session):
+    """Bounce / typo accounts deactivated with is_active=false leave the roster."""
+    admin = _user(db_session, username="admin_ops", is_admin=True)
+    live = _user(db_session, username="live_cust_alpha", classification="CUSTOMER")
+    dead = _user(
+        db_session,
+        username="typo_bounce_beta",
+        classification="DEMO_ACCOUNT",
+        is_active=False,
+    )
+    r = client.get(
+        "/api/v1/admin/customers?audience=all&q=cust_alpha&sort=username_asc",
+        headers=_auth(admin),
+    )
+    assert r.status_code == 200
+    body = r.json()
+    ids = {item["id"] for item in body["items"]}
+    assert str(live.id) in ids
+    assert str(dead.id) not in ids
+    assert all(item["is_active"] is True for item in body["items"])
+
+
+def test_admin_delete_customer_soft_deletes_and_hides(
+    client: TestClient, db_session: Session
+):
+    admin = _user(db_session, username="admin_ops", is_admin=True)
+    target = _user(
+        db_session, username="bounce_fixture", classification="DEMO_ACCOUNT"
+    )
+    r = client.delete(
+        f"/api/v1/admin/customers/{target.id}",
+        headers=_auth(admin),
+    )
+    assert r.status_code == 200
+    assert r.json()["is_active"] is False
+    db_session.refresh(target)
+    assert target.is_active is False
+    listed = client.get(
+        "/api/v1/admin/customers?audience=all&q=bounce_fixture",
+        headers=_auth(admin),
+    ).json()
+    assert all(item["id"] != str(target.id) for item in listed["items"])
+
+
+def test_admin_delete_customer_blocks_self_and_admin(
+    client: TestClient, db_session: Session
+):
+    admin = _user(db_session, username="admin_ops", is_admin=True)
+    other_admin = _user(db_session, username="peer_admin_ops", is_admin=True)
+    self_del = client.delete(
+        f"/api/v1/admin/customers/{admin.id}",
+        headers=_auth(admin),
+    )
+    assert self_del.status_code == 400
+    peer = client.delete(
+        f"/api/v1/admin/customers/{other_admin.id}",
+        headers=_auth(admin),
+    )
+    assert peer.status_code == 400
+
+
 def test_metric_dictionary(client: TestClient, db_session: Session):
     admin = _user(db_session, username="yanivprbk")
     r = client.get("/api/v1/admin/metrics/dictionary", headers=_auth(admin))

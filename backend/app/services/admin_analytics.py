@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth.admin import ADMIN_USERNAMES, user_is_admin
@@ -1271,6 +1271,11 @@ def list_customers(
     stmt = select(User)
     count_stmt = select(func.count()).select_from(User)
 
+    # Disabled accounts (bounce / typo / manually deactivated) stay out of the
+    # Customers roster — they remain reachable via detail by id if needed.
+    stmt = stmt.where(User.is_active.is_(True))
+    count_stmt = count_stmt.where(User.is_active.is_(True))
+
     class_filters = _parse_classification_filters(classification)
     if class_filters:
         filt = _classification_filter(class_filters)
@@ -1587,6 +1592,60 @@ def set_classification(
 
 class ConflictClassificationError(ValueError):
     """Raised when optimistic concurrency check fails on classification."""
+
+
+def deactivate_customer(
+    db: Session,
+    *,
+    target: User,
+    actor: User,
+) -> dict[str, Any]:
+    """Soft-delete: set ``is_active=false`` and revoke refresh sessions.
+
+    Leaves the account out of ``list_customers`` (active-only filter) without
+    cascading hard-delete of gallery / wallet history. Used for bounce / typo
+    accounts from the Admin Customers UI.
+    """
+    if target.id == actor.id:
+        raise ValueError("Cannot delete your own admin account")
+    if bool(target.is_admin) or user_is_admin(target):
+        raise ValueError("Cannot delete an admin account")
+    if _classification_of(target) == "OWNER":
+        raise ValueError("Cannot delete an owner account")
+
+    locked = db.scalar(
+        select(User)
+        .where(User.id == target.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise ValueError("User not found")
+    if bool(locked.is_admin) or user_is_admin(locked):
+        raise ValueError("Cannot delete an admin account")
+    if _classification_of(locked) == "OWNER":
+        raise ValueError("Cannot delete an owner account")
+
+    already = not bool(locked.is_active)
+    locked.is_active = False
+
+    # Revoke sessions in the same transaction (do not call helpers that commit).
+    from app.models.refresh_token import RefreshToken
+
+    now = _utc_now()
+    db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == locked.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    db.flush()
+    return {
+        "id": str(locked.id),
+        "email": locked.email,
+        "username": locked.username,
+        "is_active": False,
+        "already_inactive": already,
+    }
 
 
 def classification_dry_run(db: Session, *, limit: int = 200) -> dict[str, Any]:

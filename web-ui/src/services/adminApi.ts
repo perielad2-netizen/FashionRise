@@ -498,6 +498,18 @@ export async function patchAdminClassification(
   })
 }
 
+export async function deleteAdminCustomer(id: string): Promise<{
+  id: string
+  email: string
+  username: string
+  is_active: boolean
+  already_inactive?: boolean
+}> {
+  return apiRequest(`/admin/customers/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
 export async function fetchMetricDictionary(): Promise<{ items: MetricDefinition[] }> {
   return apiRequest('/admin/metrics/dictionary')
 }
