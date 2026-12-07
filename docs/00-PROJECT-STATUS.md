@@ -9,20 +9,44 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-06 11:25 Asia/Jerusalem — Admin Customers delete + docs redaction (no account identifiers) · KISS
+**Last updated:** 2026-12-07 22:15 Asia/Jerusalem — Admin Customers Delete user restored to `main` (#596) · KISS
 
 
-## LIVE — Admin Customers: Delete user + bounce cleanup (2026-12-05/06 Asia/Jerusalem)
+## LIVE — Admin Customers: Delete user restored (#596) (2026-12-07 Asia/Jerusalem)
+
+Cause: Delete shipped on branch tip `17bc49d2` earlier, but **#596 stayed unmerged**. Redeploying tester-feedback tip `661b10aa` from `main` dropped the Delete button from live Admin.
 
 **UI:** Customers list + detail drawer → **Delete** / **Delete user** (confirm). Soft-deletes (`is_active=false`), revokes sessions, leaves roster. Blocks self / admin / OWNER.
 
 **API:** `DELETE /api/v1/admin/customers/{user_id}`
 
 **Bounce / test cleanup (ops, no identifiers)**
-- Owner bounce screenshots (Null MX / timeout / Gmail `550 NoSuchUser`) against known-fake domains and QA placeholders — FashionRise cannot auto-detect dead mailboxes without bounce ingestion.
-- Soft-deactivated **44** non-admin bounce/QA accounts by domain/class rules; later **18** remaining `QA_AUTOMATION` accounts.
-- Active users **87 → 43** after first pass; **43 → 25** after QA pass. Admin Customers list excludes `is_active=false`.
+- Soft-deactivated bounce/QA accounts by domain/class rules; Admin list excludes `is_active=false`.
 - Real customer and product-demo accounts kept.
+
+
+## LIVE — Android Testers Community feedback fixes (2026-12-07 Asia/Jerusalem)
+
+Sources: Testers Community **Feedback Report** + **Production Access Questionnaire** (six findings only). Docs triage **#597** · fixes **#598** merged · FE deployed · Internal AAB built. **No Play upload.**
+
+| # | Finding | Status | Notes |
+| --- | --- | --- | --- |
+| 1 | Android status bar overlap | **Resolved** (verified) | StatusBar `overlay:true` · `html.fr-native-android` `--fr-status-top-floor: 32px` · shell `padding: var(--fr-safe-top)` · no `EdgeToEdge.enable` · `androidStatusBarSafeTop.test.ts` |
+| 2 | Privacy Policy **Sign in** when authenticated | **Fixed · live** | Hide Sign in when `isAuthenticated` |
+| 3 | **Save design** → **Try again** on title validation | **Fixed · live** | Primary stays **Save design** / **Saving…** |
+| 4 | Exit + logout confirmation | **Fixed · live** | Sign out ConfirmDialog · Android root Back Leave/Stay before `minimizeApp` |
+| 5 | Rate + Share app | **Fixed · live** | Settings Rate / Share → platform store URL |
+| 6 | Play Store description | **Open (ops)** | Play Console short/full description only |
+
+| Item | Value |
+| --- | --- |
+| Tip | **`661b10aa`** (#598) |
+| FE | `/var/www/fashionrise/releases/661b10aa-android-tester-feedback` · `/version.json`=`661b10aa` |
+| Rollback FE | `ln -sfn /var/www/fashionrise/releases/17bc49d2-admin-delete-user /var/www/fashionrise/current && nginx -t && systemctl reload nginx` |
+| Codemagic | `fashionrise-android-play-internal` · build **[6b170a36294832dbb95193b9](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b170a36294832dbb95193b9)** · index **70** · **finished** |
+| AAB | **versionCode 313** / versionName **1.0** · commit **`661b10aa`** |
+| Download | [FashionRise-661b10aa-vc313.aab](https://fashionrise.app/native-artifacts/android/FashionRise-661b10aa-vc313.aab) · Codemagic [app-release.aab](https://api.codemagic.io/artifacts/3384b28b-d43f-474d-a28e-e47ed17b3d38/7e9a0c02-f42e-4ad2-aa70-cce0434d633e/app-release.aab) · VPS `/var/www/fashionrise/artifacts/android/FashionRise-661b10aa-vc313.aab` |
+| Play | **Not uploaded** |
 
 
 ## LIVE — AI workers 3 → 6 (2026-11-30 Asia/Jerusalem)

@@ -2,11 +2,14 @@ import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { UI_ASSETS } from '@/assets/uiAssets'
 import { CONTACT_EMAIL } from '@/lib/contact'
+import { useAuth } from '@/services/auth/AuthProvider'
 import styles from './PrivacyPolicyPage.module.css'
 
 const EFFECTIVE_DATE = 'November 8, 2026'
 
 export function PrivacyPolicyPage() {
+  const { isAuthenticated } = useAuth()
+
   useEffect(() => {
     const previous = document.title
     document.title = 'Privacy Policy · FashionRise'
@@ -25,9 +28,11 @@ export function PrivacyPolicyPage() {
               Fashion<span>Rise</span>
             </p>
           </Link>
-          <Link to="/login" className={styles.signIn}>
-            Sign in
-          </Link>
+          {isAuthenticated ? null : (
+            <Link to="/login" className={styles.signIn}>
+              Sign in
+            </Link>
+          )}
         </header>
 
         <h1 className={styles.title}>Privacy Policy</h1>
