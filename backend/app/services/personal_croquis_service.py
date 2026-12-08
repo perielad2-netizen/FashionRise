@@ -662,10 +662,13 @@ def list_owned_personal_croquis(db: Session, user: User) -> list[PersonalCroquis
 
 
 def list_personal_croquis(db: Session, user: User) -> list[PersonalCroquis]:
-    """Own models plus friend-shared models from design collaborations."""
-    from app.services import design_share_service
+    """My Models gallery — owner uploads only.
 
-    return design_share_service.list_accessible_croquis(db, user)
+    Friend design-share grants still unlock GET-by-id / assets / Try On for a
+    pinned shared underlay via ``get_accessible_croquis``. They must not appear
+    in this list, or recipients see models they never uploaded as “private.”
+    """
+    return list_owned_personal_croquis(db, user)
 
 
 def get_owned_croquis(

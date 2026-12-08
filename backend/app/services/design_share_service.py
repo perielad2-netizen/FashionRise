@@ -642,6 +642,7 @@ def get_accessible_fabric_asset(
 
 
 def list_accessible_croquis(db: Session, user: User) -> list[PersonalCroquis]:
+    """Owned + granted models (internal). My Models GET uses owned-only listing."""
     from app.services import personal_croquis_service as pcs
 
     owned = pcs.list_owned_personal_croquis(db, user)

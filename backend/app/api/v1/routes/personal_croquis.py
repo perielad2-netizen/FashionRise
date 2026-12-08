@@ -191,6 +191,7 @@ def list_croquis(
     user: CurrentUser,
     db: Session = Depends(get_db),
 ) -> list[PersonalCroquisRead]:
+    """List the caller's own My Models (not friend-shared grants)."""
     _ = request.url
     rows = pcs.list_personal_croquis(db, user)
     return [_croquis_read(db, user, row) for row in rows]
