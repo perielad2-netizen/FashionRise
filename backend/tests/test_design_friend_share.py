@@ -366,6 +366,7 @@ def test_share_grants_croquis_and_friend_can_try_on_person(client, db_session, m
         json=storage_body(),
     )
     assert storage.status_code == 200, storage.text
+    record_upload_rights(client, peri)
     up = client.post(
         f"{croquis_base}/photos",
         headers=_auth(peri),
@@ -425,6 +426,14 @@ def test_share_grants_croquis_and_friend_can_try_on_person(client, db_session, m
     assert snap.get("personalCroquisId") == croquis_id
     assert snap.get("personalCroquisVersion") == 1
 
+    # My Models gallery is owner-only; share grants must not pollute the list.
+    yaniv_list = client.get(croquis_base, headers=_auth(yaniv))
+    assert yaniv_list.status_code == 200, yaniv_list.text
+    assert croquis_id not in {row["id"] for row in yaniv_list.json()}
+    peri_list = client.get(croquis_base, headers=_auth(peri))
+    assert peri_list.status_code == 200, peri_list.text
+    assert croquis_id in {row["id"] for row in peri_list.json()}
+
     # Underlay path: friend can read croquis + version + asset after grant.
     got = client.get(f"{croquis_base}/{croquis_id}", headers=_auth(yaniv))
     assert got.status_code == 200, got.text
@@ -436,6 +445,19 @@ def test_share_grants_croquis_and_friend_can_try_on_person(client, db_session, m
     img = client.get(f"{croquis_base}/assets/{asset_id}/image", headers=_auth(yaniv))
     assert img.status_code == 200, img.text
     assert img.headers.get("content-type", "").startswith("image/")
+
+    # Friend needs the same gates as a direct Try On Person caller.
+    assert (
+        client.post(
+            f"{croquis_base}/attestations/adults",
+            headers=_auth(yaniv),
+            json=adults_body(),
+        ).status_code
+        == 200
+    )
+    # Try On Person costs more than the default starter balance.
+    yaniv_user.ai_stars = max(int(yaniv_user.ai_stars or 0), 40)
+    db_session.commit()
 
     garment = "data:image/png;base64," + base64.b64encode(
         _png_bytes((48, 64), (30, 90, 200, 200))
