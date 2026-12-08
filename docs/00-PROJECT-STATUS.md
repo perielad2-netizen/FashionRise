@@ -9,8 +9,18 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-07 22:20 Asia/Jerusalem — Admin Customers Delete user live again (#596) · KISS
+**Last updated:** 2026-12-08 04:56 Asia/Jerusalem — My Models owned-only (#601) live · KISS
 
+
+## LIVE — My Models owned-only list (#601) (2026-12-08 Asia/Jerusalem)
+
+**Issue:** My Models showed friend-shared croquis after design-share accept (not strangers). Prod: 3 users, up to 26 foreign models; 0 orphan grants.
+
+**Fix:** `GET /api/v1/personal-croquis` → owner uploads only. Grants still unlock by-id / assets / Try On for shared underlays.
+
+**Merged + deployed:** tip **`774b9dab`** · BE `/opt/fashionrise/src` · `fashionrise-api` + AI workers restarted · health/ready **200**.
+
+---
 
 ## LIVE — Admin Customers: Delete user restored (#596) (2026-12-07 Asia/Jerusalem)
 
