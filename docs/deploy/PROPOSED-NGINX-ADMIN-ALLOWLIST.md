@@ -13,6 +13,7 @@ Exact locations required by Admin 2.0 (beyond the original overview + reports):
 | GET | `/api/v1/admin/metrics/dictionary` | Metric definitions |
 | GET | `/api/v1/admin/customers` | Directory pagination |
 | GET | `/api/v1/admin/customers/{uuid}` | Customer 360 |
+| DELETE | `/api/v1/admin/customers/{uuid}` | Soft-delete customer (`is_active=false`) |
 | PATCH | `/api/v1/admin/customers/{uuid}/classification` | Audited classification |
 | GET | `/api/v1/admin/classification/dry-run` | Non-mutating suggestions |
 | GET | `/api/v1/admin/classification/options` | Enum list |
@@ -99,7 +100,8 @@ Exact locations required by Admin 2.0 (beyond the original overview + reports):
     # Customer detail + classification PATCH (UUID path).
     # Quote regexes that contain `{n}` quantifiers — unquoted `{` is parsed as an nginx block.
     location ~ "^/api/v1/admin/customers/[0-9a-fA-F-]{36}$" {
-        limit_except GET OPTIONS { deny all; }
+        # GET detail + DELETE soft-delete (Admin Customers).
+        limit_except GET DELETE OPTIONS { deny all; }
         proxy_pass http://127.0.0.1:8010;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
