@@ -9,8 +9,18 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-08 04:56 Asia/Jerusalem — My Models owned-only (#601) live · KISS
+**Last updated:** 2026-12-14 13:49 Asia/Jerusalem — Admin Delete nginx allowlist · KISS
 
+
+## LIVE — Admin Customers Delete unblocked (nginx) (2026-12-14 Asia/Jerusalem)
+
+**Cause:** Nginx allowlist for `/api/v1/admin/customers/{uuid}` was **GET-only**. Admin Delete → **403** HTML → FE generic “sketch unchanged” toast.
+
+**Fix:** `limit_except GET DELETE OPTIONS` on that regex location (prod nginx reloaded). Docs + assert updated. Softened generic 403 copy (no sketch wording).
+
+**Verify:** Confirm Delete on a bounce account; unauth DELETE → API **401** through allowlist (not nginx 403).
+
+---
 
 ## LIVE — My Models owned-only list (#601) (2026-12-08 Asia/Jerusalem)
 

@@ -257,7 +257,9 @@ function extractErrorMessage(parsed: unknown, status: number): string {
 function friendlyStatus(status: number): string {
   if (status === 401) return 'Your session expired. Please sign in again.'
   if (status === 403) {
-    return 'This action isn’t available right now. Your sketch is unchanged — please try again shortly.'
+    // Generic edge/API deny (e.g. nginx allowlist). Do not mention sketch — Admin and
+    // other non-Studio surfaces hit this path too.
+    return 'This action isn’t available right now. Please try again shortly.'
   }
   if (status === 409) return 'Draft was updated elsewhere. Resolve the conflict before saving again.'
   // Nginx bare HTML 413 — Fitting Room / croquis phone photos over the edge body limit.
