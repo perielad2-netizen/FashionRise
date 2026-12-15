@@ -162,6 +162,9 @@ type TopLimit = 10 | 20 | 50
 
 /** Browse sheets stay available for tests/deep links — not shown as feed filters. */
 const TOP_LIMIT_DEFAULT: TopLimit = 10
+/** First paint: tiny page so FashionRise is not a black screen waiting on a full batch. */
+const DISCOVER_BOOTSTRAP_SIZE = 3
+/** Subsequent Discover pages (scroll / quiet backfill after bootstrap). */
 const DISCOVER_PAGE_SIZE = 24
 
 /** Batch unique Discover impressions only after cards become meaningfully visible. */
@@ -226,6 +229,8 @@ export function RunwayScreen({
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [discoverHasMore, setDiscoverHasMore] = useState(true)
   const [discoverLoadingMore, setDiscoverLoadingMore] = useState(false)
+  /** One quiet backfill after bootstrap — further pages use the scroll sentinel. */
+  const discoverPrefillDoneRef = useRef(false)
   const reportDiscoverImpression = useDiscoverImpressionReporter()
   const [friendsState, setFriendsState] = useState<FriendsState>({ status: 'loading' })
   const [friendQuery, setFriendQuery] = useState('')
@@ -551,13 +556,16 @@ export function RunwayScreen({
         return
       }
       if (tab === 'discover') {
+        // Bootstrap a few cards first so the feed paints immediately; load-more
+        // (and a quiet backfill effect) continue toward a normal page size.
+        discoverPrefillDoneRef.current = false
         const discover = await listGallery({
           sort: 'discover',
-          limit: DISCOVER_PAGE_SIZE,
+          limit: DISCOVER_BOOTSTRAP_SIZE,
           signal,
         })
         if (signal?.aborted) return
-        setDiscoverHasMore(discover.length >= DISCOVER_PAGE_SIZE)
+        setDiscoverHasMore(discover.length >= DISCOVER_BOOTSTRAP_SIZE)
         setState({ status: 'ready', discover, circle: [], following: [], top10: [] })
         // Impressions are recorded only when cards become meaningfully visible
         // (IntersectionObserver) — never for an entire API batch on load.
@@ -658,6 +666,19 @@ export function RunwayScreen({
 
   const discoverSentinelRef = useRef<HTMLLIElement | null>(null)
   const discoverCount = state.status === 'ready' ? state.discover.length : 0
+
+  // After bootstrap paints, quietly fetch the next Discover page so swipe/scroll
+  // already has buffer — without holding the first paint for 24+ JSON rows.
+  useEffect(() => {
+    if (tab !== 'discover' || state.status !== 'ready') return
+    if (!discoverHasMore || discoverLoadingMore) return
+    if (discoverPrefillDoneRef.current) return
+    if (state.discover.length === 0) return
+    if (state.discover.length >= DISCOVER_PAGE_SIZE) return
+    discoverPrefillDoneRef.current = true
+    void loadMoreDiscover()
+  }, [tab, state, discoverHasMore, discoverLoadingMore, loadMoreDiscover])
+
   useEffect(() => {
     if (tab !== 'discover' || !discoverHasMore || state.status !== 'ready') return
     const node = discoverSentinelRef.current
@@ -1981,10 +2002,6 @@ function RunwayCard({
   /** Optional external ref (e.g. scroll pinned notification target into view). */
   rootRef?: RefObject<HTMLLIElement | null>
 }) {
-  const authImg = useAuthGalleryImage(item.look_id ? item.id : null, Boolean(item.look_id))
-  const src = authImg.url || item.image_url
-  const mediaGone =
-    Boolean(item.look_id) && !authImg.loading && !src && Boolean(authImg.error)
   const cardRef = useRef<HTMLLIElement | null>(null)
   const setCardNode = useCallback(
     (node: HTMLLIElement | null) => {
@@ -1995,6 +2012,41 @@ function RunwayCard({
     },
     [rootRef],
   )
+  // Fetch auth image blobs only when the card is near the viewport so a long
+  // Discover list does not open dozens of parallel downloads on first paint.
+  const [mediaNear, setMediaNear] = useState(false)
+  useEffect(() => {
+    if (!item.look_id) {
+      setMediaNear(false)
+      return
+    }
+    const node = cardRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setMediaNear(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          setMediaNear(true)
+          observer.disconnect()
+          return
+        }
+      },
+      { rootMargin: '180% 0px', threshold: 0.01 },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [item.id, item.look_id])
+
+  const authImg = useAuthGalleryImage(
+    item.look_id ? item.id : null,
+    Boolean(item.look_id) && mediaNear,
+  )
+  const src = authImg.url || item.image_url
+  const mediaGone =
+    Boolean(item.look_id) && mediaNear && !authImg.loading && !src && Boolean(authImg.error)
   const impressionSentRef = useRef(false)
   /** Immersive double-tap like — Instagram-style (like only + heart burst). */
   const tapStartRef = useRef<{ x: number; y: number } | null>(null)

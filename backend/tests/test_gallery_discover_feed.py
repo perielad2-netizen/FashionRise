@@ -239,3 +239,37 @@ def test_different_viewers_increment_aggregate_counters_atomically(client, db_se
     db_session.expire_all()
     refreshed = db_session.get(GalleryItem, item_uuid)
     assert int(refreshed.unique_impressions_count or 0) == before_unique + 3
+
+
+def test_discover_bootstrap_limit_uses_smaller_candidate_cap(monkeypatch, client, db_session):
+    """First-paint bootstrap (limit<=6, no exclude) must not rank the full 10k pool."""
+    from app.services import gallery_service as gs
+    from app.services.gallery_discover import ELIGIBLE_HARD_CAP
+
+    viewer = register_with_invite(client, db_session, "boot_viewer@example.com", "bootViewer")
+    author = register_with_invite(client, db_session, "boot_author@example.com", "bootAuthor")
+    _publish(client, db_session, author, "boot look")
+
+    caps: list[int] = []
+    real = gs.fetch_discover_candidate_rows
+
+    def _wrap(*args, **kwargs):
+        caps.append(int(kwargs.get("hard_cap", ELIGIBLE_HARD_CAP)))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(gs, "fetch_discover_candidate_rows", _wrap)
+
+    boot = client.get("/api/v1/gallery?sort=discover&limit=3", headers=_auth(viewer))
+    assert boot.status_code == 200
+    assert caps and caps[-1] == 200
+
+    full = client.get("/api/v1/gallery?sort=discover&limit=24", headers=_auth(viewer))
+    assert full.status_code == 200
+    assert caps[-1] == ELIGIBLE_HARD_CAP
+
+    excl = client.get(
+        f"/api/v1/gallery?sort=discover&limit=3&exclude={boot.json()[0]['id']}",
+        headers=_auth(viewer),
+    )
+    assert excl.status_code == 200
+    assert caps[-1] == ELIGIBLE_HARD_CAP
