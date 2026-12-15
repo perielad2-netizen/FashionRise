@@ -9,8 +9,22 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-14 13:49 Asia/Jerusalem — Admin Delete nginx allowlist · KISS
+**Last updated:** 2026-12-15 18:40 Asia/Jerusalem — FashionRise Discover progressive load · KISS
 
+
+## LIVE — FashionRise Discover progressive first paint (#604) (2026-12-15 Asia/Jerusalem)
+
+**Issue:** FashionRise tab black-screened for seconds waiting on a full Discover first page (~24) + many auth image blobs.
+
+**Fix:** FE bootstrap `limit=3`, quiet backfill, near-viewport image fetch; BE smaller candidate hard-cap for small first-page requests.
+
+**Merged + deployed:** tip **`bf4caca3`** · BE `/opt/fashionrise/src` · FE `/var/www/fashionrise/releases/bf4caca3-fashionrise-feed-progressive` · `/version.json`=`bf4caca3` · API health/ready **200**.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/04e3eae7-admin-delete-nginx /var/www/fashionrise/current && nginx -t && systemctl reload nginx`
+
+**Native:** Capacitor apps still need a new AAB/IPA to pick up the FE change (bundled `dist`).
+
+---
 
 ## LIVE — Admin Customers Delete unblocked (nginx) (2026-12-14 Asia/Jerusalem)
 
