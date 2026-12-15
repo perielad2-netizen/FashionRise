@@ -630,7 +630,7 @@ describe('RunwayScreen', () => {
         thresholds = []
       },
     )
-    listGallery.mockImplementation(async (opts?: { sort?: string; exclude?: string[] }) => {
+    listGallery.mockImplementation(async (opts?: { sort?: string; exclude?: string[]; limit?: number }) => {
       if (opts?.sort === 'discover' && (opts.exclude?.length ?? 0) > 0) {
         return [
           {
@@ -643,7 +643,9 @@ describe('RunwayScreen', () => {
         ]
       }
       if (opts?.sort === 'discover') {
-        return Array.from({ length: 24 }, (_, i) => ({
+        // Bootstrap first paint (3) — not a full 24-row wait.
+        const n = opts.limit ?? 3
+        return Array.from({ length: n }, (_, i) => ({
           ...circleItem,
           id: `discover-${i + 1}`,
           title: i === 0 ? 'Discover look' : `Discover filler ${i + 1}`,
@@ -660,7 +662,16 @@ describe('RunwayScreen', () => {
         expect(listGallery).toHaveBeenCalledWith(
           expect.objectContaining({
             sort: 'discover',
-            exclude: expect.arrayContaining(['discover-1', 'discover-24']),
+            limit: 3,
+          }),
+        ),
+      )
+      // Quiet backfill after bootstrap (and/or sentinel) continues with exclude.
+      await waitFor(() =>
+        expect(listGallery).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sort: 'discover',
+            exclude: expect.arrayContaining(['discover-1', 'discover-3']),
           }),
         ),
       )
@@ -686,7 +697,9 @@ describe('RunwayScreen', () => {
     expect(screen.queryByRole('tab', { name: 'Discover' })).toBeNull()
     expect(screen.queryByText('Discover', { selector: 'span' })).toBeNull()
     await waitFor(() =>
-      expect(listGallery).toHaveBeenCalledWith(expect.objectContaining({ sort: 'discover' })),
+      expect(listGallery).toHaveBeenCalledWith(
+        expect.objectContaining({ sort: 'discover', limit: 3 }),
+      ),
     )
     // Impressions fire only when cards are meaningfully visible — not on API load.
     expect(recordGalleryImpressions).not.toHaveBeenCalled()

@@ -634,7 +634,16 @@ def list_discover_feed(
     viewer+time explore salt rotates near-tied scores so the feed feels alive.
     """
     now_utc = now or datetime.now(timezone.utc)
-    rank_rows = fetch_discover_candidate_rows(db, now=now_utc)
+    # Small first-page requests (FashionRise bootstrap) do not need the full
+    # eligible ranking set — that path can scan thousands of rows and delay
+    # first paint. Load-more with exclude= still uses the full hard cap.
+    bootstrap = (
+        not exclude_ids
+        and offset == 0
+        and limit <= 6
+    )
+    hard_cap = 200 if bootstrap else ELIGIBLE_HARD_CAP
+    rank_rows = fetch_discover_candidate_rows(db, now=now_utc, hard_cap=hard_cap)
     reported_ids: set[uuid.UUID] = set()
     viewer_id = viewer.id if viewer is not None else None
     if viewer_id is not None:
