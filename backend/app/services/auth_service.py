@@ -150,6 +150,7 @@ def _register_invite_only(
         is_admin=False,
         is_active=True,
         email_verified=True,
+        account_classification="CUSTOMER",
     )
     ai_stars.apply_new_user_stars(user)
     db.add(user)
@@ -223,6 +224,7 @@ def _register_public(
         is_active=True,
         # Immediate access when verification is off; otherwise pending proof.
         email_verified=not require_verify,
+        account_classification="CUSTOMER",
     )
     # Normal starting Stars — never admin / never unlimited via this path.
     ai_stars.apply_new_user_stars(user)
