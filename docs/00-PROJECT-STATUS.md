@@ -9,8 +9,20 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-15 18:40 Asia/Jerusalem — FashionRise Discover progressive load · KISS
+**Last updated:** 2026-12-20 06:59 Asia/Jerusalem — Admin new/unclassified → CUSTOMER · KISS
 
+
+## LIVE — Admin new + unclassified accounts → CUSTOMER (#606) (2026-12-20 Asia/Jerusalem)
+
+**Issue:** New signups defaulted to **UNCLASSIFIED**, so they stayed out of the Admin Customers audience until an operator classified them.
+
+**Fix:** Invite / public / Google registrations default to **CUSTOMER**. Alembic **051** backfills remaining `UNCLASSIFIED` rows to `CUSTOMER` (OWNER/ADMIN/QA/tester/demo unchanged). Operators can still reclassify.
+
+**Merged + deployed:** tip **`8d84e095`** · BE `/opt/fashionrise/src` · alembic **050→051** · API health/ready **200**. Prod counts: CUSTOMER **30→31** · UNCLASSIFIED **1→0** · total **110**.
+
+**FE:** unchanged (`bf4caca3`).
+
+---
 
 ## LIVE — FashionRise Discover progressive first paint (#604) (2026-12-15 Asia/Jerusalem)
 
