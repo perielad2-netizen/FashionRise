@@ -103,7 +103,7 @@ Classifications (CHECK-constrained; independent of `is_admin`):
 
 Rules:
 
-- Default: **UNCLASSIFIED** (no production backfill in this PR)  
+- Default: **CUSTOMER** for new signups. Remaining **UNCLASSIFIED** accounts are backfilled to **CUSTOMER**. Operators can still reclassify.  
 - Heuristics non-authoritative; unlimited Stars ≠ OWNER  
 - PATCH requires meaningful reason + optimistic concurrency (`expected_classification` / `expected_updated_at`) → 409 on conflict  
 - Classification **never** grants/revokes admin permissions  

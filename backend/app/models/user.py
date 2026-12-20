@@ -39,9 +39,10 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Admin 2.0 customer classification — independent of is_admin / permissions.
-    # Defaults UNCLASSIFIED; never auto-promotes to CUSTOMER without operator action.
+    # New accounts default to CUSTOMER. Operators can still reclassify
+    # (including UNCLASSIFIED) via Admin.
     account_classification: Mapped[str] = mapped_column(
-        String(32), default="UNCLASSIFIED", nullable=False, server_default="UNCLASSIFIED"
+        String(32), default="CUSTOMER", nullable=False, server_default="CUSTOMER"
     )
     account_classification_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     account_classification_updated_at: Mapped[datetime | None] = mapped_column(

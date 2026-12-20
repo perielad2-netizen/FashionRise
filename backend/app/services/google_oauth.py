@@ -297,6 +297,7 @@ def upsert_google_user(db: Session, *, userinfo: dict[str, Any]) -> User:
         is_admin=False,
         is_active=True,
         email_verified=True,
+        account_classification="CUSTOMER",
     )
     ai_stars.apply_new_user_stars(user)
     db.add(user)
