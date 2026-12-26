@@ -9,18 +9,22 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 19:42 Asia/Jerusalem — FashionRise feed PR #608 PM fixes (not live) · KISS
+**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
 
 
-## IN PR — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)
+## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)
 
 **Issue:** FashionRise still flashed empty black cards on entry and between swipes. The first look waited on the near-viewport observer; later looks fetched only after snap; letterboxing stayed solid `#0a0d14`.
 
-**Fix (FE, not merged/deployed):** prioritize the first visible look; preload + decode the next 3; bounded session image cache; non-black loading fill; blurred cover behind the uncropped `object-fit: contain` look. Overlay, shade, badges, and heart stay above the image. In-use object URLs are not revoked on eviction. Cache drops on logout, account switch, and token refresh, including pending downloads. Ranking, likes, comments, follow, try-on, and permissions unchanged.
+**Fix (FE):** prioritize the first visible look; preload + decode the next 3; bounded session image cache; non-black loading fill; blurred cover behind the uncropped `object-fit: contain` look. Overlay, shade, badges, and heart stay above the image. Off-screen cards release retained object URLs. Token refresh keeps valid looks; logout and account switch still drop the cache. Ranking, likes, comments, follow, try-on, and permissions unchanged.
 
-**Native:** Capacitor apps still need a new AAB/IPA after a later FE deploy.
+**Merged + deployed:** tip **`cf26c46d`** · FE `/var/www/fashionrise/releases/cf26c46d-fashionrise-feed-preload` · `/version.json`=`cf26c46d` · API `/health` ok · `/ready` database ok.
 
-**Verify:** cache/session unit tests. Chrome Android emulation with real fashion photos: first look ready in **710 ms**; **30** consecutive swipes and **30** reverse swipes after the cache bound; Follow/Like/Try-on hit targets stayed clickable. Physical Android/iOS devices were not available. **Do not merge/deploy until PM approval.**
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/bf4caca3-fashionrise-feed-progressive /var/www/fashionrise/current && nginx -t && systemctl reload nginx`
+
+**Verify:** cache/session unit tests; Chrome Android emulation 100-look scroll, unique blob URLs peaked at 6; token refresh kept look 51 and the 100-card feed. Physical Android/iOS devices were not available.
+
+**Native:** No new Android/iOS builds. Capacitor apps still need a later AAB/IPA after owner web testing.
 
 ---
 
@@ -32,7 +36,7 @@
 
 **Merged + deployed:** tip **`8d84e095`** · BE `/opt/fashionrise/src` · alembic **050→051** · API health/ready **200**. Prod counts: CUSTOMER **30→31** · UNCLASSIFIED **1→0** · total **110**.
 
-**FE:** unchanged (`bf4caca3`).
+**FE:** later superseded by FashionRise feed preload **`cf26c46d`**.
 
 ---
 
