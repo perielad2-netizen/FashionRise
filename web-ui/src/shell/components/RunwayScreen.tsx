@@ -80,7 +80,11 @@ import {
   runwayPushIsEnabled,
 } from '@/services/pushApi'
 import { isFittingRoomUiEnabled } from '@/config/fittingRoomUi'
-import { useAuthGalleryImage } from '@/hooks/useAuthGalleryImage'
+import {
+  peekGalleryImageUrl,
+  preloadGalleryImages,
+  useAuthGalleryImage,
+} from '@/hooks/useAuthGalleryImage'
 import {
   blobToFittingRoomDataUrl,
   plantFittingRoomGarment,
@@ -166,6 +170,8 @@ const TOP_LIMIT_DEFAULT: TopLimit = 10
 const DISCOVER_BOOTSTRAP_SIZE = 3
 /** Subsequent Discover pages (scroll / quiet backfill after bootstrap). */
 const DISCOVER_PAGE_SIZE = 24
+/** Decode this many looks ahead of the snapped card. */
+const FEED_PRELOAD_AHEAD = 3
 
 /** Batch unique Discover impressions only after cards become meaningfully visible. */
 function useDiscoverImpressionReporter() {
@@ -229,6 +235,8 @@ export function RunwayScreen({
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [discoverHasMore, setDiscoverHasMore] = useState(true)
   const [discoverLoadingMore, setDiscoverLoadingMore] = useState(false)
+  /** Snapped immersive card — first look starts at 0; swipe updates this. */
+  const [activeFeedIndex, setActiveFeedIndex] = useState(0)
   /** One quiet backfill after bootstrap — further pages use the scroll sentinel. */
   const discoverPrefillDoneRef = useRef(false)
   const reportDiscoverImpression = useDiscoverImpressionReporter()
@@ -591,6 +599,33 @@ export function RunwayScreen({
     void load(ac.signal)
     return () => ac.abort()
   }, [load])
+
+  useEffect(() => {
+    setActiveFeedIndex(0)
+  }, [tab, pinnedFocusItem?.id])
+
+  useEffect(() => {
+    if (state.status !== 'ready' || tab === 'friends') return
+    const items =
+      tab === 'top'
+        ? state.top10
+        : tab === 'following'
+          ? state.following
+          : tab === 'feed'
+            ? state.circle
+            : state.discover
+    const display =
+      tab === 'discover' && pinnedFocusItem
+        ? [pinnedFocusItem, ...items.filter((row) => row.id !== pinnedFocusItem.id)]
+        : items
+    const from = Math.max(0, activeFeedIndex)
+    const windowItems = display.slice(from, from + 1 + FEED_PRELOAD_AHEAD)
+    const ids = windowItems
+      .filter((row) => row.look_id)
+      .map((row) => row.id)
+    // First visible look first, then the next three.
+    preloadGalleryImages(ids)
+  }, [activeFeedIndex, pinnedFocusItem, state, tab])
 
   const loadMoreDiscover = useCallback(async () => {
     if (discoverLoadingMore || !discoverHasMore || state.status !== 'ready') return
@@ -1202,6 +1237,11 @@ export function RunwayScreen({
                   item={item}
                   rank={tab === 'top' ? index + 1 : undefined}
                   layout="immersive"
+                  mediaEager={index === 0 || index === activeFeedIndex}
+                  mediaPreload={
+                    index >= activeFeedIndex - 1 && index <= activeFeedIndex + FEED_PRELOAD_AHEAD
+                  }
+                  onBecomeActive={() => setActiveFeedIndex(index)}
                   isOwn={Boolean(viewerId && item.user_id === viewerId)}
                   viewerId={viewerId}
                   viewerUsername={viewerUsername}
@@ -1979,6 +2019,9 @@ function RunwayCard({
   focusCommentId = null,
   onFocusCommentsConsumed,
   rootRef,
+  mediaEager = false,
+  mediaPreload = false,
+  onBecomeActive,
 }: {
   item: GalleryItem
   rank?: number
@@ -2001,6 +2044,11 @@ function RunwayCard({
   onFocusCommentsConsumed?: () => void
   /** Optional external ref (e.g. scroll pinned notification target into view). */
   rootRef?: RefObject<HTMLLIElement | null>
+  /** First / snapped look: fetch immediately, skip waiting on the observer. */
+  mediaEager?: boolean
+  /** Nearby looks: fetch even before this card is the snap target. */
+  mediaPreload?: boolean
+  onBecomeActive?: () => void
 }) {
   const cardRef = useRef<HTMLLIElement | null>(null)
   const setCardNode = useCallback(
@@ -2014,10 +2062,14 @@ function RunwayCard({
   )
   // Fetch auth image blobs only when the card is near the viewport so a long
   // Discover list does not open dozens of parallel downloads on first paint.
-  const [mediaNear, setMediaNear] = useState(false)
+  const [mediaNear, setMediaNear] = useState(mediaEager || mediaPreload)
   useEffect(() => {
     if (!item.look_id) {
       setMediaNear(false)
+      return
+    }
+    if (mediaEager || mediaPreload) {
+      setMediaNear(true)
       return
     }
     const node = cardRef.current
@@ -2038,13 +2090,13 @@ function RunwayCard({
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [item.id, item.look_id])
+  }, [item.id, item.look_id, mediaEager, mediaPreload])
 
-  const authImg = useAuthGalleryImage(
-    item.look_id ? item.id : null,
-    Boolean(item.look_id) && mediaNear,
-  )
-  const src = authImg.url || item.image_url
+  const cachedSrc = item.look_id ? peekGalleryImageUrl(item.id) : null
+  const mediaEnabled =
+    Boolean(item.look_id) && (mediaNear || mediaEager || mediaPreload || Boolean(cachedSrc))
+  const authImg = useAuthGalleryImage(item.look_id ? item.id : null, mediaEnabled)
+  const src = authImg.url || cachedSrc || item.image_url
   const mediaGone =
     Boolean(item.look_id) && mediaNear && !authImg.loading && !src && Boolean(authImg.error)
   const impressionSentRef = useRef(false)
@@ -2070,6 +2122,8 @@ function RunwayCard({
   onItemChangeRef.current = onItemChange
   const onFocusCommentsConsumedRef = useRef(onFocusCommentsConsumed)
   onFocusCommentsConsumedRef.current = onFocusCommentsConsumed
+  const onBecomeActiveRef = useRef(onBecomeActive)
+  onBecomeActiveRef.current = onBecomeActive
 
   const {
     comments,
@@ -2230,6 +2284,27 @@ function RunwayCard({
       unsubscribe()
     }
   }, [immersive, isOwn, item.user_id, viewerId])
+
+  useEffect(() => {
+    if (!immersive || !onBecomeActiveRef.current) return
+    const node = cardRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      if (mediaEager) onBecomeActiveRef.current?.()
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || entry.intersectionRatio < 0.55) continue
+          onBecomeActiveRef.current?.()
+          return
+        }
+      },
+      { threshold: [0.55], rootMargin: '0px' },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [immersive, item.id, mediaEager])
 
   useEffect(() => {
     if (!onVisibleImpression || isOwn) return
@@ -2734,17 +2809,31 @@ function RunwayCard({
               </span>
             ) : null}
             {src ? (
-              <img
-                src={src}
-                alt=""
-                className={styles.immersiveImg}
-                draggable={false}
-                decoding="async"
-              />
+              <>
+                <img
+                  src={src}
+                  alt=""
+                  className={styles.immersiveImgBlur}
+                  data-testid={`runway-look-blur-${item.id}`}
+                  draggable={false}
+                  decoding="async"
+                  aria-hidden
+                />
+                <img
+                  src={src}
+                  alt=""
+                  className={styles.immersiveImg}
+                  draggable={false}
+                  decoding={mediaEager ? 'sync' : 'async'}
+                  fetchPriority={mediaEager ? 'high' : 'low'}
+                />
+              </>
             ) : (
-              <span className={styles.thumbEmpty} aria-hidden>
-                <Star size={36} />
-              </span>
+              <div
+                className={styles.immersiveMediaLoading}
+                data-testid={`runway-look-loading-${item.id}`}
+                aria-hidden
+              />
             )}
             <div className={styles.immersiveShade} aria-hidden />
             {heartBurstKey > 0 ? (

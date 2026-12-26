@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { installKeyboardSafeActionGuards } from '@/lib/androidKeyboardInput'
+import { clearGalleryImageCache } from '@/hooks/useAuthGalleryImage'
 import {
   RunwayScreen,
   __followStatusCacheTestUtils,
@@ -260,6 +261,7 @@ describe('RunwayScreen', () => {
     ensureDefaultRunwayPush.mockReset()
     unpublishLookFromRunway.mockReset()
     unpublishLookFromRunway.mockResolvedValue({ id: 'look-mine' })
+    clearGalleryImageCache()
     fetchGalleryImageBlob.mockReset()
     fetchGalleryImageBlob.mockResolvedValue(new Blob(['look'], { type: 'image/png' }))
     plantFittingRoomGarment.mockReset()
@@ -1163,6 +1165,49 @@ describe('RunwayScreen', () => {
     expect(screen.getByText(/isn’t (enabled|configured) on the server yet/i)).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(enableRunwayPush).not.toHaveBeenCalled()
+  })
+
+  it('shows a non-black loading card, then a blurred fill behind the uncropped look', async () => {
+    let resolveBlob: ((blob: Blob) => void) | null = null
+    fetchGalleryImageBlob.mockImplementation(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolveBlob = resolve
+        }),
+    )
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    expect(await screen.findByTestId('runway-look-loading-discover-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('runway-look-blur-discover-1')).toBeNull()
+    resolveBlob?.(new Blob(['look'], { type: 'image/png' }))
+    expect(await screen.findByTestId('runway-look-blur-discover-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('runway-look-loading-discover-1')).not.toBeInTheDocument()
+    const media = await screen.findByTestId('runway-double-tap-discover-1')
+    expect(media.querySelectorAll('img').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('prioritizes the first look and preloads the next three images', async () => {
+    listGallery.mockImplementation(async (opts?: { sort?: string; limit?: number }) => {
+      if (opts?.sort === 'discover') {
+        const n = Math.max(opts.limit ?? 5, 5)
+        return Array.from({ length: n }, (_, i) => ({
+          ...circleItem,
+          id: `discover-${i + 1}`,
+          title: i === 0 ? 'Discover look' : `Discover filler ${i + 1}`,
+          user_id: `creator-${i}`,
+          username: `creator_${i}`,
+        }))
+      }
+      return []
+    })
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    expect(await screen.findByTestId('runway-discover-card-discover-1')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(fetchGalleryImageBlob).toHaveBeenCalledWith('discover-1')
+      expect(fetchGalleryImageBlob).toHaveBeenCalledWith('discover-2')
+      expect(fetchGalleryImageBlob).toHaveBeenCalledWith('discover-3')
+      expect(fetchGalleryImageBlob).toHaveBeenCalledWith('discover-4')
+    })
+    expect(fetchGalleryImageBlob.mock.calls[0]?.[0]).toBe('discover-1')
   })
 
   it('hides immersive cards when look media fails (deleted look orphan)', async () => {

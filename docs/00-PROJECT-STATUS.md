@@ -9,8 +9,20 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-20 06:59 Asia/Jerusalem — Admin new/unclassified → CUSTOMER · KISS
+**Last updated:** 2026-12-26 19:25 Asia/Jerusalem — FashionRise feed image preload (PR, not live) · KISS
 
+
+## IN PR — FashionRise feed: no blank cards, preload next 3 (2026-12-26 Asia/Jerusalem)
+
+**Issue:** FashionRise still flashed empty black cards on entry and between swipes. The first look waited on the near-viewport observer; later looks fetched only after snap; letterboxing stayed solid `#0a0d14`.
+
+**Fix (FE, not merged/deployed):** prioritize the first visible look; preload + decode the next 3; bounded session image cache (clears on auth change); non-black loading fill; blurred cover behind the uncropped `object-fit: contain` look. Ranking, likes, comments, follow, try-on, and permissions unchanged.
+
+**Native:** Capacitor apps still need a new AAB/IPA after a later FE deploy.
+
+**Verify:** targeted FE tests. Chrome Android/iOS emulation covered cold start, swipe, reverse swipe, and delayed images. Physical Android/iOS devices were not available in this session.
+
+---
 
 ## LIVE — Admin new + unclassified accounts → CUSTOMER (#606) (2026-12-20 Asia/Jerusalem)
 
