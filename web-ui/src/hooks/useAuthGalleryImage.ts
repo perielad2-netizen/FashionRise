@@ -16,13 +16,22 @@ const retainCount = new Map<string, number>()
 const pendingRevoke = new Set<string>()
 let cacheEpoch = 0
 let lastSession = ''
+/** Bound account id. Token refresh keeps this stable so looks stay cached. */
+let boundUserId: string | null = null
 
 function sessionFingerprint(): string {
-  const tokens = tokenStore.get()
-  if (!tokens?.accessToken) return 'anon'
-  const access = tokens.accessToken
-  const refresh = tokens.refreshToken || ''
-  return `${access.length}:${access.slice(0, 8)}:${access.slice(-8)}:${refresh.slice(-8)}`
+  if (boundUserId) return `user:${boundUserId}`
+  return tokenStore.get()?.accessToken ? 'auth' : 'anon'
+}
+
+/** Bind the image cache to the signed-in account. Refresh does not change the id. */
+export function bindGalleryImageCacheToUser(userId: string | null): void {
+  const next = userId?.trim() || null
+  if (boundUserId === next) return
+  boundUserId = next
+  cacheEpoch += 1
+  dropCache()
+  lastSession = sessionFingerprint()
 }
 
 function cacheKey(galleryItemId: string, session: string): string {
@@ -65,6 +74,14 @@ function syncSession(): string {
 
 if (typeof onTokenStoreChange === 'function') {
   onTokenStoreChange(() => {
+    // Logout / session expiry clears tokens. Refresh only rotates tokens.
+    if (!tokenStore.get()) {
+      boundUserId = null
+      cacheEpoch += 1
+      dropCache()
+      lastSession = sessionFingerprint()
+      return
+    }
     syncSession()
   })
 }
@@ -173,6 +190,7 @@ export const __galleryImageCacheTestUtils = {
   size: () => cache.size,
   max: GALLERY_IMAGE_CACHE_MAX,
   retained: (url: string) => retainCount.get(url) || 0,
+  retainedUrls: () => retainCount.size,
 }
 
 /** Lazy authenticated object URL for a published Runway gallery image. */
@@ -211,9 +229,26 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
       })
       .catch((err: unknown) => {
         if (cancelled) return
+        const message = err instanceof Error ? err.message : 'Could not load image'
+        // A real session change drops this load; retry once the new session is bound.
+        if (/session changed/i.test(message) && tokenStore.get()) {
+          void loadGalleryImage(galleryItemId)
+            .then((nextUrl) => {
+              if (cancelled) return
+              setUrl(nextUrl)
+              setLoading(false)
+            })
+            .catch((retryErr: unknown) => {
+              if (cancelled) return
+              setUrl(null)
+              setLoading(false)
+              setError(retryErr instanceof Error ? retryErr.message : 'Could not load image')
+            })
+          return
+        }
         setUrl(null)
         setLoading(false)
-        setError(err instanceof Error ? err.message : 'Could not load image')
+        setError(message)
       })
     return () => {
       cancelled = true

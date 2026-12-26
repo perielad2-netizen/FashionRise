@@ -2072,6 +2072,11 @@ function RunwayCard({
       setMediaNear(true)
       return
     }
+    if (layout === 'immersive') {
+      // Off-screen immersive cards release retained blob URLs.
+      setMediaNear(false)
+      return
+    }
     const node = cardRef.current
     if (!node || typeof IntersectionObserver === 'undefined') {
       setMediaNear(true)
@@ -2090,15 +2095,20 @@ function RunwayCard({
     )
     observer.observe(node)
     return () => observer.disconnect()
-  }, [item.id, item.look_id, mediaEager, mediaPreload])
+  }, [item.id, item.look_id, layout, mediaEager, mediaPreload])
 
-  const cachedSrc = item.look_id ? peekGalleryImageUrl(item.id) : null
   const mediaEnabled =
-    Boolean(item.look_id) && (mediaNear || mediaEager || mediaPreload || Boolean(cachedSrc))
+    Boolean(item.look_id) &&
+    (layout === 'immersive' ? mediaEager || mediaPreload : mediaNear)
+  const cachedSrc = mediaEnabled && item.look_id ? peekGalleryImageUrl(item.id) : null
   const authImg = useAuthGalleryImage(item.look_id ? item.id : null, mediaEnabled)
-  const src = authImg.url || cachedSrc || item.image_url
+  const src = item.look_id
+    ? mediaEnabled
+      ? authImg.url || cachedSrc || item.image_url
+      : null
+    : item.image_url
   const mediaGone =
-    Boolean(item.look_id) && mediaNear && !authImg.loading && !src && Boolean(authImg.error)
+    Boolean(item.look_id) && mediaEnabled && !authImg.loading && !src && Boolean(authImg.error)
   const impressionSentRef = useRef(false)
   /** Immersive double-tap like — Instagram-style (like only + heart burst). */
   const tapStartRef = useRef<{ x: number; y: number } | null>(null)

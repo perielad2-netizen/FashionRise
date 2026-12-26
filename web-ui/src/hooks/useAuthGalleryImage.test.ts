@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { tokenStore } from '@/services/auth/tokenStore'
 import {
   __galleryImageCacheTestUtils,
+  bindGalleryImageCacheToUser,
   clearGalleryImageCache,
   GALLERY_IMAGE_CACHE_MAX,
   loadGalleryImage,
@@ -25,6 +26,7 @@ describe('useAuthGalleryImage cache', () => {
     fetchGalleryImageBlob.mockReset()
     fetchGalleryImageBlob.mockImplementation(async (id: string) => new Blob([id], { type: 'image/png' }))
     tokenStore.set({ accessToken: 'session-a-token', refreshToken: 'refresh-a' })
+    bindGalleryImageCacheToUser('viewer-1')
     if (typeof URL.createObjectURL !== 'function') {
       let n = 0
       URL.createObjectURL = vi.fn(() => `blob:test-${++n}`)
@@ -35,6 +37,7 @@ describe('useAuthGalleryImage cache', () => {
   })
 
   afterEach(() => {
+    bindGalleryImageCacheToUser(null)
     clearGalleryImageCache()
     tokenStore.clear()
   })
@@ -91,22 +94,36 @@ describe('useAuthGalleryImage cache', () => {
     expect(peekGalleryImageUrl('look-1')).toBe(again)
   })
 
-  it('drops cached URLs when the auth session changes', async () => {
+  it('keeps cached URLs across token refresh for the same user', async () => {
+    const first = await loadGalleryImage('look-1')
+    tokenStore.set({ accessToken: 'session-a-refreshed', refreshToken: 'refresh-a2' })
+    expect(peekGalleryImageUrl('look-1')).toBe(first)
+    expect(fetchGalleryImageBlob).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops cached URLs on logout and account switch', async () => {
     await loadGalleryImage('look-1')
-    expect(peekGalleryImageUrl('look-1')).toBeTruthy()
-    tokenStore.set({ accessToken: 'session-b-token', refreshToken: 'refresh-b' })
+    bindGalleryImageCacheToUser('viewer-2')
     expect(peekGalleryImageUrl('look-1')).toBeNull()
     await loadGalleryImage('look-1')
     expect(fetchGalleryImageBlob).toHaveBeenCalledTimes(2)
-  })
-
-  it('invalidates the cache on logout and token refresh', async () => {
-    await loadGalleryImage('look-1')
-    tokenStore.set({ accessToken: 'session-a-refreshed', refreshToken: 'refresh-a2' })
-    expect(peekGalleryImageUrl('look-1')).toBeNull()
-    await loadGalleryImage('look-1')
     tokenStore.clear()
     expect(peekGalleryImageUrl('look-1')).toBeNull()
+  })
+
+  it('keeps a pending download across token refresh', async () => {
+    let releaseBlob: ((blob: Blob) => void) | null = null
+    fetchGalleryImageBlob.mockImplementation(
+      () =>
+        new Promise<Blob>((resolve) => {
+          releaseBlob = resolve
+        }),
+    )
+    const pending = loadGalleryImage('look-pending')
+    tokenStore.set({ accessToken: 'session-a-refreshed', refreshToken: 'refresh-a2' })
+    releaseBlob?.(new Blob(['late'], { type: 'image/png' }))
+    await expect(pending).resolves.toBeTruthy()
+    expect(peekGalleryImageUrl('look-pending')).toBeTruthy()
   })
 
   it('discards a pending download after logout or account switch', async () => {
@@ -118,10 +135,23 @@ describe('useAuthGalleryImage cache', () => {
         }),
     )
     const pending = loadGalleryImage('look-pending')
-    tokenStore.set({ accessToken: 'session-b-token', refreshToken: 'refresh-b' })
+    bindGalleryImageCacheToUser('viewer-2')
     releaseBlob?.(new Blob(['late'], { type: 'image/png' }))
     await expect(pending).rejects.toThrow(/session changed/i)
     expect(peekGalleryImageUrl('look-pending')).toBeNull()
+  })
+
+  it('releases retained URLs when a card disables the hook', async () => {
+    const url = await loadGalleryImage('look-1')
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useAuthGalleryImage('look-1', enabled),
+      { initialProps: { enabled: true } },
+    )
+    expect(result.current.url).toBe(url)
+    expect(__galleryImageCacheTestUtils.retained(url)).toBeGreaterThan(0)
+    rerender({ enabled: false })
+    expect(result.current.url).toBeNull()
+    expect(__galleryImageCacheTestUtils.retained(url)).toBe(0)
   })
 
   it('returns a cache hit immediately from the hook', async () => {

@@ -45,6 +45,7 @@ vi.mock('@/services/auth/authApi', () => ({
 
 vi.mock('@/services/auth/tokenStore', () => ({
   tokenStore: { get: () => null, set: vi.fn(), clear: vi.fn() },
+  onTokenStoreChange: () => () => undefined,
 }))
 
 vi.mock('@/lib/fabricAssetCache', () => ({

@@ -41,7 +41,10 @@ vi.mock('@/services/auth/authApi', () => ({
   fetchMe: (...args: unknown[]) => api.fetchMe(...args),
 }))
 
-vi.mock('@/services/auth/tokenStore', () => ({ tokenStore }))
+vi.mock('@/services/auth/tokenStore', () => ({
+  tokenStore,
+  onTokenStoreChange: () => () => undefined,
+}))
 
 vi.mock('@/lib/fabricAssetCache', () => ({
   bindFabricCacheToUser: (...args: unknown[]) => fabricCache.bindFabricCacheToUser(...args),
