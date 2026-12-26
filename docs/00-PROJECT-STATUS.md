@@ -9,10 +9,31 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
+**Last updated:** 2026-12-26 21:14 Asia/Jerusalem — #608 closed after owner phone test · native owner builds ready · KISS
 
 
-## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)
+## OWNER TEST — Native builds for approved feed (#608) (2026-12-26 Asia/Jerusalem)
+
+Owner tested the live web feed on a physical phone and approved #608. Native Capacitor apps still bundle `web-ui/dist`, so they need these new builds. **Do not submit to Google Play or App Store until final owner approval.**
+
+| Item | Value |
+| --- | --- |
+| Approved FE | `main` **`c2e867d2`** (docs after #608 **`cf26c46d`**) · live `/version.json`=`cf26c46d` |
+| Android | Codemagic [6b300d55012df5eaf3232e9d](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b300d55012df5eaf3232e9d) · index **71** · **versionCode 314** / versionName **1.0** · commit **`c2e867d2`** |
+| AAB | [FashionRise-c2e867d2-vc314.aab](https://fashionrise.app/native-artifacts/android/FashionRise-c2e867d2-vc314.aab) · 21 999 785 bytes · SHA256 `2d9346c223cc022938bcb62f83a3b8dd87ae73bb542dbfcdcfb46584fe5bec49` · VPS `/var/www/fashionrise/artifacts/android/FashionRise-c2e867d2-vc314.aab` |
+| iOS | Codemagic [6b301087b4b1d4a45aeb7f45](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b301087b4b1d4a45aeb7f45) · index **43** · marketing **1.0.3** / **CFBundleVersion 216** · branch `cursor/ios-marketing-1-0-3-77c6` **`52f485d3`** |
+| IPA | [FashionRise-52f485d3-ios-1.0.3-b216.ipa](https://fashionrise.app/native-artifacts/ios/FashionRise-52f485d3-ios-1.0.3-b216.ipa) · 24 056 855 bytes · VPS `/var/www/fashionrise/artifacts/ios/FashionRise-52f485d3-ios-1.0.3-b216.ipa` |
+| iOS train | First IPA **1.0.2 / 215** built, ASC rejected **90062 / 90186** (1.0.2 closed). Marketing bump to **1.0.3** is [PR #610](https://github.com/perielad2-netizen/FashionRise/pull/610). |
+| ASC | IPA **UPLOAD SUCCEEDED**. `submit_to_testflight=false` · `submit_to_app_store=false`. Warning **90725** (iOS 26.5 SDK; deadline Apr 2027). Owner install: TestFlight after processing. |
+| Play | This session did **not** upload or submit. After the AAB existed, Play Internal and Production both showed **314** with the same AAB SHA256. Alpha remains **313**. Confirm in Play Console before any further store action. |
+| Checks | iOS/Android YAML asserts (Android assert still expects stale `mac_mini_m2`; live YAML is `mac_mini_m4`), app icons, Android CAMERA remove, native web build, feed unit tests. Packaged Android FE `c2e867d2`; iOS FE `52f485d3` (same feed code + 1.0.3 stamp). Native API `https://fashionrise.app/api/v1`. |
+
+**Owner next:** install Android 314 and iOS 1.0.3 (216) and test the feed. Store submit waits for final owner approval.
+
+---
+
+
+## CLOSED — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)
 
 **Issue:** FashionRise still flashed empty black cards on entry and between swipes. The first look waited on the near-viewport observer; later looks fetched only after snap; letterboxing stayed solid `#0a0d14`.
 
@@ -22,9 +43,9 @@
 
 **Rollback FE:** `ln -sfn /var/www/fashionrise/releases/bf4caca3-fashionrise-feed-progressive /var/www/fashionrise/current && nginx -t && systemctl reload nginx`
 
-**Verify:** cache/session unit tests; Chrome Android emulation 100-look scroll, unique blob URLs peaked at 6; token refresh kept look 51 and the 100-card feed. Physical Android/iOS devices were not available.
+**Verify:** cache/session unit tests; Chrome Android emulation 100-look scroll, unique blob URLs peaked at 6; token refresh kept look 51 and the 100-card feed. Owner then tested the live web frontend on a physical phone and approved the feed improvements.
 
-**Native:** No new Android/iOS builds. Capacitor apps still need a later AAB/IPA after owner web testing.
+**Native:** Owner-test AAB **314** and IPA **1.0.3 / 216** are ready. See the native owner-build section above. Store submit waits for final owner approval.
 
 ---
 
