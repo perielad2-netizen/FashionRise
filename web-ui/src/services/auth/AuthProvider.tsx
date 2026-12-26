@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { preloadDefaultFabricTiles } from '@/lib/defaultFabricTiles'
 import { bindFabricCacheToUser } from '@/lib/fabricAssetCache'
+import { bindGalleryImageCacheToUser } from '@/hooks/useAuthGalleryImage'
 import {
   fetchMe,
   getGoogleOAuthStatus,
@@ -127,9 +128,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (payload: LoginPayload) => {
     setUser(null)
     bindFabricCacheToUser(null)
+    bindGalleryImageCacheToUser(null)
     walletWriteAtRef.current = 0
     const result = await apiLogin(payload)
     bindFabricCacheToUser(result.user.id)
+    bindGalleryImageCacheToUser(result.user.id)
     setUser(result.user)
     walletWriteAtRef.current = Date.now()
     void syncNativePushAfterAuth().catch(() => {
@@ -140,10 +143,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = useCallback(async (payload: RegisterPayload) => {
     setUser(null)
     bindFabricCacheToUser(null)
+    bindGalleryImageCacheToUser(null)
     walletWriteAtRef.current = 0
     const result = await apiRegister(payload)
     if (result.status === 'authenticated') {
       bindFabricCacheToUser(result.user.id)
+      bindGalleryImageCacheToUser(result.user.id)
       setUser(result.user)
       walletWriteAtRef.current = Date.now()
       void syncNativePushAfterAuth().catch(() => {
@@ -159,6 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNotificationNavigationReady(false)
     logoutLocal()
     bindFabricCacheToUser(null)
+    bindGalleryImageCacheToUser(null)
     walletWriteAtRef.current = 0
     setUser(null)
   }, [])
@@ -214,6 +220,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (prev && prev.id !== me.id) return prev
         applied = true
         bindFabricCacheToUser(me.id)
+        bindGalleryImageCacheToUser(me.id)
         const prevRev = prev?.ai_stars_wallet_revision ?? 0
         const meRev = me.ai_stars_wallet_revision ?? 0
         // Prefer higher wallet revision; also keep newer local clock snapshot.
@@ -237,6 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     bindFabricCacheToUser(user?.id ?? null)
+    bindGalleryImageCacheToUser(user?.id ?? null)
     // Shared AI default tiles are public; warm them once a session is alive.
     if (user?.id) void preloadDefaultFabricTiles()
   }, [user?.id])
@@ -252,6 +260,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onExpired = () => {
       bindFabricCacheToUser(null)
+      bindGalleryImageCacheToUser(null)
       setUser(null)
     }
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired)

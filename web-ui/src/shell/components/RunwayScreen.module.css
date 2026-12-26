@@ -271,29 +271,55 @@
 .immersiveMedia {
   position: absolute;
   inset: 0;
+  overflow: hidden;
   /* Double-tap like target (Instagram). Overlay chrome stays clickable above. */
   touch-action: manipulation;
   cursor: default;
 }
 
+.immersiveImgBlur {
+  position: absolute;
+  z-index: 0;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  object-position: center center;
+  filter: blur(28px) saturate(1.12);
+  transform: scale(1.06);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
 .immersiveImg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   /* Full croquis must stay visible — cover cropped heads/feet on tablet/web. */
   object-fit: contain;
   object-position: center center;
   display: block;
-  background: #0a0d14;
+  background: transparent;
   user-select: none;
   -webkit-user-drag: none;
   pointer-events: none;
+}
+
+.immersiveMediaLoading {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(120% 80% at 50% 18%, rgba(214, 176, 196, 0.55), transparent 58%),
+    linear-gradient(180deg, #5a4a62 0%, #445066 48%, #536178 100%);
 }
 
 .doubleTapHeart {
   position: absolute;
   left: 50%;
   top: 46%;
-  z-index: 3;
+  z-index: 4;
   color: #fff;
   filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.45));
   pointer-events: none;
@@ -337,6 +363,7 @@
 
 .immersiveShade {
   position: absolute;
+  z-index: 2;
   inset: 0;
   background:
     linear-gradient(180deg, rgba(0, 0, 0, 0.28) 0%, transparent 18%),
@@ -346,6 +373,7 @@
 
 .immersiveOverlay {
   position: absolute;
+  z-index: 5;
   inset: 0;
   display: flex;
   align-items: flex-end;
@@ -1040,7 +1068,7 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  z-index: 1;
+  z-index: 3;
   padding: 3px 8px;
   border-radius: 999px;
   font-size: 10px;
@@ -1316,7 +1344,7 @@
   position: absolute;
   top: 8px;
   left: 8px;
-  z-index: 1;
+  z-index: 3;
   padding: 2px 7px;
   border-radius: 999px;
   font-size: 10px;
