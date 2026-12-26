@@ -181,6 +181,7 @@ vi.mock('@/services/auth/tokenStore', () => ({
     set: vi.fn(),
     clear: vi.fn(),
   },
+  onTokenStoreChange: () => () => undefined,
 }))
 
 vi.mock('@capacitor/app', () => ({

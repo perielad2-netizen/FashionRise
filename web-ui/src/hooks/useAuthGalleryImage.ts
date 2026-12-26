@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { tokenStore } from '@/services/auth/tokenStore'
+import { onTokenStoreChange, tokenStore } from '@/services/auth/tokenStore'
 import { fetchGalleryImageBlob } from '@/services/galleryApi'
 
 /** Keep current + next/previous looks; never grow without bound. */
@@ -12,27 +12,61 @@ type CacheEntry = {
 
 const cache = new Map<string, CacheEntry>()
 const inflight = new Map<string, Promise<string>>()
+const retainCount = new Map<string, number>()
+const pendingRevoke = new Set<string>()
+let cacheEpoch = 0
+let lastSession = ''
 
 function sessionFingerprint(): string {
-  const token = tokenStore.get()?.accessToken
-  if (!token) return 'anon'
-  return `${token.length}:${token.slice(0, 8)}:${token.slice(-8)}`
+  const tokens = tokenStore.get()
+  if (!tokens?.accessToken) return 'anon'
+  const access = tokens.accessToken
+  const refresh = tokens.refreshToken || ''
+  return `${access.length}:${access.slice(0, 8)}:${access.slice(-8)}:${refresh.slice(-8)}`
 }
 
 function cacheKey(galleryItemId: string, session: string): string {
   return `${session}:${galleryItemId}`
 }
 
-function revokeEntry(entry: CacheEntry | undefined): void {
-  if (entry?.url) URL.revokeObjectURL(entry.url)
+function retained(url: string): boolean {
+  return (retainCount.get(url) || 0) > 0
 }
 
-function pruneOtherSessions(session: string): void {
-  for (const [key, entry] of cache) {
-    if (entry.session === session) continue
-    cache.delete(key)
-    revokeEntry(entry)
+function revokeUrl(url: string | undefined): void {
+  if (!url) return
+  if (retained(url)) {
+    pendingRevoke.add(url)
+    return
   }
+  pendingRevoke.delete(url)
+  URL.revokeObjectURL(url)
+}
+
+function dropCache(): void {
+  for (const entry of cache.values()) revokeUrl(entry.url)
+  cache.clear()
+  inflight.clear()
+}
+
+function syncSession(): string {
+  const session = sessionFingerprint()
+  if (!lastSession) {
+    lastSession = session
+    return session
+  }
+  if (session !== lastSession) {
+    lastSession = session
+    cacheEpoch += 1
+    dropCache()
+  }
+  return session
+}
+
+if (typeof onTokenStoreChange === 'function') {
+  onTokenStoreChange(() => {
+    syncSession()
+  })
 }
 
 function evictLru(): void {
@@ -41,7 +75,7 @@ function evictLru(): void {
     if (!oldest) break
     const entry = cache.get(oldest)
     cache.delete(oldest)
-    revokeEntry(entry)
+    revokeUrl(entry?.url)
   }
 }
 
@@ -65,22 +99,37 @@ async function decodeObjectUrl(url: string): Promise<void> {
   }
 }
 
+export function retainGalleryImageUrl(url: string | null | undefined): void {
+  if (!url) return
+  retainCount.set(url, (retainCount.get(url) || 0) + 1)
+}
+
+export function releaseGalleryImageUrl(url: string | null | undefined): void {
+  if (!url) return
+  const next = (retainCount.get(url) || 0) - 1
+  if (next > 0) {
+    retainCount.set(url, next)
+    return
+  }
+  retainCount.delete(url)
+  if (pendingRevoke.has(url)) revokeUrl(url)
+}
+
 export function peekGalleryImageUrl(galleryItemId: string): string | null {
-  const session = sessionFingerprint()
-  pruneOtherSessions(session)
+  const session = syncSession()
   return touchCache(cacheKey(galleryItemId, session))?.url ?? null
 }
 
 export function clearGalleryImageCache(): void {
-  for (const entry of cache.values()) revokeEntry(entry)
-  cache.clear()
-  inflight.clear()
+  cacheEpoch += 1
+  dropCache()
+  lastSession = sessionFingerprint()
 }
 
 /** Fetch, decode, and remember one authenticated gallery image for this session. */
 export async function loadGalleryImage(galleryItemId: string): Promise<string> {
-  const session = sessionFingerprint()
-  pruneOtherSessions(session)
+  const session = syncSession()
+  const epoch = cacheEpoch
   const key = cacheKey(galleryItemId, session)
   const hit = touchCache(key)
   if (hit) return hit.url
@@ -91,7 +140,7 @@ export async function loadGalleryImage(galleryItemId: string): Promise<string> {
     const blob = await fetchGalleryImageBlob(galleryItemId)
     const url = URL.createObjectURL(blob)
     await decodeObjectUrl(url)
-    if (sessionFingerprint() !== session) {
+    if (cacheEpoch !== epoch || sessionFingerprint() !== session) {
       URL.revokeObjectURL(url)
       throw new Error('Gallery image session changed')
     }
@@ -104,7 +153,7 @@ export async function loadGalleryImage(galleryItemId: string): Promise<string> {
     evictLru()
     return url
   })().finally(() => {
-    inflight.delete(key)
+    if (inflight.get(key) === work) inflight.delete(key)
   })
 
   inflight.set(key, work)
@@ -123,6 +172,7 @@ export const __galleryImageCacheTestUtils = {
   clear: clearGalleryImageCache,
   size: () => cache.size,
   max: GALLERY_IMAGE_CACHE_MAX,
+  retained: (url: string) => retainCount.get(url) || 0,
 }
 
 /** Lazy authenticated object URL for a published Runway gallery image. */
@@ -170,5 +220,12 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
     }
   }, [galleryItemId, enabled])
 
-  return { url: cached || url, error, loading: cached ? false : loading }
+  const displayUrl = cached || url
+  useEffect(() => {
+    if (!displayUrl) return
+    retainGalleryImageUrl(displayUrl)
+    return () => releaseGalleryImageUrl(displayUrl)
+  }, [displayUrl])
+
+  return { url: displayUrl, error, loading: cached ? false : loading }
 }

@@ -8,6 +8,8 @@ import {
   loadGalleryImage,
   peekGalleryImageUrl,
   preloadGalleryImages,
+  releaseGalleryImageUrl,
+  retainGalleryImageUrl,
   useAuthGalleryImage,
 } from './useAuthGalleryImage'
 
@@ -24,7 +26,8 @@ describe('useAuthGalleryImage cache', () => {
     fetchGalleryImageBlob.mockImplementation(async (id: string) => new Blob([id], { type: 'image/png' }))
     tokenStore.set({ accessToken: 'session-a-token', refreshToken: 'refresh-a' })
     if (typeof URL.createObjectURL !== 'function') {
-      URL.createObjectURL = vi.fn(() => `blob:${Math.random()}`)
+      let n = 0
+      URL.createObjectURL = vi.fn(() => `blob:test-${++n}`)
     }
     if (typeof URL.revokeObjectURL !== 'function') {
       URL.revokeObjectURL = vi.fn()
@@ -62,6 +65,32 @@ describe('useAuthGalleryImage cache', () => {
     revoke.mockRestore()
   })
 
+  it('does not revoke an in-use URL when the cache evicts it', async () => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const first = await loadGalleryImage('look-1')
+    retainGalleryImageUrl(first)
+    for (let i = 2; i <= GALLERY_IMAGE_CACHE_MAX + 2; i += 1) {
+      await loadGalleryImage(`look-${i}`)
+    }
+    expect(peekGalleryImageUrl('look-1')).toBeNull()
+    expect(revoke.mock.calls.some((call) => call[0] === first)).toBe(false)
+    expect(__galleryImageCacheTestUtils.retained(first)).toBe(1)
+    releaseGalleryImageUrl(first)
+    expect(revoke.mock.calls.some((call) => call[0] === first)).toBe(true)
+    revoke.mockRestore()
+  })
+
+  it('reloads an evicted look so reverse scrolling still works after the cache bound', async () => {
+    for (let i = 1; i <= GALLERY_IMAGE_CACHE_MAX + 2; i += 1) {
+      await loadGalleryImage(`look-${i}`)
+    }
+    expect(peekGalleryImageUrl('look-1')).toBeNull()
+    const again = await loadGalleryImage('look-1')
+    expect(again).toBeTruthy()
+    expect(fetchGalleryImageBlob).toHaveBeenCalledWith('look-1')
+    expect(peekGalleryImageUrl('look-1')).toBe(again)
+  })
+
   it('drops cached URLs when the auth session changes', async () => {
     await loadGalleryImage('look-1')
     expect(peekGalleryImageUrl('look-1')).toBeTruthy()
@@ -69,6 +98,30 @@ describe('useAuthGalleryImage cache', () => {
     expect(peekGalleryImageUrl('look-1')).toBeNull()
     await loadGalleryImage('look-1')
     expect(fetchGalleryImageBlob).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidates the cache on logout and token refresh', async () => {
+    await loadGalleryImage('look-1')
+    tokenStore.set({ accessToken: 'session-a-refreshed', refreshToken: 'refresh-a2' })
+    expect(peekGalleryImageUrl('look-1')).toBeNull()
+    await loadGalleryImage('look-1')
+    tokenStore.clear()
+    expect(peekGalleryImageUrl('look-1')).toBeNull()
+  })
+
+  it('discards a pending download after logout or account switch', async () => {
+    let releaseBlob: ((blob: Blob) => void) | null = null
+    fetchGalleryImageBlob.mockImplementation(
+      () =>
+        new Promise<Blob>((resolve) => {
+          releaseBlob = resolve
+        }),
+    )
+    const pending = loadGalleryImage('look-pending')
+    tokenStore.set({ accessToken: 'session-b-token', refreshToken: 'refresh-b' })
+    releaseBlob?.(new Blob(['late'], { type: 'image/png' }))
+    await expect(pending).rejects.toThrow(/session changed/i)
+    expect(peekGalleryImageUrl('look-pending')).toBeNull()
   })
 
   it('returns a cache hit immediately from the hook', async () => {
