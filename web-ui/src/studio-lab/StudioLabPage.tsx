@@ -386,6 +386,25 @@ function StudioLabChrome({ engine, input }: { engine: StudioEngine; input: Input
 
       {panel === 'menu' ? (
         <Sheet title="Studio Lab" onClose={() => setPanel(null)} side>
+          <button type="button" className={styles.wide} onClick={() => void testDevice()}>
+            <Gauge /> Test this device (about 1 minute)
+          </button>
+          <button type="button" className={styles.wide} onClick={() => void startInputTest()}>
+            <Hand /> Test my finger and pen
+          </button>
+          {results || realInput ? (
+            <button
+              type="button"
+              className={styles.wide}
+              onClick={() => {
+                setPanel(null)
+                void readDevice().then((d) => setReport(buildReport(d, results, realInput)))
+              }}
+            >
+              <ClipboardCopy /> Show the report
+            </button>
+          ) : null}
+          <h3>Drawing</h3>
           <button type="button" className={styles.wide} onClick={() => engine.fit()}>
             <Maximize /> Fit to screen
           </button>
@@ -416,24 +435,6 @@ function StudioLabChrome({ engine, input }: { engine: StudioEngine; input: Input
           <button type="button" className={styles.wide} onClick={loadStress}>
             Load 1,000-stroke artwork
           </button>
-          <button type="button" className={styles.wide} onClick={() => void testDevice()}>
-            <Gauge /> Test this device (about 1 minute)
-          </button>
-          <button type="button" className={styles.wide} onClick={() => void startInputTest()}>
-            <Hand /> Test my finger and pen
-          </button>
-          {results || realInput ? (
-            <button
-              type="button"
-              className={styles.wide}
-              onClick={() => {
-                setPanel(null)
-                void readDevice().then((d) => setReport(buildReport(d, results, realInput)))
-              }}
-            >
-              <ClipboardCopy /> Show the report
-            </button>
-          ) : null}
         </Sheet>
       ) : null}
 
