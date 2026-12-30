@@ -20,7 +20,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-lab-bench-'))
 const report = process.argv[2] || path.join(out, 'results.json')
 const RATE = 240
 const REPEATS = Number(process.env.REPEATS || 3)
-/** Run a single scenario by id, for quick checks. */
+/** Run one scenario by id, or 'renderers' for the renderer comparison alone. */
 const ONLY = process.env.ONLY
 
 const config = {
@@ -214,7 +214,7 @@ try {
     [100, 1],
     [1000, 1],
     [1000, 8],
-  ].filter(() => !ONLY)) {
+  ].filter(() => !ONLY || ONLY === 'renderers')) {
     const page = await browser.newPage()
     await page.goto('http://127.0.0.1:5199/?engine=lab')
     await page.waitForFunction(() => window.studioLabBench?.ready)

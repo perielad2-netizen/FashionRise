@@ -158,7 +158,7 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
     }
     void run('Loading 1,000 strokes', async () => {
       const doc = engine.createDocument(state.documentSize)
-      await fillWithStress(doc, 1000, 6)
+      await fillWithStress(doc, 1000, 4)
       engine.openDocument(doc).dispose()
     })
   }
