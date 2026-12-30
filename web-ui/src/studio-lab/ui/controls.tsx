@@ -148,6 +148,30 @@ export function Switch(props: { label: string; on: boolean; onChange: (on: boole
   )
 }
 
+/** One of a few choices, side by side. */
+export function Segments<T extends string>(props: {
+  label: string
+  value: T
+  options: readonly (readonly [T, ReactNode])[]
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className={styles.segments} role="radiogroup" aria-label={props.label}>
+      {props.options.map(([value, name]) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={props.value === value}
+          onClick={() => props.onChange(value)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** Tall slider at the screen edge for one-thumb changes while drawing. */
 export function QuickSlider(props: {
   label: string

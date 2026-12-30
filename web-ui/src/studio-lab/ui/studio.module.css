@@ -673,6 +673,276 @@
   box-shadow: 0 0 0 3px var(--accent);
 }
 
+/* One line of colours that moves sideways. */
+.swatches[data-row='true'] {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.swatches[data-row='true'] .swatch {
+  flex: none;
+}
+
+/* --- Garments ---------------------------------------------------------- */
+
+.garment {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 560px;
+  max-height: min(40dvh, 340px);
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--surface);
+  box-shadow: 0 -8px 30px rgba(5, 8, 20, 0.35);
+}
+
+.garment[data-collapsed='true'] {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.garmentHead {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  min-height: 58px;
+  padding: 0 10px 0 16px;
+}
+
+.garmentHead h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.garmentHead > .icon:first-child {
+  margin-left: -10px;
+}
+
+.garmentHead .primary {
+  min-height: 42px;
+  margin-left: 6px;
+}
+
+.garmentBody {
+  padding: 0 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.shaping {
+  display: flex;
+}
+
+.shaping .segments {
+  flex: 1;
+}
+
+.shaping button {
+  white-space: nowrap;
+}
+
+.lead {
+  padding: 0 4px 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.colorRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.root .colorRow > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  margin-left: 4px;
+  border: 2px solid #fff;
+  border-radius: 14px;
+}
+
+.colorRow > button svg {
+  width: 20px;
+  color: #fff;
+  filter: drop-shadow(0 0 2px #000);
+}
+
+.chips {
+  display: flex;
+  gap: 8px;
+  padding: 6px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.root .chips button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--raised);
+  font-size: 14px;
+}
+
+.root .chips button[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+
+.fabrics {
+  display: flex;
+  gap: 8px;
+  padding: 8px 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.root .fabrics button {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  gap: 4px;
+  width: 72px;
+  padding: 0;
+  font-size: 12.5px;
+}
+
+.fabrics :is(canvas, span) {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border: 2px solid var(--line);
+  border-radius: 16px;
+}
+
+.fabrics button[aria-pressed='true'] :is(canvas, span) {
+  border-color: #fff;
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 6px 4px;
+}
+
+.root .pair button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  border-radius: 14px;
+  background: var(--raised);
+  font-size: 14px;
+}
+
+.root .pair button[aria-pressed='true'] {
+  background: var(--accent);
+}
+
+.pair svg {
+  width: 18px;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+}
+
+.openArea {
+  margin: 0 4px 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff;
+  color: #1a1a1f;
+  font-size: 14px;
+}
+
+.openArea div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 4px;
+}
+
+.root .openArea button {
+  min-height: 40px;
+  padding: 0;
+  color: #a81d5f;
+  font-weight: 600;
+}
+
+.lasso {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.lasso polygon {
+  fill: rgba(214, 51, 127, 0.12);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.root .inside {
+  position: absolute;
+  bottom: calc(var(--bottom) + var(--dock) + 10px);
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px 0 16px;
+  border: 1px solid var(--accent);
+  border-radius: 20px;
+  background: var(--surface);
+  font-size: 13.5px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.inside svg {
+  width: 16px;
+}
+
+.root [hidden] {
+  display: none;
+}
+
+/* The panel is at the bottom, so messages move to the top. */
+.interface[data-filling='true'] .notice {
+  top: calc(var(--top) + 54px);
+  bottom: auto;
+}
+
 /* --- Layers ------------------------------------------------------------ */
 
 .layers {
@@ -934,6 +1204,10 @@
   font-size: 12px;
 }
 
+.root .primary:disabled {
+  opacity: 0.4;
+}
+
 .root .primary {
   display: inline-flex;
   align-items: center;
@@ -1122,6 +1396,18 @@
   color: #86efac;
 }
 
+/* The six tools and the side switch still have to fit next to each other. */
+@media (orientation: portrait) and (max-width: 400px) {
+  .side {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    min-width: 50px;
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+}
+
 /* --- Landscape: tools move to the side, away from the page -------------- */
 
 @media (orientation: landscape) {
@@ -1166,6 +1452,26 @@
 
   .notice {
     bottom: calc(var(--bottom) + 8px);
+  }
+
+  .garment {
+    top: 50%;
+    right: var(--right);
+    bottom: auto;
+    left: auto;
+    width: min(330px, 44vw);
+    max-height: calc(100dvh - var(--top) - var(--bottom));
+    border-bottom: 1px solid var(--line);
+    border-radius: 22px;
+    transform: translateY(-50%);
+  }
+
+  .interface[data-filling='true'] .top {
+    right: calc(var(--right) + min(330px, 44vw) + 8px);
+  }
+
+  .root .inside {
+    bottom: var(--bottom);
   }
 
   .sheet,

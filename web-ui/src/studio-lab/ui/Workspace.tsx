@@ -7,9 +7,11 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  PaintBucket,
   PersonStanding,
   Redo2,
   Undo2,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ArtworkDocument } from '../engine/artworkDocument'
@@ -26,6 +28,7 @@ import { nudgeSize, sizeAt, sliderAt } from './brushSize'
 import { ColorSheet } from './ColorSheet'
 import { IconButton, QuickSlider } from './controls'
 import { CroquisSheet } from './CroquisSheet'
+import { GarmentPanel } from './GarmentPanel'
 import { LayersSheet } from './LayersSheet'
 import { MenuSheet } from './MenuSheet'
 import { ProjectsScreen } from './ProjectsScreen'
@@ -45,10 +48,12 @@ const SAVE_TEXT: Record<SaveStatus, string> = {
 }
 const NOTICE_MS = 5000
 
-export function Workspace({ engine, input, session }: Studio) {
+export function Workspace({ engine, input, session, garments }: Studio) {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
   const { subscribe, getState } = session ?? noSession
   const saved = useSyncExternalStore(subscribe, getState)
+  const garment = useSyncExternalStore(garments.subscribe, garments.getState)
+  const filling = garment.open
   const [panel, setPanel] = useState<Panel>(null)
   const [immersive, setImmersive] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -103,7 +108,14 @@ export function Workspace({ engine, input, session }: Studio) {
   }, [engine, state.notice])
 
   const close = useCallback(() => setPanel(null), [])
-  const toggle = (next: Panel) => setPanel((current) => (current === next ? null : next))
+  const toggle = (next: Panel) => {
+    garments.close()
+    setPanel((current) => (current === next ? null : next))
+  }
+  /** While a garment is being shaped, undo takes back its last step first. */
+  const undo = useCallback(() => {
+    if (!garments.undo()) engine.undo()
+  }, [engine, garments])
   /** The first tap picks the tool, a tap on the picked tool opens its settings. */
   const pickTool = useCallback(
     (eraser: boolean) => {
@@ -114,12 +126,13 @@ export function Workspace({ engine, input, session }: Studio) {
   )
 
   const setFullscreen = useCallback((on: boolean) => {
+    garments.close()
     setImmersive(on)
     setPanel(null)
     // Phones without this call still get the emptier screen.
     if (on) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => undefined)
     else if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
-  }, [])
+  }, [garments])
   useEffect(() => {
     const onChange = () => !document.fullscreenElement && setImmersive(false)
     document.addEventListener('fullscreenchange', onChange)
@@ -128,7 +141,9 @@ export function Workspace({ engine, input, session }: Studio) {
 
   const mustChoose = session !== null && saved.project === null && busy === null
   const blocked = busy !== null || testing || panel === 'projects' || mustChoose
-  useShortcuts(engine, blocked, pickTool)
+  useShortcuts(engine, blocked, undo, pickTool)
+  const active = state.layers.find((l) => l.id === state.activeLayerId)
+  const inside = active && !active.fill ? state.regions.find((r) => r.id === active.regionId) : undefined
 
   const exportPng = (options: { paper: boolean; reference: boolean }) =>
     start('Exporting', async () => {
@@ -150,7 +165,7 @@ export function Workspace({ engine, input, session }: Studio) {
 
   return (
     <>
-      <div className={styles.interface} inert={busy !== null}>
+      <div className={styles.interface} data-filling={filling} inert={busy !== null}>
       {chrome && !immersive ? (
         <>
           <header className={styles.top}>
@@ -160,6 +175,7 @@ export function Workspace({ engine, input, session }: Studio) {
               aria-label="Designs"
               disabled={!session}
               onClick={() => {
+                garments.close()
                 setPanel('projects')
                 void session?.saveNow(true).then(() => session.refreshList())
               }}
@@ -173,10 +189,10 @@ export function Workspace({ engine, input, session }: Studio) {
               </span>
             </button>
             <div className={styles.pill}>
-              <IconButton label="Undo" disabled={!state.canUndo} onClick={() => engine.undo()}>
+              <IconButton label="Undo" disabled={!state.canUndo && !garment.draft} onClick={undo}>
                 <Undo2 />
               </IconButton>
-              <IconButton label="Redo" disabled={!state.canRedo} onClick={() => engine.redo()}>
+              <IconButton label="Redo" disabled={!state.canRedo || garment.draft !== null} onClick={() => engine.redo()}>
                 <Redo2 />
               </IconButton>
               <IconButton label="Full screen" onClick={() => setFullscreen(true)}>
@@ -188,7 +204,9 @@ export function Workspace({ engine, input, session }: Studio) {
             </div>
           </header>
 
-          <div className={styles.dock} role="toolbar" aria-label="Drawing tools">
+          {filling ? <GarmentPanel tool={garments} {...{ engine, session, state }} run={start} /> : null}
+
+          <div className={styles.dock} hidden={filling} role="toolbar" aria-label="Drawing tools">
             <IconButton
               label={BRUSHES[erasing ? lastBrush : state.brush].name}
               active={!erasing}
@@ -207,6 +225,15 @@ export function Workspace({ engine, input, session }: Studio) {
             </IconButton>
             <IconButton label="Color" expanded={panel === 'color'} onClick={() => toggle('color')}>
               <span className={styles.colorDot} style={{ background: state.color }} />
+            </IconButton>
+            <IconButton
+              label="Fill garments"
+              onClick={() => {
+                setPanel(null)
+                garments.open()
+              }}
+            >
+              <PaintBucket />
             </IconButton>
             <IconButton label="Layers" expanded={panel === 'layers'} onClick={() => toggle('layers')}>
               <Layers />
@@ -233,7 +260,18 @@ export function Workspace({ engine, input, session }: Studio) {
             ) : null}
           </div>
 
-          <div className={styles.quickBar}>
+          {inside && !filling ? (
+            <button
+              type="button"
+              className={styles.inside}
+              aria-label={`Stop painting inside ${inside.name}`}
+              onClick={() => engine.leaveGarment()}
+            >
+              Inside {inside.name} <X />
+            </button>
+          ) : null}
+
+          <div className={styles.quickBar} hidden={filling}>
             <QuickSlider
               label="Brush size"
               value={sliderAt(brush, settings.size)}
@@ -360,7 +398,12 @@ function SizeDot({ size, color }: { size: number; color: string }) {
   return <i style={{ width: shown, height: shown, background: color }} />
 }
 
-function useShortcuts(engine: StudioEngine, blocked: boolean, pickTool: (eraser: boolean) => void) {
+function useShortcuts(
+  engine: StudioEngine,
+  blocked: boolean,
+  undo: () => void,
+  pickTool: (eraser: boolean) => void,
+) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const { target } = event
@@ -371,7 +414,7 @@ function useShortcuts(engine: StudioEngine, blocked: boolean, pickTool: (eraser:
         if (key !== 'z' && key !== 'y') return
         event.preventDefault()
         if (key === 'y' || event.shiftKey) engine.redo()
-        else engine.undo()
+        else undo()
         return
       }
       if (key === 'b' || key === 'e') pickTool(key === 'e')
@@ -384,7 +427,7 @@ function useShortcuts(engine: StudioEngine, blocked: boolean, pickTool: (eraser:
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [engine, blocked, pickTool])
+  }, [engine, blocked, undo, pickTool])
 }
 
 /** The two device tests. Both draw on pages of their own and put the design back afterwards. */

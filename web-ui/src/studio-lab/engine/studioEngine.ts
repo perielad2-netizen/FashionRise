@@ -44,6 +44,7 @@ import {
   zoomView,
   type Point,
   type Size,
+  toScreen,
 } from './viewport'
 
 export const DEFAULT_DOCUMENT: Size = { width: 2048, height: 2732 }
@@ -76,6 +77,9 @@ export type FingerTool = {
   end: () => void
   cancel: () => void
 }
+
+type Covered = { top: number; right: number; bottom: number }
+export const NOT_COVERED: Covered = { top: 0, right: 0, bottom: 0 }
 
 type StrokeInput = {
   samples: number
@@ -145,6 +149,7 @@ export class StudioEngine {
   private screen: Size = { width: 1, height: 1 }
   private pixelRatio = 1
   private fitted = true
+  private covered: Covered = NOT_COVERED
   private disposed = false
 
   private frameId: number | null = null
@@ -231,9 +236,21 @@ export class StudioEngine {
 
   /** Show the whole page, upright. */
   fit(): void {
-    this.applyView(fitView(this.doc, this.screen))
+    const { top, right, bottom } = this.covered
+    const free = {
+      width: this.screen.width - right * this.pixelRatio,
+      height: this.screen.height - (top + bottom) * this.pixelRatio,
+    }
+    const view = fitView(this.doc, free)
+    this.applyView({ ...view, ty: view.ty + top * this.pixelRatio })
     this.fitted = true
     this.publish()
+  }
+
+  /** Parts of the screen under a panel, in CSS pixels. A page that is fitted moves out from under it. */
+  setCovered(covered: Covered): void {
+    this.covered = covered
+    if (this.fitted) this.fit()
   }
 
   zoomBy(factor: number, cssAnchor?: Point): void {
@@ -329,6 +346,11 @@ export class StudioEngine {
 
   getView(): LabView {
     return this.renderer.view
+  }
+
+  documentToCss(point: Point): Point {
+    const { x, y } = toScreen(this.renderer.view, point)
+    return { x: x / this.pixelRatio, y: y / this.pixelRatio }
   }
 
   cssToDocument(point: Point): Point {
@@ -566,6 +588,13 @@ export class StudioEngine {
     this.edit(() => this.doc.updateLayer(id, patch))
   }
 
+  /** Back from painting inside a garment to the topmost layer for the whole page. */
+  leaveGarment(): void {
+    const layer = this.doc.layers.filter((l) => !l.fill && !l.regionId && l.visible && !l.locked).at(-1)
+    if (layer) this.selectLayer(layer.id)
+    else this.addLayer()
+  }
+
   addLayer(): void {
     if (!this.edit(() => this.doc.addLayer() !== null)) this.explainLayerLimit()
   }
@@ -574,7 +603,7 @@ export class StudioEngine {
     if (!this.edit(() => this.doc.duplicateLayer(id) !== null)) this.explainLayerLimit()
   }
 
-  private explainLayerLimit(): void {
+  explainLayerLimit(): void {
     this.setNotice(`A drawing can have up to ${MAX_LAYERS} layers.`)
   }
 

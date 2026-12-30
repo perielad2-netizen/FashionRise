@@ -3,6 +3,7 @@ import { InputController } from './engine/inputController'
 import { StudioEngine } from './engine/studioEngine'
 import { ProjectSession } from './project/session'
 import { ProjectStore } from './project/store'
+import { GarmentTool } from './tools/garmentTool'
 import { loadPreferences, savePreferences } from './ui/preferences'
 import styles from './ui/studio.module.css'
 import { Workspace } from './ui/Workspace'
@@ -10,6 +11,7 @@ import { Workspace } from './ui/Workspace'
 export type Studio = {
   engine: StudioEngine
   input: InputController
+  garments: GarmentTool
   /** Null when this browser refuses to store anything, for example in private mode. */
   session: ProjectSession | null
   userId: string
@@ -34,6 +36,7 @@ export function StudioLabPage() {
     const engine = new StudioEngine(canvas)
     loadPreferences(engine, userId)
     const input = new InputController(stage, engine)
+    const garments = new GarmentTool(engine)
     let session: ProjectSession | null = null
     let closed = false
 
@@ -57,7 +60,7 @@ export function StudioLabPage() {
       })
       .catch(() => undefined)
       .then(() => {
-        if (!closed) setStudio({ engine, input, session, userId })
+        if (!closed) setStudio({ engine, input, garments, session, userId })
       })
 
     return () => {
@@ -67,6 +70,7 @@ export function StudioLabPage() {
       document.removeEventListener('visibilitychange', keepPreferences)
       keepPreferences()
       input.dispose()
+      garments.dispose()
       void session?.dispose()
       engine.dispose()
       setStudio(null)

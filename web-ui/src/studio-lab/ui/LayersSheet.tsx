@@ -17,8 +17,8 @@ import {
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { EngineState, LayerState, StudioEngine } from '../engine/studioEngine'
-import type { BlendMode } from '../engine/types'
-import { IconButton, RangeRow, Sheet, Switch } from './controls'
+import type { BlendMode, GarmentRegion } from '../engine/types'
+import { IconButton, RangeRow, Segments, Sheet, Switch } from './controls'
 import styles from './studio.module.css'
 
 const BLENDS: [BlendMode, string][] = [
@@ -58,6 +58,7 @@ export function LayersSheet(props: { engine: StudioEngine; state: EngineState; o
             isTop={index === 0}
             isBottom={index === topFirst.length - 1}
             revision={state.revision}
+            garment={state.regions.find((r) => r.id === layer.regionId)}
           />
         ))}
       </ul>
@@ -72,6 +73,7 @@ function LayerRow(props: {
   isTop: boolean
   isBottom: boolean
   revision: number
+  garment: GarmentRegion | undefined
 }) {
   const { engine, layer, active, isTop, isBottom } = props
   const [renaming, setRenaming] = useState(false)
@@ -103,7 +105,7 @@ function LayerRow(props: {
           >
             {layer.clipped && !isBottom ? <CornerLeftDown aria-label="Clipped to the layer below" /> : null}
             <span>{layer.name}</span>
-            <small>{describe(layer)}</small>
+            <small>{describe(layer, props.garment)}</small>
           </button>
         )}
         <IconButton
@@ -126,19 +128,12 @@ function LayerRow(props: {
             value={layer.opacity}
             onChange={(opacity) => engine.updateLayer(layer.id, { opacity })}
           />
-          <div className={styles.segments} role="radiogroup" aria-label="Blending">
-            {BLENDS.map(([blend, name]) => (
-              <button
-                key={blend}
-                type="button"
-                role="radio"
-                aria-checked={layer.blend === blend}
-                onClick={() => engine.updateLayer(layer.id, { blend })}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
+          <Segments
+            label="Blending"
+            value={layer.blend}
+            options={BLENDS}
+            onChange={(blend) => engine.updateLayer(layer.id, { blend })}
+          />
           {isBottom ? null : (
             <Switch
               label="Clip to layer below"
@@ -175,8 +170,11 @@ function LayerRow(props: {
   )
 }
 
-function describe({ opacity, blend }: LayerState): string {
+function describe({ opacity, blend, fill }: LayerState, garment: GarmentRegion | undefined): string {
+  const source = fill?.fabric?.source
   const parts = [
+    ...(fill ? [source ? `Fabric: ${source.kind === 'builtin' ? source.id : source.name}` : 'Garment color'] : []),
+    ...(garment && !fill ? [`Inside ${garment.name}`] : []),
     ...(blend === 'normal' ? [] : [BLENDS.find(([id]) => id === blend)![1]]),
     ...(opacity === 1 ? [] : [`${Math.round(opacity * 100)}%`]),
   ]
