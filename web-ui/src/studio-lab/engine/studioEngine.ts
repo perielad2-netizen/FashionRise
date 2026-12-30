@@ -1,5 +1,5 @@
 import { ArtworkDocument, type DocumentChange } from './artworkDocument'
-import { PerfMonitor } from './perfMonitor'
+import { afterNextPaint, PerfMonitor } from './perfMonitor'
 import { PAPER_COLOR, StudioRenderer } from './renderer'
 import { StrokeBuilder } from './strokeBuilder'
 import {
@@ -21,6 +21,16 @@ export type EngineOptions = {
   createCanvas?: CanvasFactory
 }
 
+/** Real input is measured per device, apart from the scripted test. */
+export type InputSource = 'touch' | 'pen' | 'mouse'
+
+type StrokeInput = {
+  samples: number
+  firstAt: number
+  lastAt: number
+  pressure: { min: number; max: number }
+}
+
 /** State the UI renders. A new object is published only when one of these changes. */
 export type EngineState = {
   revision: number
@@ -39,6 +49,12 @@ export type EngineState = {
  */
 export class StudioEngine {
   readonly perf = new PerfMonitor()
+  readonly realInput = {
+    touch: new PerfMonitor(),
+    pen: new PerfMonitor(),
+    mouse: new PerfMonitor(),
+    zoom: new PerfMonitor(),
+  }
   style: StrokeStyle = { tool: 'pen', color: '#1a1a1f', size: 10, opacity: 1 }
 
   private doc: ArtworkDocument
@@ -58,6 +74,9 @@ export class StudioEngine {
   private frameId: number | null = null
   private viewDirty = false
   private navigating = false
+  /** Monitors that record the current stroke or gesture. */
+  private monitors: PerfMonitor[] = [this.perf]
+  private strokeInput: StrokeInput = emptyStrokeInput()
   private pendingRect: Rect | null = null
   private pendingSamples = 0
   private oldestSampleAt: number | null = null
@@ -115,7 +134,7 @@ export class StudioEngine {
       width: Math.round(cssWidth * this.pixelRatio),
       height: Math.round(cssHeight * this.pixelRatio),
     }
-    this.renderer.resize(this.screen.width, this.screen.height)
+    this.renderer.resize(this.screen.width, this.screen.height, this.pixelRatio)
     if (this.fitted) this.fit()
     else this.applyView(clampView(this.renderer.view, this.doc, this.screen))
     // Resizing cleared the canvas; repaint now so no blank frame is shown.
@@ -157,19 +176,42 @@ export class StudioEngine {
     )
   }
 
-  /** Gestures move a captured image; a sharp repaint and new caches follow on release. */
-  setNavigating(active: boolean): void {
+  /** Gestures move the finished picture; a sharp repaint and new caches follow on release. */
+  setNavigating(active: boolean, source?: InputSource): void {
     if (this.navigating === active) return
-    this.navigating = active
     if (active) {
       this.flush()
+      this.navigating = true
       this.renderer.beginNavigation()
+      this.record(source ? this.realInput.zoom : null)
     } else {
+      this.navigating = false
       this.renderer.endNavigation()
       this.viewDirty = true
+      this.timeRelease('navigationRelease', performance.now())
     }
-    this.perf.breakRun()
+    this.breakRun()
     this.schedule()
+  }
+
+  resetRealInput(): void {
+    for (const monitor of Object.values(this.realInput)) monitor.reset()
+  }
+
+  private record(extra: PerfMonitor | null): void {
+    this.monitors = extra ? [this.perf, extra] : [this.perf]
+  }
+
+  private breakRun(): void {
+    for (const monitor of this.monitors) monitor.breakRun()
+  }
+
+  private timeRelease(kind: 'strokeRelease' | 'navigationRelease', releasedAt: number): void {
+    const monitors = this.monitors
+    afterNextPaint(() => {
+      const ms = performance.now() - releasedAt
+      for (const monitor of monitors) monitor[kind](ms)
+    })
   }
 
   getView(): LabView {
@@ -200,7 +242,7 @@ export class StudioEngine {
     return this.builder !== null
   }
 
-  beginStroke(point: Point, pressure: number, sampledAt: number): boolean {
+  beginStroke(point: Point, pressure: number, sampledAt: number, source?: InputSource): boolean {
     if (this.builder) return false
     if (!this.doc.activeLayer.visible) {
       this.setNotice('This layer is hidden. Show it to draw on it.')
@@ -211,7 +253,9 @@ export class StudioEngine {
     this.builder = new StrokeBuilder(this.style.size)
     this.strokeStyle = this.style
     this.renderer.beginStroke(this.builder, this.strokeStyle)
-    this.perf.breakRun()
+    this.record(source ? this.realInput[source] : null)
+    this.breakRun()
+    this.strokeInput = emptyStrokeInput()
     this.addSample(point, pressure, sampledAt)
     return true
   }
@@ -221,10 +265,16 @@ export class StudioEngine {
     this.builder.push(point.x, point.y, pressure)
     this.pendingSamples += 1
     this.oldestSampleAt = Math.min(this.oldestSampleAt ?? sampledAt, sampledAt)
+    const input = this.strokeInput
+    if (input.samples === 0) input.firstAt = sampledAt
+    input.samples += 1
+    input.lastAt = sampledAt
+    input.pressure.min = Math.min(input.pressure.min, pressure)
+    input.pressure.max = Math.max(input.pressure.max, pressure)
     this.schedule()
   }
 
-  endStroke(): void {
+  endStroke(releasedAt?: number): void {
     const builder = this.builder
     if (!builder) return
     const startedAt = performance.now()
@@ -238,9 +288,16 @@ export class StudioEngine {
       this.setNotice(error instanceof Error ? error.message : 'The stroke could not be saved.')
     }
     this.renderer.renderDocumentRect(change.rect ?? { x: 0, y: 0, w: 0, h: 0 }, liveArea)
-    this.perf.commit(performance.now() - startedAt)
+    const commitMs = performance.now() - startedAt
+    const { samples, firstAt, lastAt, pressure } = this.strokeInput
+    for (const monitor of this.monitors) {
+      monitor.commit(commitMs)
+      // A tap has no duration to derive a rate from.
+      if (lastAt > firstAt) monitor.strokeInput((1000 * (samples - 1)) / (lastAt - firstAt), pressure)
+    }
+    this.timeRelease('strokeRelease', Math.min(releasedAt || startedAt, startedAt))
     this.clearPendingSamples()
-    this.perf.breakRun()
+    this.breakRun()
     if (change.rect) this.publish()
   }
 
@@ -249,7 +306,7 @@ export class StudioEngine {
     this.builder = null
     this.renderer.cancelStroke()
     this.clearPendingSamples()
-    this.perf.breakRun()
+    this.breakRun()
   }
 
   private clearPendingSamples(): void {
@@ -433,7 +490,10 @@ export class StudioEngine {
     if (drawing && this.pendingSamples > 0) this.renderer.renderLive()
 
     if (drawing || this.navigating) {
-      this.perf.frame(at, performance.now() - startedAt, this.pendingSamples, this.oldestSampleAt)
+      const renderMs = performance.now() - startedAt
+      for (const monitor of this.monitors) {
+        monitor.frame(at, renderMs, this.pendingSamples, this.oldestSampleAt)
+      }
       // Keep ticking even without input, so a still finger is not mistaken for a slow frame.
       this.schedule()
     } else if (repainted) {
@@ -462,7 +522,11 @@ export class StudioEngine {
     this.disposed = true
     this.builder = null
     this.listeners.clear()
-    this.renderer.resize(0, 0)
+    this.renderer.dispose()
     this.doc.dispose()
   }
+}
+
+function emptyStrokeInput(): StrokeInput {
+  return { samples: 0, firstAt: 0, lastAt: 0, pressure: { min: 1, max: 0 } }
 }

@@ -1,4 +1,4 @@
-import type { StudioEngine } from './studioEngine'
+import type { InputSource, StudioEngine } from './studioEngine'
 import type { Point } from './viewport'
 
 type Touch = { id: number; at: Point }
@@ -15,8 +15,13 @@ export function pressureOf(event: Pick<PointerEvent, 'pointerType' | 'pressure'>
   return Math.min(1, event.pressure)
 }
 
+function sourceOf(event: PointerEvent): InputSource {
+  return event.pointerType === 'pen' || event.pointerType === 'mouse' ? event.pointerType : 'touch'
+}
+
 /**
- * One pointer draws and two fingers navigate. A second finger cancels the stroke
+ * Listens on the element around the canvas, because the canvas itself moves during
+ * a gesture. One pointer draws and two fingers navigate. A second finger cancels the stroke
  * the first one started. Once a pen has been used, fingers only navigate, so a
  * resting palm cannot draw.
  */
@@ -46,6 +51,12 @@ export class InputController {
     element.addEventListener('wheel', this.onWheel, options)
     element.addEventListener('contextmenu', (e) => e.preventDefault(), options)
     window.addEventListener('blur', this.reset, options)
+  }
+
+  /** Lets fingers draw again, for example when a tablet changes hands. */
+  forgetPen(): void {
+    this.reset()
+    this.penSeen = false
   }
 
   /** Call after layout changes; reading the rect per event would force layout. */
@@ -90,7 +101,7 @@ export class InputController {
         this.drawingPointer = null
         this.panning = null
         this.waitForLift = true
-        this.engine.setNavigating(true)
+        this.engine.setNavigating(true, 'touch')
       } else if (this.penSeen) {
         this.startPan(event)
       } else if (!this.waitForLift) {
@@ -104,7 +115,7 @@ export class InputController {
   private startStroke(event: PointerEvent): void {
     if (this.drawingPointer !== null) return
     const point = this.engine.cssToDocument(this.local(event))
-    if (this.engine.beginStroke(point, pressureOf(event), event.timeStamp)) {
+    if (this.engine.beginStroke(point, pressureOf(event), event.timeStamp, sourceOf(event))) {
       this.drawingPointer = event.pointerId
       this.drawingType = event.pointerType
     }
@@ -112,14 +123,14 @@ export class InputController {
 
   private startPan(event: PointerEvent): void {
     this.panning = { id: event.pointerId, at: this.local(event) }
-    this.engine.setNavigating(true)
+    this.engine.setNavigating(true, sourceOf(event))
   }
 
   private readonly onMove = (event: PointerEvent): void => {
     if (event.pointerId === this.drawingPointer) {
       event.preventDefault()
       if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) {
-        this.finishStroke()
+        this.finishStroke(event)
         return
       }
       // The browser merges fast input into one event per frame; the merged samples
@@ -155,7 +166,7 @@ export class InputController {
   }
 
   private readonly onUp = (event: PointerEvent): void => {
-    if (event.pointerId === this.drawingPointer) this.finishStroke()
+    if (event.pointerId === this.drawingPointer) this.finishStroke(event)
     this.release(event.pointerId)
   }
 
@@ -167,9 +178,9 @@ export class InputController {
     this.release(event.pointerId)
   }
 
-  private finishStroke(): void {
+  private finishStroke(event: PointerEvent): void {
     this.drawingPointer = null
-    this.engine.endStroke()
+    this.engine.endStroke(event.timeStamp)
   }
 
   private release(pointerId: number): void {

@@ -61,6 +61,7 @@ export type DeviceTestResult = {
 /** Matches a fast digitizer: several samples arrive for every displayed frame. */
 const SAMPLES_PER_SECOND = 240
 const NAVIGATE_MS = 1500
+const ZOOM_GESTURES = 5
 
 /** Stops the test when the page is closed while it runs. */
 async function nextFrame(engine: StudioEngine): Promise<void> {
@@ -72,6 +73,7 @@ async function drawScriptedStroke(
   engine: StudioEngine,
   path: number[],
   durationMs: number,
+  liftAfterMs: number,
 ): Promise<void> {
   const total = path.length / 3
   const startedAt = performance.now()
@@ -89,6 +91,8 @@ async function drawScriptedStroke(
     }
     await nextFrame(engine)
   }
+  // Fingers lift at any moment within a frame, not right after one.
+  await new Promise((resolve) => setTimeout(resolve, liftAfterMs))
   engine.endStroke()
   await nextFrame(engine)
 }
@@ -115,6 +119,7 @@ async function navigate(engine: StudioEngine, center: Point): Promise<void> {
     await nextFrame(engine)
   }
   engine.setNavigating(false)
+  await nextFrame(engine)
 }
 
 async function undoRedoAll(engine: StudioEngine, steps: number): Promise<Distribution> {
@@ -151,8 +156,9 @@ export async function runScene(
       engine.setStyle({ tool: i % 5 === 4 ? 'eraser' : 'pen', size: 14 * unit })
       const samples = Math.round((scene.strokeMs / 1000) * SAMPLES_PER_SECOND)
       const path = wanderingPath(random, scene.document, samples, 14 * unit)
-      await drawScriptedStroke(engine, path, scene.strokeMs)
+      await drawScriptedStroke(engine, path, scene.strokeMs, (i * 5) % 16)
     }
+    await nextFrame(engine)
     const draw = engine.perf.snapshot()
     const memory = engine.memoryBytes()
 
@@ -161,7 +167,7 @@ export async function runScene(
     const historyRebuild = await undoRedoAll(engine, scene.drawnStrokes)
 
     engine.perf.reset()
-    await navigate(engine, center)
+    for (let i = 0; i < ZOOM_GESTURES; i += 1) await navigate(engine, center)
     await nextFrame(engine)
     await nextFrame(engine)
     const navigation = engine.perf.snapshot()

@@ -49,10 +49,12 @@ export class StudioRenderer {
   private cachesValid = false
   private hasAbove = false
   private inkDirty: Rect | null = null
-  /** View captured when a pan or zoom began; null when there is nothing to reuse. */
+  /** View the canvas was painted with when a gesture began; null when it must be repainted. */
   private capturedView: LabView | null = null
-  /** Scale of the whole-page image in `stroke`; null when the capture shows it all. */
-  private overviewScale: number | null = null
+  private showOverview = false
+  /** Whether `stroke` still holds a whole-page image from an earlier gesture. */
+  private overviewValid = false
+  private pixelRatio = 1
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -67,6 +69,22 @@ export class StudioRenderer {
     this.ink = createCanvas(1, 1)
     this.stroke = createCanvas(1, 1)
     this.active = createCanvas(1, 1)
+    Object.assign(canvas.style, { position: 'relative', transformOrigin: '0 0', willChange: 'transform' })
+    Object.assign(this.stroke.style, {
+      position: 'absolute',
+      inset: '0',
+      width: '100%',
+      height: '100%',
+      transformOrigin: '0 0',
+      pointerEvents: 'none',
+      display: 'none',
+    })
+    canvas.before(this.stroke)
+  }
+
+  dispose(): void {
+    this.stroke.remove()
+    this.resize(0, 0)
   }
 
   setDocument(doc: ArtworkDocument): void {
@@ -75,7 +93,8 @@ export class StudioRenderer {
     this.invalidateLayers()
   }
 
-  resize(width: number, height: number): void {
+  resize(width: number, height: number, pixelRatio = 1): void {
+    this.pixelRatio = pixelRatio
     for (const c of [this.canvas, this.below, this.above, this.ink, this.stroke, this.active]) {
       c.width = width
       c.height = height
@@ -87,6 +106,7 @@ export class StudioRenderer {
   invalidateLayers(): void {
     this.cachesValid = false
     this.capturedView = null
+    this.overviewValid = false
   }
 
   setView(view: LabView): void {
@@ -98,6 +118,7 @@ export class StudioRenderer {
 
   /** Repaint everything from tiles. Used for navigation and structural changes. */
   renderAll(): void {
+    this.resetPlacement()
     this.paintBackdrop(this.ctx)
     this.drawLayers(this.ctx, this.doc.layers)
   }
@@ -105,29 +126,18 @@ export class StudioRenderer {
   // --- Navigation ----------------------------------------------------------
 
   /**
-   * Capture the screen so a gesture only moves images, whatever the layer count.
-   * Borrows the live-stroke buffers, which are idle while navigating.
+   * During a gesture the browser moves the finished picture with a CSS transform,
+   * so no canvas is redrawn or uploaded, whatever the layer count. A whole-page
+   * image sits underneath when part of the page is off screen and could appear.
    */
   beginNavigation(): void {
+    this.capturedView = this.view
     const paper = this.paperRect()
     const { width, height } = this.canvas
-    const active = context2d(this.active)
-    resetContext(active)
-    active.drawImage(this.canvas, 0, 0)
-    this.capturedView = this.view
-    this.overviewScale = null
-    if (paper.x >= 0 && paper.y >= 0 && paper.x + paper.w <= width && paper.y + paper.h <= height) {
-      return
-    }
-    // Panning can reveal parts of the page that are off screen now.
-    const scale = Math.min(width / this.doc.width, height / this.doc.height)
-    const current = this.view
-    this.view = { scale, tx: 0, ty: 0 }
-    const overview = context2d(this.stroke)
-    this.paintBackdrop(overview)
-    this.drawLayers(overview, this.doc.layers)
-    this.view = current
-    this.overviewScale = scale
+    this.showOverview =
+      paper.x < 0 || paper.y < 0 || paper.x + paper.w > width || paper.y + paper.h > height
+    if (this.showOverview && !this.overviewValid) this.paintOverview()
+    this.renderNavigation()
   }
 
   endNavigation(): void {
@@ -138,27 +148,37 @@ export class StudioRenderer {
   renderNavigation(): void {
     const from = this.capturedView
     if (!from) return this.renderAll()
-    const ctx = this.ctx
-    this.paintBackdrop(ctx)
-    const area = intersectRect(this.paperRect(), this.screenRect())
-    if (!area) return
-    ctx.save()
-    clipTo(ctx, area)
-    ctx.imageSmoothingQuality = 'low'
     const { scale, tx, ty } = this.view
-    if (this.overviewScale !== null) {
-      const w = Math.floor(this.doc.width * this.overviewScale)
-      const h = Math.floor(this.doc.height * this.overviewScale)
-      ctx.drawImage(this.stroke, 0, 0, w, h, tx, ty, this.doc.width * scale, this.doc.height * scale)
-    }
     const zoom = scale / from.scale
-    ctx.setTransform(zoom, 0, 0, zoom, tx - from.tx * zoom, ty - from.ty * zoom)
-    const captured = intersectRect(this.paperRect(from), this.screenRect())
-    if (captured) {
-      const { x, y, w, h } = captured
-      ctx.drawImage(this.active, x, y, w, h, x, y, w, h)
-    }
-    ctx.restore()
+    this.place(this.canvas, zoom, tx - from.tx * zoom, ty - from.ty * zoom)
+    if (!this.showOverview) return
+    this.stroke.style.display = 'block'
+    this.place(this.stroke, scale / this.overviewScale(), tx, ty)
+  }
+
+  private overviewScale(): number {
+    return Math.min(this.canvas.width / this.doc.width, this.canvas.height / this.doc.height)
+  }
+
+  /** Borrows the live-stroke buffer, which is idle while navigating. */
+  private paintOverview(): void {
+    const current = this.view
+    this.view = { scale: this.overviewScale(), tx: 0, ty: 0 }
+    const ctx = context2d(this.stroke)
+    this.paintBackdrop(ctx)
+    this.drawLayers(ctx, this.doc.layers)
+    this.view = current
+    this.overviewValid = true
+  }
+
+  /** Offsets are in device pixels; CSS wants layout pixels. */
+  private place(canvas: HTMLCanvasElement, zoom: number, x: number, y: number): void {
+    canvas.style.transform = `matrix(${zoom}, 0, 0, ${zoom}, ${x / this.pixelRatio}, ${y / this.pixelRatio})`
+  }
+
+  private resetPlacement(): void {
+    this.canvas.style.transform = ''
+    this.stroke.style.display = 'none'
   }
 
   get cachesReady(): boolean {
@@ -188,6 +208,7 @@ export class StudioRenderer {
   beginStroke(builder: StrokeBuilder, style: StrokeStyle): void {
     this.prepareCaches()
     this.clearInk()
+    this.overviewValid = false
     this.live = { builder, style, painted: 0, tailRect: null }
   }
 
@@ -231,6 +252,7 @@ export class StudioRenderer {
   /** Repaint a document-space rectangle of the active layer. */
   renderDocumentRect(rect: Rect, screenExtra: Rect | null = null): void {
     this.prepareCaches()
+    this.overviewValid = false
     const area = unionRect(this.toScreen(rect), screenExtra)
     if (area) this.composite(area)
   }

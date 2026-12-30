@@ -36,7 +36,7 @@ const config = {
 const SCENARIOS = [
   { id: 'rapid', label: 'Rapid strokes, empty page', existing: 0, strokes: 12, ms: 300 },
   { id: 'art300', label: '300-stroke artwork', existing: 300, strokes: 4, ms: 700 },
-  { id: 'art1000', label: '1,000-stroke artwork', existing: 1000, strokes: 4, ms: 700 },
+  { id: 'art1000', label: '1,000-stroke artwork', existing: 1000, strokes: 10, ms: 700 },
   { id: 'long', label: 'One 8-second stroke', existing: 0, strokes: 1, ms: 8000 },
   { id: 'pinch', label: 'Pinch zoom, 1,000-stroke artwork', existing: 1000, strokes: 0, ms: 2500 },
 ]
@@ -161,7 +161,7 @@ async function runCase(browser, engine, scenario, throttle) {
     frameP95: quantile(drawGaps, 0.95),
     drawCpuPercent: (100 * drawBusy) / drawMs,
     releaseCpuMs: releaseBusy / gestures,
-    releaseFreezeMs: median(releaseGaps),
+    releaseGaps,
     samplesKeptPercent: pinch ? null : 100 * median(kept),
   }
 }
@@ -201,7 +201,15 @@ try {
       }
       for (const [engine, runs] of runsOf) {
         const row = { throttle, scenario: scenario.label, engine: engine.label }
-        for (const key of Object.keys(runs[0])) {
+        const gaps = runs.flatMap((r) => r.releaseGaps)
+        const round = (value) => Math.round(value * 10) / 10
+        row.releaseFreezeMs = {
+          count: gaps.length,
+          median: round(quantile(gaps, 0.5)),
+          p95: round(quantile(gaps, 0.95)),
+          max: round(Math.max(...gaps)),
+        }
+        for (const key of Object.keys(runs[0]).filter((k) => k !== 'releaseGaps')) {
           row[key] =
             runs[0][key] === null ? null : Math.round(median(runs.map((r) => r[key])) * 10) / 10
         }

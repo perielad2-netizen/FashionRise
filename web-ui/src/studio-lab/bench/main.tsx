@@ -94,7 +94,7 @@ function LabEngine() {
     const doc = engine.createDocument({ width: 2048, height: 2732 })
     doc.loadStrokes(doc.activeLayer, createStressStrokes(existing, doc))
     engine.openDocument(doc).dispose()
-    const input = new InputController(canvas, engine)
+    const input = new InputController(canvas.parentElement!, engine)
     publish({
       ready: true,
       lastStrokeSamples: () => (doc.activeLayer.strokes.at(-1)?.points.length ?? 0) / 3,
@@ -105,7 +105,11 @@ function LabEngine() {
       engine.dispose()
     }
   }, [])
-  return <canvas ref={ref} style={{ width: '100%', height: '100%', touchAction: 'none' }} />
+  return (
+    <div style={{ position: 'relative', height: '100%', overflow: 'hidden', touchAction: 'none' }}>
+      <canvas ref={ref} style={{ display: 'block', width: '100%', height: '100%' }} />
+    </div>
+  )
 }
 
 createRoot(document.getElementById('root')!).render(

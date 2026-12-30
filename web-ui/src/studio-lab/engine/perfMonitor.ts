@@ -20,12 +20,19 @@ export type PerfSnapshot = {
   renderCpu: Distribution
   /** Oldest pointer sample in the frame to the end of its draw calls. Excludes display latency. */
   inputToDraw: Distribution
-  /** Pointer release to the finished tiles. */
+  /** Main-thread JavaScript that turns a finished stroke into tiles. */
   commit: Distribution
+  /** Pointer release until the frame showing the finished stroke has been painted. */
+  strokeRelease: Distribution
+  /** The same for the sharp repaint when a pan or zoom ends. */
+  navigationRelease: Distribution
   history: Distribution
   /** Rebuilding the below/above caches after navigation or a layer change. */
   caches: Distribution
   samplesPerFrame: number
+  /** Samples the device delivered per second, merged ones included. */
+  samplesPerSecond: Distribution
+  pressure: { min: number; max: number } | null
 }
 
 export function distribution(values: number[]): Distribution {
@@ -54,6 +61,10 @@ export class PerfMonitor {
   private render: number[] = []
   private latency: number[] = []
   private commits: number[] = []
+  private strokeReleases: number[] = []
+  private navigationReleases: number[] = []
+  private sampleRates: number[] = []
+  private pressure: { min: number; max: number } | null = null
   private history: number[] = []
   private caches: number[] = []
   private samples = 0
@@ -84,6 +95,22 @@ export class PerfMonitor {
     push(this.commits, ms)
   }
 
+  strokeInput(samplesPerSecond: number, pressure: { min: number; max: number }): void {
+    push(this.sampleRates, samplesPerSecond)
+    this.pressure = {
+      min: Math.min(this.pressure?.min ?? 1, pressure.min),
+      max: Math.max(this.pressure?.max ?? 0, pressure.max),
+    }
+  }
+
+  strokeRelease(ms: number): void {
+    push(this.strokeReleases, ms)
+  }
+
+  navigationRelease(ms: number): void {
+    push(this.navigationReleases, ms)
+  }
+
   historyStep(ms: number): void {
     push(this.history, ms)
   }
@@ -97,6 +124,10 @@ export class PerfMonitor {
     this.render = []
     this.latency = []
     this.commits = []
+    this.strokeReleases = []
+    this.navigationReleases = []
+    this.sampleRates = []
+    this.pressure = null
     this.history = []
     this.caches = []
     this.samples = 0
@@ -114,9 +145,29 @@ export class PerfMonitor {
       renderCpu: distribution(this.render),
       inputToDraw: distribution(this.latency),
       commit: distribution(this.commits),
+      strokeRelease: distribution(this.strokeReleases),
+      navigationRelease: distribution(this.navigationReleases),
       history: distribution(this.history),
       caches: distribution(this.caches),
       samplesPerFrame: this.sampledFrames > 0 ? this.samples / this.sampledFrames : 0,
+      samplesPerSecond: distribution(this.sampleRates),
+      pressure: this.pressure,
     }
   }
+}
+
+/**
+ * Runs after the browser has painted the next frame. A canvas records drawing
+ * commands and may only rasterize them when the frame is produced, so timing the
+ * JavaScript alone would hide most of the cost.
+ */
+export function afterNextPaint(callback: () => void): void {
+  requestAnimationFrame(() => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {
+      channel.port1.close()
+      callback()
+    }
+    channel.port2.postMessage(null)
+  })
 }

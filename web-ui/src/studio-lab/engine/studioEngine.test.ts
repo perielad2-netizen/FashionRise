@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArtworkDocument } from './artworkDocument'
 import { InputController } from './inputController'
 import { StudioEngine } from './studioEngine'
-import { createTestCanvas, largestDifference, pixels, rgbaAt } from './testCanvas'
+import { createTestCanvas, largestDifference, onScreen, pixels, rgbaAt } from './testCanvas'
 
 const WIDTH = 360
 const HEIGHT = 420
@@ -119,14 +119,18 @@ describe('StudioEngine rendering', () => {
     if (zoom !== 1) engine.zoomBy(zoom)
     flushFrames()
 
+    const painted = pixels(canvas)
     engine.setNavigating(true)
     engine.zoomBy(0.8)
     engine.panBy(-60, -90)
     flushFrames()
-    const during = pixels(canvas)
+    const during = onScreen(canvas, '#0c1220')
+    // The point of the technique: the gesture itself paints nothing.
+    expect(largestDifference(pixels(canvas), painted)).toBe(0)
     engine.setNavigating(false)
     flushFrames()
     const after = pixels(canvas)
+    expect(largestDifference(onScreen(canvas, '#0c1220'), after)).toBe(0)
 
     expect(shareDiffering(during, after)).toBeLessThan(0.02)
     engine.zoomBy(1.0001)
@@ -146,7 +150,31 @@ describe('StudioEngine rendering', () => {
     engine.panBy(1, 0)
     engine.panBy(-1, 0)
     flushFrames()
-    expect(largestDifference(pixels(canvas), blank)).toBe(0)
+    expect(largestDifference(onScreen(canvas, '#0c1220'), blank)).toBe(0)
+  })
+
+  it('does not show old artwork when a second gesture follows an edit', () => {
+    const { canvas, engine } = setup()
+    engine.setStyle({ color: '#cc3366', size: 60 })
+    engine.zoomBy(2.5)
+    const zoomOut = () => {
+      engine.setNavigating(true)
+      engine.zoomBy(0.4)
+      flushFrames()
+      const during = onScreen(canvas, '#0c1220')
+      engine.setNavigating(false)
+      flushFrames()
+      expect(shareDiffering(during, pixels(canvas))).toBeLessThan(0.02)
+      engine.zoomBy(2.5)
+      flushFrames()
+    }
+    zoomOut()
+    stroke(engine, diagonal(10))
+    zoomOut()
+    engine.undo()
+    zoomOut()
+    engine.redo()
+    zoomOut()
   })
 
   it('undo during a stroke drops only that stroke', () => {
@@ -418,5 +446,37 @@ describe('InputController', () => {
     fire('pointermove', { pointerType: 'mouse', x: 200, y: 120, buttons: 0 })
     expect(engine.isDrawing).toBe(false)
     expect(doc.strokeCount).toBe(1)
+  })
+
+  it('measures finger, pen and zoom separately, from release to painted frame', async () => {
+    const { engine, fire } = setupInput()
+    const line = (pointerType: string, pointerId: number) => {
+      fire('pointerdown', { pointerId, pointerType, x: 100, y: 100, pressure: 0.2 })
+      fire('pointermove', { pointerId, pointerType, x: 150, y: 120, pressure: 0.8 })
+      flushFrames()
+      fire('pointerup', { pointerId, pointerType, x: 150, y: 120 })
+    }
+    line('touch', 1)
+    fire('pointerdown', { pointerId: 2, x: 100, y: 200 })
+    fire('pointerdown', { pointerId: 3, x: 200, y: 200 })
+    fire('pointermove', { pointerId: 3, x: 260, y: 200 })
+    flushFrames()
+    fire('pointerup', { pointerId: 2, x: 100, y: 200 })
+    fire('pointerup', { pointerId: 3, x: 260, y: 200 })
+    line('pen', 4)
+
+    const { touch, pen, mouse, zoom } = engine.realInput
+    await vi.waitFor(() => {
+      flushFrames()
+      expect(touch.snapshot().strokeRelease.count).toBe(1)
+      expect(pen.snapshot().strokeRelease.count).toBe(1)
+      expect(zoom.snapshot().navigationRelease.count).toBe(1)
+    })
+    expect(mouse.snapshot().strokeRelease.count).toBe(0)
+    expect(pen.snapshot().pressure!.min).toBeCloseTo(0.2)
+    expect(pen.snapshot().pressure!.max).toBeCloseTo(0.8)
+
+    engine.resetRealInput()
+    expect(engine.realInput.touch.snapshot().strokeRelease.count).toBe(0)
   })
 })

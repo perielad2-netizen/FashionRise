@@ -2,10 +2,13 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  ClipboardCopy,
   Download,
   Eraser,
   Eye,
   EyeOff,
+  Hand,
+  Gauge,
   Layers,
   Maximize,
   MoreHorizontal,
@@ -20,8 +23,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { runDeviceTest, type DeviceTestFailure, type DeviceTestResult } from './engine/deviceTest'
 import { InputController } from './engine/inputController'
 import type { PerfSnapshot } from './engine/perfMonitor'
+import { buildReport, readDevice, type RealInputResult } from './engine/report'
 import { fillWithStress } from './engine/stressScene'
-import { StudioEngine } from './engine/studioEngine'
+import type { ArtworkDocument } from './engine/artworkDocument'
+import { DEFAULT_DOCUMENT, StudioEngine } from './engine/studioEngine'
 import type { StrokeStyle } from './engine/types'
 import type { Size } from './engine/viewport'
 import styles from './StudioLabPage.module.css'
@@ -62,14 +67,14 @@ type Panel = 'layers' | 'brush' | 'menu' | null
 export function StudioLabPage() {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [engine, setEngine] = useState<StudioEngine | null>(null)
+  const [session, setSession] = useState<{ engine: StudioEngine; input: InputController } | null>(null)
 
   useEffect(() => {
     const stage = stageRef.current
     const canvas = canvasRef.current
     if (!stage || !canvas) return
     const next = new StudioEngine(canvas)
-    const input = new InputController(canvas, next)
+    const input = new InputController(stage, next)
     const measure = () => {
       next.resize(stage.clientWidth, stage.clientHeight, window.devicePixelRatio || 1)
       input.updateBounds()
@@ -77,12 +82,12 @@ export function StudioLabPage() {
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(stage)
-    setEngine(next)
+    setSession({ engine: next, input })
     return () => {
       observer.disconnect()
       input.dispose()
       next.dispose()
-      setEngine(null)
+      setSession(null)
     }
   }, [])
 
@@ -91,18 +96,22 @@ export function StudioLabPage() {
       <div ref={stageRef} className={styles.stage}>
         <canvas ref={canvasRef} className={styles.canvas} aria-label="Drawing canvas" />
       </div>
-      {engine ? <StudioLabChrome engine={engine} /> : null}
+      {session ? <StudioLabChrome {...session} /> : null}
     </div>
   )
 }
 
-function StudioLabChrome({ engine }: { engine: StudioEngine }) {
+function StudioLabChrome({ engine, input }: { engine: StudioEngine; input: InputController }) {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
   const [style, setStyle] = useState<StrokeStyle>(engine.style)
   const [panel, setPanel] = useState<Panel>(null)
   const [showPerf, setShowPerf] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [results, setResults] = useState<(DeviceTestResult | DeviceTestFailure)[] | null>(null)
+  const [realInput, setRealInput] = useState<RealInputResult | null>(null)
+  const [report, setReport] = useState<string | null>(null)
+  /** The user's drawing, put aside while the finger and pen test uses its own page. */
+  const [aside, setAside] = useState<ArtworkDocument | null>(null)
 
   const patchStyle = (patch: Partial<StrokeStyle>) => {
     engine.setStyle(patch)
@@ -176,10 +185,37 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
   const testDevice = () =>
     run('Testing this device', async () => {
       const center = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
-      setResults(
-        await runDeviceTest(engine, center, (label) => setBusy(`Testing this device: ${label}`)),
+      const next = await runDeviceTest(engine, center, (label) =>
+        setBusy(`Testing this device: ${label}`),
       )
+      setResults(next)
+      setReport(buildReport(await readDevice(), next, realInput))
     })
+
+  const startInputTest = () =>
+    run('Preparing the test drawing', async () => {
+      const doc = engine.createDocument(DEFAULT_DOCUMENT)
+      await fillWithStress(doc, 1000, 4)
+      setAside(engine.openDocument(doc))
+      engine.selectLayer(doc.layers[1]!.id)
+      patchStyle({ tool: 'pen' })
+      input.forgetPen()
+      engine.resetRealInput()
+    })
+
+  const finishInputTest = async () => {
+    if (!aside) return
+    const measured: RealInputResult = {
+      touch: engine.realInput.touch.snapshot(),
+      pen: engine.realInput.pen.snapshot(),
+      mouse: engine.realInput.mouse.snapshot(),
+      zoom: engine.realInput.zoom.snapshot(),
+    }
+    engine.openDocument(aside).dispose()
+    setAside(null)
+    setRealInput(measured)
+    setReport(buildReport(await readDevice(), results, measured))
+  }
 
   return (
     <>
@@ -188,7 +224,7 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
           <strong>Studio Lab</strong>
           <span className={styles.badge}>Experimental</span>
         </div>
-        <div className={styles.actions}>
+        <div className={styles.actions} hidden={aside !== null}>
           <IconButton label="Undo" disabled={!state.canUndo} onClick={() => engine.undo()}>
             <Undo2 />
           </IconButton>
@@ -381,13 +417,39 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
             Load 1,000-stroke artwork
           </button>
           <button type="button" className={styles.wide} onClick={() => void testDevice()}>
-            Test this device (about 1 minute)
+            <Gauge /> Test this device (about 1 minute)
           </button>
+          <button type="button" className={styles.wide} onClick={() => void startInputTest()}>
+            <Hand /> Test my finger and pen
+          </button>
+          {results || realInput ? (
+            <button
+              type="button"
+              className={styles.wide}
+              onClick={() => {
+                setPanel(null)
+                void readDevice().then((d) => setReport(buildReport(d, results, realInput)))
+              }}
+            >
+              <ClipboardCopy /> Show the report
+            </button>
+          ) : null}
         </Sheet>
       ) : null}
 
-      {showPerf ? <PerfPanel engine={engine} /> : null}
-      {results ? <ResultsDialog results={results} onClose={() => setResults(null)} /> : null}
+      {showPerf && !aside ? <PerfPanel engine={engine} /> : null}
+      {aside ? <InputTestPanel engine={engine} onFinish={() => void finishInputTest()} /> : null}
+      {report ? (
+        <ReportDialog
+          report={report}
+          missing={results ? (realInput ? null : 'input') : 'device'}
+          onNext={() => {
+            setReport(null)
+            void (results ? startInputTest() : testDevice())
+          }}
+          onClose={() => setReport(null)}
+        />
+      ) : null}
       {state.notice ? (
         <div className={styles.notice} role="status">
           {state.notice}
@@ -460,74 +522,83 @@ function PerfPanel({ engine }: { engine: StudioEngine }) {
       <dd>{perf.renderCpu.p95.toFixed(1)} ms</dd>
       <dt>Input to draw p95</dt>
       <dd>{perf.inputToDraw.p95.toFixed(1)} ms</dd>
-      <dt>Stroke finish max</dt>
-      <dd>{perf.commit.max.toFixed(1)} ms</dd>
+      <dt>Release delay p95</dt>
+      <dd>{perf.strokeRelease.p95.toFixed(1)} ms</dd>
       <dt>Memory</dt>
       <dd>{mb(memory.layers + memory.history + memory.screen)} MB</dd>
     </dl>
   )
 }
 
-function ResultsDialog(props: {
-  results: (DeviceTestResult | DeviceTestFailure)[]
+const INPUT_STEPS = [
+  { key: 'touch', goal: 10, text: 'Draw quick strokes with one finger' },
+  { key: 'zoom', goal: 5, text: 'Zoom in and out with two fingers' },
+  { key: 'pen', goal: 10, text: 'Draw with your pen, if you have one' },
+] as const
+
+function InputTestPanel({ engine, onFinish }: { engine: StudioEngine; onFinish: () => void }) {
+  const count = () =>
+    INPUT_STEPS.map(({ key }) => {
+      const perf = engine.realInput[key].snapshot()
+      return key === 'zoom' ? perf.navigationRelease.count : perf.strokeRelease.count
+    })
+  const [counts, setCounts] = useState(count)
+  useEffect(() => {
+    const timer = window.setInterval(() => setCounts(count()), 400)
+    return () => window.clearInterval(timer)
+  })
+  return (
+    <section className={styles.inputTest} aria-label="Finger and pen test">
+      <ol>
+        {INPUT_STEPS.map(({ key, goal, text }, i) => (
+          <li key={key} data-done={counts[i]! >= goal}>
+            <span>{text}</span>
+            <output>
+              {Math.min(counts[i]!, goal)}/{goal}
+            </output>
+          </li>
+        ))}
+      </ol>
+      <button type="button" className={styles.primary} onClick={onFinish}>
+        Finish and show report
+      </button>
+    </section>
+  )
+}
+
+function ReportDialog(props: {
+  report: string
+  missing: 'device' | 'input' | null
+  onNext: () => void
   onClose: () => void
 }) {
+  const textRef = useRef<HTMLTextAreaElement>(null)
   const [copied, setCopied] = useState(false)
-  const report = JSON.stringify(
-    {
-      userAgent: navigator.userAgent,
-      screen: `${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio}`,
-      results: props.results,
-    },
-    null,
-    2,
-  )
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.report)
+      setCopied(true)
+    } catch {
+      // Blocked or missing on some mobile browsers; the selection route still works there.
+      textRef.current?.select()
+      setCopied(document.execCommand('copy'))
+    }
+  }
+
   return (
-    <div className={styles.dialog} role="dialog" aria-label="Device test results">
-      <h2>Device test results</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Scene</th>
-            <th>Draw fps</th>
-            <th>Missed</th>
-            <th>Zoom fps</th>
-            <th>Finish</th>
-          </tr>
-        </thead>
-        <tbody>
-          {props.results.map((r) => (
-            <tr key={r.scene.id}>
-              <td>{r.scene.label}</td>
-              {'error' in r ? (
-                <td colSpan={4}>{r.error}</td>
-              ) : (
-                <>
-                  <td>{r.draw.fps.toFixed(0)}</td>
-                  <td>{r.draw.missedFramePercent.toFixed(1)}%</td>
-                  <td>{r.navigate.fps.toFixed(0)}</td>
-                  <td>{r.draw.commit.p95.toFixed(0)} ms</td>
-                </>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p>“Missed” is the share of frames over 20 ms. “Finish” is the p95 time to complete a stroke.</p>
-      <textarea readOnly value={report} aria-label="Full report" />
+    <div className={styles.dialog} role="dialog" aria-label="Device report">
+      <h2>Device report</h2>
+      <textarea ref={textRef} readOnly value={props.report} aria-label="Report text" />
+      <button type="button" className={styles.primary} onClick={() => void copy()}>
+        {copied ? 'Copied' : 'Copy report'}
+      </button>
       <div className={styles.dialogActions}>
-        <button
-          type="button"
-          className={styles.wide}
-          onClick={() => {
-            navigator.clipboard?.writeText(report).then(
-              () => setCopied(true),
-              () => setCopied(false),
-            )
-          }}
-        >
-          {copied ? 'Copied' : 'Copy report'}
-        </button>
+        {props.missing ? (
+          <button type="button" className={styles.wide} onClick={props.onNext}>
+            {props.missing === 'input' ? 'Next: finger and pen' : 'Next: device test'}
+          </button>
+        ) : null}
         <button type="button" className={styles.wide} onClick={props.onClose}>
           Close
         </button>
