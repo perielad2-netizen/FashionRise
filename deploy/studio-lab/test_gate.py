@@ -60,6 +60,11 @@ def lab(tmp_path):
     api.shutdown()
 
 
+def test_the_page_learns_only_the_verified_account(tmp_path):
+    (tmp_path / "index.html").write_text('<meta name="studio-user" content="__STUDIO_USER__">')
+    assert Gate(OWNER, tmp_path, "").page.decode() == f'<meta name="studio-user" content="{OWNER}">'
+
+
 def sign_in(lab, token="owner"):
     status, _, headers = lab("POST", "/studio-lab/session", {"Authorization": f"Bearer {token}"})
     return status, (headers["Set-Cookie"] or "").split(";")[0]

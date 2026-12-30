@@ -105,7 +105,10 @@ class Gate:
             for path in root.rglob("*")
             if path.is_file()
         }
-        self.page = self.files.pop(f"{PREFIX}/index.html")
+        # The page keeps drawings in the browser per account, so it needs to know whose they are.
+        self.page = self.files.pop(f"{PREFIX}/index.html").replace(
+            b"__STUDIO_USER__", str(self.allowed).encode()
+        )
 
     def _sign(self, expires: str) -> str:
         return hmac.new(self.key, expires.encode(), hashlib.sha256).hexdigest()
