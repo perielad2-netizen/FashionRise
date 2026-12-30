@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toHex, toHsv, type Hsv } from './color'
 import { PALETTE } from './palette'
 import styles from './studio.module.css'
@@ -9,15 +9,27 @@ export function ColorPicker({ color, onChange }: { color: string; onChange: (col
   const [hsv, setHsv] = useState<Hsv>(() => toHsv(color))
   const [typed, setTyped] = useState<string | null>(null)
 
+  // Undo changes the colour from outside.
+  const known = useRef(color)
+  useEffect(() => {
+    if (color === known.current) return
+    known.current = color
+    setHsv(toHsv(color))
+  }, [color])
+
+  const change = (next: string) => {
+    known.current = next
+    onChange(next)
+  }
   const pick = (next: string) => {
     const picked = toHsv(next)
     setHsv(picked.s === 0 ? { ...picked, h: hsv.h } : picked)
-    onChange(next)
+    change(next)
   }
   const adjust = (patch: Partial<Hsv>) => {
     const next = { ...hsv, ...patch }
     setHsv(next)
-    onChange(toHex(next))
+    change(toHex(next))
   }
 
   return (

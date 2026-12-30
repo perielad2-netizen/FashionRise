@@ -97,7 +97,8 @@ export function Workspace({ engine, input, session, garments }: Studio) {
       const result = await session.start()
       if (result === 'list') setPanel('projects')
       if (result === 'new') setPanel('croquis')
-      if (result === 'recovered') engine.setNotice('Your drawing was recovered after the page closed unexpectedly.')
+      // A damaged design has more to say about itself.
+      if (result === 'recovered' && !engine.getState().notice) engine.setNotice('Your drawing was recovered after the page closed unexpectedly.')
     })
   }, [engine, session, start])
 
@@ -115,6 +116,9 @@ export function Workspace({ engine, input, session, garments }: Studio) {
   /** While a garment is being shaped, undo takes back its last step first. */
   const undo = useCallback(() => {
     if (!garments.undo()) engine.undo()
+  }, [engine, garments])
+  const redo = useCallback(() => {
+    if (!garments.getState().draft) engine.redo()
   }, [engine, garments])
   /** The first tap picks the tool, a tap on the picked tool opens its settings. */
   const pickTool = useCallback(
@@ -141,7 +145,7 @@ export function Workspace({ engine, input, session, garments }: Studio) {
 
   const mustChoose = session !== null && saved.project === null && busy === null
   const blocked = busy !== null || testing || panel === 'projects' || mustChoose
-  useShortcuts(engine, blocked, undo, pickTool)
+  useShortcuts(engine, blocked, undo, redo, pickTool)
   const active = state.layers.find((l) => l.id === state.activeLayerId)
   const inside = active && !active.fill ? state.regions.find((r) => r.id === active.regionId) : undefined
 
@@ -192,7 +196,7 @@ export function Workspace({ engine, input, session, garments }: Studio) {
               <IconButton label="Undo" disabled={!state.canUndo && !garment.draft} onClick={undo}>
                 <Undo2 />
               </IconButton>
-              <IconButton label="Redo" disabled={!state.canRedo || garment.draft !== null} onClick={() => engine.redo()}>
+              <IconButton label="Redo" disabled={!state.canRedo || garment.draft !== null} onClick={redo}>
                 <Redo2 />
               </IconButton>
               <IconButton label="Full screen" onClick={() => setFullscreen(true)}>
@@ -402,6 +406,7 @@ function useShortcuts(
   engine: StudioEngine,
   blocked: boolean,
   undo: () => void,
+  redo: () => void,
   pickTool: (eraser: boolean) => void,
 ) {
   useEffect(() => {
@@ -413,7 +418,7 @@ function useShortcuts(
       if (event.ctrlKey || event.metaKey) {
         if (key !== 'z' && key !== 'y') return
         event.preventDefault()
-        if (key === 'y' || event.shiftKey) engine.redo()
+        if (key === 'y' || event.shiftKey) redo()
         else undo()
         return
       }
@@ -427,7 +432,7 @@ function useShortcuts(
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [engine, blocked, undo, pickTool])
+  }, [engine, blocked, undo, redo, pickTool])
 }
 
 /** The two device tests. Both draw on pages of their own and put the design back afterwards. */

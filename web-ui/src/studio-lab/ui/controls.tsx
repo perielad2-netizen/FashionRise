@@ -113,10 +113,13 @@ export function RangeRow(props: {
   step?: number
   /** Text shown for the value; percent by default. */
   shown?: string
+  /** Pulls a dragged value to common ones. Arrow keys still reach every value. */
+  snap?: (value: number) => number
   onChange: (value: number) => void
 }) {
   const id = useId()
-  const { min = 0, max = 1, value } = props
+  const isDragged = useRef(false)
+  const { min = 0, max = 1, value, snap } = props
   return (
     <div className={styles.row}>
       <label htmlFor={id}>{props.label}</label>
@@ -128,7 +131,12 @@ export function RangeRow(props: {
         step={props.step ?? (max - min) / 100}
         value={value}
         style={{ '--fill': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties}
-        onChange={(e) => props.onChange(Number(e.target.value))}
+        onPointerDown={() => (isDragged.current = true)}
+        onKeyDown={() => (isDragged.current = false)}
+        onChange={(e) => {
+          const next = Number(e.target.value)
+          props.onChange(snap && isDragged.current ? snap(next) : next)
+        }}
       />
       <output htmlFor={id}>{props.shown ?? `${Math.round(value * 100)}%`}</output>
     </div>

@@ -61,8 +61,10 @@ export function GarmentPanel(props: {
 }) {
   const { tool, engine } = props
   const state = useSyncExternalStore(tool.subscribe, tool.getState)
-  const [collapsed, setCollapsed] = useState(false)
+  const [closed, setClosed] = useState(false)
   const { draft } = state
+  // A problem with the area needs an answer.
+  const collapsed = closed && !draft?.problem
   const garment = tool.selected
   const section = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -99,7 +101,7 @@ export function GarmentPanel(props: {
           <IconButton
             label={collapsed ? 'Show settings' : 'Hide settings'}
             expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => setClosed(!collapsed)}
           >
             {collapsed ? <ChevronUp /> : <ChevronDown />}
           </IconButton>
@@ -122,6 +124,11 @@ export function GarmentPanel(props: {
           <div className={styles.garmentBody}>
             {draft?.problem === 'open' ? (
               <OpenArea tool={tool} state={state} />
+            ) : null}
+            {draft?.problem === 'line' ? (
+              <div className={styles.openArea} role="alert">
+                <p>With these settings an area you tapped counts as a line. Raise the tolerance, or tap somewhere else.</p>
+              </div>
             ) : null}
             {draft || !garment ? (
               <Shaping tool={tool} state={state} regions={props.state.regions} />
@@ -383,7 +390,8 @@ function FabricTab(props: {
             max={SIZE_STEPS}
             value={Math.log2(fabric.scale)}
             shown={`${Math.round(fabric.scale * 100)}%`}
-            onChange={(v) => tool.setFabric({ scale: Math.abs(v) < 0.05 ? 1 : 2 ** v })}
+            snap={(v) => (Math.abs(v) < 0.05 ? 0 : v)}
+            onChange={(v) => tool.setFabric({ scale: 2 ** v })}
           />
           <RangeRow
             label="Turn"
@@ -392,7 +400,8 @@ function FabricTab(props: {
             step={1}
             value={fabric.angle}
             shown={`${Math.round(fabric.angle)}°`}
-            onChange={(v) => tool.setFabric({ angle: nearUsualAngle(v) })}
+            snap={nearUsualAngle}
+            onChange={(angle) => tool.setFabric({ angle })}
           />
           <RangeRow
             label="Opacity"

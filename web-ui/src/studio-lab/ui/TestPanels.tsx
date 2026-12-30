@@ -40,8 +40,8 @@ const INPUT_STEPS = [
 export function InputTestPanel({ engine, onFinish }: { engine: StudioEngine; onFinish: () => void }) {
   const count = () =>
     INPUT_STEPS.map(({ key }) => {
-      const perf = engine.realInput[key].snapshot()
-      return key === 'zoom' ? perf.navigationRelease.count : perf.strokeRelease.count
+      const { strokes, gestures } = engine.realInput[key].finished
+      return key === 'zoom' ? gestures : strokes
     })
   const [counts, setCounts] = useState(count)
   useEffect(() => {
