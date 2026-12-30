@@ -84,10 +84,10 @@ export async function readPicture(file: Blob, longest = MAX_IMPORT_EDGE): Promis
   full.close()
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.9))
   if (!blob) throw new Error('This picture is too large for this device.')
-  const image = await createImageBitmap(canvas)
   canvas.width = 0
   canvas.height = 0
-  return { image, blob }
+  // Read back, so it looks the same now as when the design is opened again.
+  return { image: await createImageBitmap(blob), blob }
 }
 
 /** As large as fits on the page. */

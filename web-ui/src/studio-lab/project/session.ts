@@ -287,6 +287,7 @@ export class ProjectSession {
         await project.docs[project.side].restorePixels()
       } catch (error) {
         for (const side of SIDES) project.docs[side].dispose()
+        project.unlock()
         throw error
       }
     } catch (error) {
@@ -341,7 +342,10 @@ export class ProjectSession {
     } catch (error) {
       if (!(error instanceof FormatError) || error instanceof NewerFormatError || !stored.backup) throw error
       try {
-        return await this.read(stored, { ...readManifest(stored.backup), id })
+        const backup = readManifest(stored.backup)
+        // It may have been renamed since.
+        const name = this.state.projects.find((p) => p.id === id)?.name ?? backup.name
+        return await this.read(stored, { ...backup, id, name })
       } catch {
         throw error
       }

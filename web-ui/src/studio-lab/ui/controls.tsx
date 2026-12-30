@@ -109,6 +109,8 @@ export function RangeRow(props: {
   value: number
   min?: number
   max?: number
+  /** A hundredth of the range by default. */
+  step?: number
   /** Text shown for the value; percent by default. */
   shown?: string
   onChange: (value: number) => void
@@ -123,7 +125,7 @@ export function RangeRow(props: {
         type="range"
         min={min}
         max={max}
-        step={(max - min) / 100}
+        step={props.step ?? (max - min) / 100}
         value={value}
         style={{ '--fill': `${((value - min) / (max - min)) * 100}%` } as React.CSSProperties}
         onChange={(e) => props.onChange(Number(e.target.value))}

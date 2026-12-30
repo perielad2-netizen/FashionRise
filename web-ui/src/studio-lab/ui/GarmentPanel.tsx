@@ -45,6 +45,12 @@ const SIZE_STEPS = 2
 /** Height of the bar at the top of the screen. */
 const HEADER = 62
 
+/** Fabric is mostly laid straight, crossways or on the bias. */
+function nearUsualAngle(angle: number): number {
+  const near = Math.round(angle / 45) * 45
+  return Math.abs(angle - near) < 3 ? near : angle
+}
+
 /** Replaces the drawing tools while garments are filled. The page above it stays usable. */
 export function GarmentPanel(props: {
   tool: GarmentTool
@@ -234,9 +240,10 @@ function Shaping(props: { tool: GarmentTool; state: GarmentToolState; regions: E
             label="Edge"
             min={-EDGE_MAX}
             max={EDGE_MAX}
+            step={1}
             value={settings.grow}
             shown={`${settings.grow > 0 ? '+' : ''}${Math.round(settings.grow)}`}
-            onChange={(grow) => tool.refine({ grow: Math.round(grow) })}
+            onChange={(grow) => tool.refine({ grow })}
           />
           <RangeRow
             label="Smooth"
@@ -382,9 +389,10 @@ function FabricTab(props: {
             label="Turn"
             min={-180}
             max={180}
+            step={1}
             value={fabric.angle}
             shown={`${Math.round(fabric.angle)}°`}
-            onChange={(v) => tool.setFabric({ angle: Math.abs(v) < 3 ? 0 : v })}
+            onChange={(v) => tool.setFabric({ angle: nearUsualAngle(v) })}
           />
           <RangeRow
             label="Opacity"

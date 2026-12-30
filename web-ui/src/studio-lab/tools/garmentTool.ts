@@ -183,6 +183,7 @@ export class GarmentTool implements FingerTool {
   move(point: Point): void {
     const { last } = this
     if (!last) return
+    if (this.distance(this.down!, point) > TAP_SLOP) this.wandered = true
     if (this.state.placing) {
       this.moveFabric(point.x - last.x, point.y - last.y)
       this.last = point
@@ -191,7 +192,7 @@ export class GarmentTool implements FingerTool {
       this.ring.push(point.x, point.y)
       this.last = point
       this.onLasso?.(this.ring)
-    } else if (this.distance(this.down!, point) > TAP_SLOP) this.wandered = true
+    }
   }
 
   end(): void {
@@ -200,7 +201,10 @@ export class GarmentTool implements FingerTool {
     if (!down || !last || this.state.placing) return
     if (ring.length > 0) {
       const scale = this.engine.cssScale
-      if (ring.length < 6 || Math.abs(ringArea(Float32Array.from(ring))) * scale * scale < LASSO_MIN_AREA) return
+      if (ring.length < 6 || Math.abs(ringArea(Float32Array.from(ring))) * scale * scale < LASSO_MIN_AREA) {
+        if (!this.wandered) this.selectAt(down)
+        return
+      }
       this.addStep({ mode: this.state.mode, kind: 'lasso', ring: Float32Array.from(ring) })
       return
     }
@@ -225,14 +229,15 @@ export class GarmentTool implements FingerTool {
   private tap(point: Point): void {
     const { width, height } = this.doc
     if (point.x < 0 || point.y < 0 || point.x >= width || point.y >= height) return
-    if (!this.state.draft && !this.state.startNew) {
-      const existing = this.engine.regionAt(point)
-      if (existing) {
-        if (existing.id !== this.state.selectedId) this.select(existing.id)
-        return
-      }
-    }
-    this.addStep({ mode: this.state.mode, kind: 'tap', x: point.x, y: point.y })
+    if (!this.selectAt(point)) this.addStep({ mode: this.state.mode, kind: 'tap', x: point.x, y: point.y })
+  }
+
+  /** Chooses the garment under the finger, unless a new one is being made. */
+  private selectAt(point: Point): boolean {
+    if (this.state.draft || this.state.startNew) return false
+    const existing = this.engine.regionAt(point)
+    if (existing && existing.id !== this.state.selectedId) this.select(existing.id)
+    return existing !== null
   }
 
   // --- Shaping ---------------------------------------------------------------
