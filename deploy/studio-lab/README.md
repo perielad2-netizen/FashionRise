@@ -13,7 +13,7 @@ nginx sends everything under `/studio-lab` to `gate.py`, a separate local servic
 
 A granted session lasts up to 8 hours even if the account signs out. Restarting the service ends all sessions.
 
-The gate has no database access or FashionRise secrets. The lab page is not allowed to make any API call, so it cannot use paid AI or touch user data. If the gate stops, only `/studio-lab` fails.
+The gate has no database access or FashionRise secrets. The lab page is not allowed to make any API call, so it cannot use paid AI or touch user data. The gate writes the account ID into the page, because drawings are stored in the browser per account. If the gate stops, only `/studio-lab` fails.
 
 This repository is public, so the lab's source is too. The lock covers the running preview only.
 
@@ -38,6 +38,10 @@ On the server, as root:
    - Back up the site config outside `sites-enabled`, then add `nginx.conf.snippet` to the HTTPS server block, just before `# Prevent access to hidden files.`
 4. `systemctl restart fashionrise-studio-lab`
 5. First time only: `nginx -t && systemctl reload nginx`
+
+## Roll back
+
+Point `current` at the previous folder in `releases/` with `ln -sfn`, then `systemctl restart fashionrise-studio-lab`. Drawings stay in the owner's browser either way.
 
 ## Turn it off
 

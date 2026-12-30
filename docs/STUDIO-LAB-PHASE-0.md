@@ -1,6 +1,6 @@
 # Studio Lab — Phase 0 and 0.5 (engineering proof of concept)
 
-**Status:** Phase 0.5 private preview is live at `https://fashionrise.app/studio-lab` for the owner's account only, waiting for real-device reports. Not merged, not part of the FashionRise app or any native build. Phase 1 has not started.
+**Status:** finished. The preview now runs [Phase 1A](STUDIO-LAB-PHASE-1A.md); this document records how the engine was chosen and measured. Limitations and test steps below describe the older version.
 
 Studio Lab is an isolated prototype of a professional 2D fashion illustration engine at `/studio-lab`. The prototype shares no code with the live drawing engine, which is unchanged. Only the benchmark page loads the live engine, to compare them.
 

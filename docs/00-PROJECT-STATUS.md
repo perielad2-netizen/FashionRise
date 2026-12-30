@@ -9,22 +9,26 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-30 21:10 Asia/Jerusalem — Studio Lab Phase 0.5 private preview live for the owner's account only; #611 not merged · KISS
+**Last updated:** 2026-12-30 23:12 Asia/Jerusalem — Studio Lab Phase 1A live in the owner-only preview, waiting for a real-device test; #611 not merged · KISS
 
 
-## EXPERIMENT — FashionRise Pro Studio, Phase 0.5 private preview (2026-12-30 Asia/Jerusalem)
+## EXPERIMENT — FashionRise Pro Studio, Phase 1A private preview (2026-12-30 Asia/Jerusalem)
 
-**What:** isolated prototype of a professional 2D illustration engine, live at `https://fashionrise.app/studio-lab` for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
+**What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
 
-**Deployed:** build `0afba60c` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab` on `127.0.0.1:8044`, and one marked block in the nginx site config. The live app (`cf26c46d`), API and database are unchanged. No native builds, migrations or paid AI calls.
+**New in 1A:** seven brushes, professional layers, croquis front and back, designs saved on the device with crash recovery, PNG export and a full-screen mobile workspace.
 
-**Result:** pinch zoom on a slowed processor went from 28 to 60 FPS (about 53 updates a second reached the screen). **No real phone or tablet has been tested.**
+**Deployed:** build `848773c1` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab`. The live app (`cf26c46d`), API, database and nginx config are unchanged. No native builds, migrations or paid AI calls.
 
-**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected. Full removal: [`deploy/studio-lab/README.md`](../deploy/studio-lab/README.md). Config backup: `/root/nginx-backups/fashionrise.app.before-studio-lab-20261230`.
+**Result:** as fast as Phase 0.5 on the test machine. **Phase 1A has not been tested on a real phone or tablet.**
 
-**Next:** owner sends device reports from a phone and tablet, then decides GO / NO-GO. Do not start Phase 1 before that.
+**Roll back to Phase 0.5:** `ln -sfn /opt/fashionrise-studio-lab/releases/0afba60c /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`
 
-**Details:** [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
+**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected.
+
+**Next:** owner tests on a phone and sends the device report, then decides on Phase 1B. Do not start Phase 1B before that.
+
+**Details:** [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md) · earlier: [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
 
 ---
 
