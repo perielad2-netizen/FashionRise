@@ -14,6 +14,11 @@ export const MAX_LAYERS = 24
 /** Bigger documents need a tiled exporter and stroke limits that Phase 0 does not have. */
 export const MAX_DOCUMENT_EDGE = 8192
 const DEFAULT_HISTORY_BYTES = 96 * 1024 * 1024
+/**
+ * Past this, phones start failing canvas allocations, sometimes without an error.
+ * The real ceiling differs per device and has to be confirmed on hardware.
+ */
+const DEFAULT_LAYER_BYTES = 384 * 1024 * 1024
 const MAX_HISTORY_STEPS = 200
 const MAX_POOLED_TILES = 48
 
@@ -65,6 +70,7 @@ export type DocumentOptions = {
   height: number
   tileSize?: number
   historyBytes?: number
+  layerBytes?: number
   createCanvas?: CanvasFactory
 }
 
@@ -88,6 +94,7 @@ export class ArtworkDocument {
 
   private readonly createCanvas: CanvasFactory
   private readonly historyBytes: number
+  private readonly layerBytes: number
   private done: HistoryEntry[] = []
   private undone: HistoryEntry[] = []
   private pool: HTMLCanvasElement[] = []
@@ -110,6 +117,7 @@ export class ArtworkDocument {
     this.rows = Math.ceil(height / this.tileSize)
     this.createCanvas = options.createCanvas ?? createDomCanvas
     this.historyBytes = options.historyBytes ?? DEFAULT_HISTORY_BYTES
+    this.layerBytes = options.layerBytes ?? DEFAULT_LAYER_BYTES
     const first = this.newLayer('Layer 1')
     this.layers = [first]
     this.activeLayerId = first.id
@@ -160,6 +168,7 @@ export class ArtworkDocument {
     }
   }
 
+  /** All or nothing: if memory runs out, the layer keeps exactly what it had. */
   private paintStroke(
     layer: LabLayer,
     record: StrokeRecord,
@@ -167,18 +176,25 @@ export class ArtworkDocument {
   ): { before: TileSnapshot; after: TileSnapshot; keys: number[] } {
     const before: TileSnapshot = new Map()
     const after: TileSnapshot = new Map()
-    const keys: number[] = []
-    for (const [key, segments] of bucketSegments(poly, this.tileSize, this.cols, this.rows)) {
-      const old = layer.tiles.get(key)
-      if (!old && record.tool === 'eraser') continue
-      const tile = this.acquireTile(old)
-      this.paintSegments(context2d(tile), key, record, poly, segments)
-      before.set(key, old)
-      after.set(key, tile)
-      keys.push(key)
-      layer.tiles.set(key, tile)
+    let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tileByteSize)
+    try {
+      for (const [key, segments] of bucketSegments(poly, this.tileSize, this.cols, this.rows)) {
+        const old = layer.tiles.get(key)
+        if (!old && record.tool === 'eraser') continue
+        if (!old && (available -= 1) < 0) {
+          throw new Error('This artwork has reached the memory limit. Delete a layer to continue.')
+        }
+        const tile = this.acquireTile(old)
+        after.set(key, tile)
+        before.set(key, old)
+        this.paintSegments(context2d(tile), key, record, poly, segments)
+      }
+    } catch (error) {
+      for (const tile of after.values()) if (tile) this.recycle(tile)
+      throw error
     }
-    return { before, after, keys }
+    restoreTiles(layer, after)
+    return { before, after, keys: [...after.keys()] }
   }
 
   private paintSegments(
@@ -214,15 +230,10 @@ export class ArtworkDocument {
         this.paintSegments(context2d(tile), key, record, poly, segments)
       }
     }
-    if (!only) {
+    if (only) restoreTiles(layer, new Map([...only].map((key) => [key, fresh.get(key)])))
+    else {
       layer.tiles = fresh
       layer.stale = false
-      return
-    }
-    for (const key of only) {
-      const tile = fresh.get(key)
-      if (tile) layer.tiles.set(key, tile)
-      else layer.tiles.delete(key)
     }
   }
 
@@ -297,6 +308,10 @@ export class ArtworkDocument {
     const entry = this.done.pop()
     if (!entry) return null
     this.undone.push(entry)
+    return this.releasingReplaced(entry, () => this.revert(entry))
+  }
+
+  private revert(entry: HistoryEntry): DocumentChange {
     if (entry.kind === 'layers') {
       this.layers = entry.before
       this.activeLayerId = entry.activeBefore
@@ -319,6 +334,18 @@ export class ArtworkDocument {
     const entry = this.undone.pop()
     if (!entry) return null
     this.done.push(entry)
+    return this.releasingReplaced(entry, () => this.reapply(entry))
+  }
+
+  /** Rebuilt tiles belong to no history step, so whatever replaces them must free them. */
+  private releasingReplaced(entry: HistoryEntry, step: () => DocumentChange): DocumentChange {
+    const previous = entry.kind === 'layers' ? [] : [...entry.layer.tiles.values()]
+    const change = step()
+    this.releaseTiles(previous)
+    return change
+  }
+
+  private reapply(entry: HistoryEntry): DocumentChange {
     if (entry.kind === 'layers') {
       this.layers = entry.after
       this.activeLayerId = entry.activeAfter
@@ -365,51 +392,86 @@ export class ArtworkDocument {
     this.enforceHistoryBudget()
   }
 
-  private enforceHistoryBudget(): void {
-    let bytes = this.historyByteSize()
-    for (const entry of this.done) {
-      if (bytes <= this.historyBytes) return
-      const cost = this.entryBytes(entry)
-      if (cost === 0) continue
-      const tiles = heldTiles(entry)
+  /**
+   * Forget pixels, oldest step first, until history fits. A tile can be shared by
+   * several steps, so it only counts as freed once its last holder is gone.
+   */
+  private enforceHistoryBudget(limit = this.historyBytes): void {
+    const live = this.liveTiles()
+    const entries = [...this.done, ...this.undone]
+    const holders = new Map<HTMLCanvasElement, number>()
+    const hold = (tile: HTMLCanvasElement) => {
+      if (!live.has(tile)) holders.set(tile, (holders.get(tile) ?? 0) + 1)
+    }
+    for (const entry of entries) ownTiles(entry).forEach(hold)
+    for (const layer of this.detachedLayers(entries)) [...layer.tiles.values()].forEach(hold)
+
+    const dropped: HTMLCanvasElement[] = []
+    for (const entry of entries) {
+      if (holders.size * this.tileByteSize <= limit) break
+      const tiles = ownTiles(entry)
       if (entry.kind === 'stroke') {
         entry.before = null
         entry.after = null
       } else if (entry.kind === 'clear') {
         entry.tiles = null
       } else {
-        for (const layer of this.detachedLayers(entry)) {
+        for (const layer of this.detachedLayers([entry])) {
+          tiles.push(...layer.tiles.values())
           layer.tiles = new Map()
           layer.stale = true
         }
       }
-      this.releaseTiles(tiles)
-      bytes -= cost
+      for (const tile of tiles) {
+        const left = (holders.get(tile) ?? 0) - 1
+        if (left > 0) holders.set(tile, left)
+        else holders.delete(tile)
+      }
+      dropped.push(...tiles)
     }
+    this.releaseTiles(dropped)
   }
 
-  private detachedLayers(entry: LayersEntry): LabLayer[] {
-    return entry.before.filter((l) => !this.layers.includes(l))
+  /** Free all history pixels. Undo still works, by rebuilding tiles from vectors. */
+  dropHistoryPixels(): void {
+    this.enforceHistoryBudget(0)
   }
 
-  private entryBytes(entry: HistoryEntry): number {
-    const tileBytes = this.tileSize * this.tileSize * 4
-    if (entry.kind === 'stroke') {
-      let count = 0
-      for (const tile of entry.before?.values() ?? []) if (tile) count += 1
-      return count * tileBytes
+  private detachedLayers(entries: HistoryEntry[]): Set<LabLayer> {
+    const detached = new Set<LabLayer>()
+    for (const entry of entries) {
+      if (entry.kind !== 'layers') continue
+      for (const layer of [...entry.before, ...entry.after]) {
+        if (!this.layers.includes(layer)) detached.add(layer)
+      }
     }
-    if (entry.kind === 'clear') return (entry.tiles?.size ?? 0) * tileBytes
-    return this.detachedLayers(entry).reduce((sum, l) => sum + l.tiles.size, 0) * tileBytes
+    return detached
   }
 
+  private liveTiles(): Set<HTMLCanvasElement> {
+    return new Set(this.layers.flatMap((l) => [...l.tiles.values()]))
+  }
+
+  private get tileByteSize(): number {
+    return this.tileSize * this.tileSize * 4
+  }
+
+  /** Memory held only for undo and redo, not shared with what is on the page. */
   historyByteSize(): number {
-    return this.done.reduce((sum, e) => sum + this.entryBytes(e), 0)
+    const live = this.liveTiles()
+    const held = new Set([...this.done, ...this.undone].flatMap(heldTiles))
+    let count = 0
+    for (const tile of held) if (!live.has(tile)) count += 1
+    return count * this.tileByteSize
+  }
+
+  pooledByteSize(): number {
+    return this.pool.length * this.tileByteSize
   }
 
   layerByteSize(): number {
     const tiles = this.layers.reduce((sum, l) => sum + l.tiles.size, 0)
-    return tiles * this.tileSize * this.tileSize * 4
+    return tiles * this.tileByteSize
   }
 
   // --- Tile memory ---------------------------------------------------------
@@ -438,8 +500,7 @@ export class ArtworkDocument {
   /** Recycle tiles that neither a layer nor any remaining history step still uses. */
   private releaseTiles(candidates: HTMLCanvasElement[]): void {
     if (candidates.length === 0) return
-    const inUse = new Set<HTMLCanvasElement>()
-    for (const layer of this.layers) for (const tile of layer.tiles.values()) inUse.add(tile)
+    const inUse = this.liveTiles()
     for (const entry of [...this.done, ...this.undone]) {
       for (const tile of heldTiles(entry)) inUse.add(tile)
     }
@@ -506,12 +567,16 @@ function restoreTiles(layer: LabLayer, snapshot: TileSnapshot): void {
   }
 }
 
-function heldTiles(entry: HistoryEntry): HTMLCanvasElement[] {
-  if (entry.kind === 'clear') return entry.tiles ? [...entry.tiles.values()] : []
-  if (entry.kind === 'layers') {
-    return [...new Set([...entry.before, ...entry.after])].flatMap((l) => [...l.tiles.values()])
-  }
+/** Tiles referenced by the step itself, not through a layer it mentions. */
+function ownTiles(entry: HistoryEntry): HTMLCanvasElement[] {
+  if (entry.kind === 'layers') return []
+  if (entry.kind === 'clear') return [...(entry.tiles?.values() ?? [])]
   return [...(entry.before?.values() ?? []), ...(entry.after?.values() ?? [])].filter(
     (t): t is HTMLCanvasElement => t !== undefined,
   )
+}
+
+function heldTiles(entry: HistoryEntry): HTMLCanvasElement[] {
+  if (entry.kind !== 'layers') return ownTiles(entry)
+  return [...new Set([...entry.before, ...entry.after])].flatMap((l) => [...l.tiles.values()])
 }

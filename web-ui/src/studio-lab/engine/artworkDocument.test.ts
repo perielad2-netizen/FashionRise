@@ -119,11 +119,78 @@ describe('ArtworkDocument', () => {
     expect(doc.layerByteSize()).toBe(0)
   })
 
-  it('keeps history memory inside its budget', () => {
-    const budget = 64 * 64 * 4 * 10
-    const doc = makeDocument(budget)
-    for (let i = 0; i < 40; i += 1) draw(doc, PEN, line(40 + (i % 10) * 18))
-    expect(doc.historyByteSize()).toBeLessThanOrEqual(budget)
+  it('keeps every canvas it retains inside the reported budget', () => {
+    const tileBytes = 64 * 64 * 4
+    const budget = tileBytes * 10
+    const created: HTMLCanvasElement[] = []
+    const doc = new ArtworkDocument({
+      width: 300,
+      height: 260,
+      tileSize: 64,
+      historyBytes: budget,
+      createCanvas: (w, h) => {
+        const canvas = createTestCanvas(w, h)
+        created.push(canvas)
+        return canvas
+      },
+    })
+    const check = () => {
+      const retained = created.filter((c) => c.width > 0).length * tileBytes
+      expect(retained).toBe(doc.layerByteSize() + doc.historyByteSize() + doc.pooledByteSize())
+    }
+    for (let i = 0; i < 40; i += 1) {
+      if (i % 9 === 4) doc.addLayer()
+      draw(doc, i % 6 === 5 ? ERASER : PEN, line(40 + (i % 10) * 18))
+      expect(doc.historyByteSize()).toBeLessThanOrEqual(budget)
+      check()
+      if (i % 5 === 3) {
+        for (let n = 0; n < 4; n += 1) doc.undo()
+        check()
+        for (let n = 0; n < 2; n += 1) doc.redo()
+        check()
+      }
+      if (i % 9 === 8) doc.deleteLayer(doc.activeLayerId)
+    }
+    while (doc.undo()) check()
+    while (doc.redo()) check()
+    doc.dispose()
+    expect(created.every((c) => c.width === 0)).toBe(true)
+  })
+
+  it('leaves the layer untouched when memory runs out partway through a stroke', () => {
+    let remaining = Infinity
+    const doc = new ArtworkDocument({
+      width: 300,
+      height: 260,
+      tileSize: 64,
+      createCanvas: (w, h) => {
+        if ((remaining -= 1) < 0) throw new Error('out of memory')
+        return createTestCanvas(w, h)
+      },
+    })
+    draw(doc, PEN, line(60))
+    const before = layerPixels(doc)
+    remaining = 2
+    expect(() => draw(doc, { ...PEN, color: '#0000ff' }, line(60))).toThrow('out of memory')
+    expect(largestDifference(layerPixels(doc), before)).toBe(0)
+    expect(doc.strokeCount).toBe(1)
+    expect(doc.pooledByteSize()).toBe(2 * 64 * 64 * 4)
+    doc.undo()
+    expect(doc.layerByteSize()).toBe(0)
+  })
+
+  it('refuses strokes past the layer memory limit but still allows edits in place', () => {
+    const doc = new ArtworkDocument({
+      width: 300,
+      height: 260,
+      tileSize: 64,
+      layerBytes: 64 * 64 * 4 * 5,
+      createCanvas: createTestCanvas,
+    })
+    draw(doc, PEN, line(32))
+    expect(() => draw(doc, PEN, line(160))).toThrow(/memory limit/)
+    draw(doc, ERASER, line(32))
+    expect(doc.strokeCount).toBe(2)
   })
 
   it.each([undefined, 0])('restores deleted, moved and cleared layers (budget %s)', (budget) => {

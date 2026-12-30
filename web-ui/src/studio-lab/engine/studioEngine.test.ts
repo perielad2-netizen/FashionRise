@@ -63,30 +63,93 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('StudioEngine rendering', () => {
-  it('leaves partial repaints identical to a full repaint', () => {
+  it('leaves partial repaints identical to a full repaint after every step', () => {
     const { canvas, engine, doc } = setup()
+    const check = () => {
+      const incremental = pixels(canvas)
+      expect(largestDifference(incremental, repainted(engine, canvas))).toBeLessThanOrEqual(2)
+    }
     engine.setStyle({ color: '#cc3366', size: 26 })
     stroke(engine, diagonal(10))
+    check()
     // Runs off the right edge of the paper, into the overhanging part of the last tiles.
     stroke(engine, diagonal(120))
+    check()
     engine.addLayer()
     engine.setStyle({ color: '#224488', opacity: 0.5 })
     stroke(engine, diagonal(40))
+    check()
     engine.addLayer()
     stroke(engine, diagonal(-60))
+    check()
     engine.selectLayer(doc.layers[1]!.id)
     engine.setLayerOpacity(doc.layers[1]!.id, 0.7)
     engine.setLayerOpacity(doc.layers[2]!.id, 0.4)
     flushFrames()
     stroke(engine, diagonal(20))
+    check()
     engine.setStyle({ tool: 'eraser', opacity: 1 })
     stroke(engine, diagonal(35))
+    check()
     engine.undo()
+    check()
     engine.redo()
-    flushFrames()
+    check()
+  })
 
-    const incremental = pixels(canvas)
-    expect(largestDifference(incremental, repainted(engine, canvas))).toBeLessThanOrEqual(2)
+  it('undo during a stroke drops only that stroke', () => {
+    const { doc, engine } = setup()
+    stroke(engine, diagonal(10))
+    stroke(engine, diagonal(60), false)
+    engine.redo()
+    expect(engine.isDrawing).toBe(true)
+    engine.undo()
+    expect(engine.isDrawing).toBe(false)
+    expect(doc.strokeCount).toBe(1)
+  })
+
+  it('keeps the stroke when the screen rotates while drawing', () => {
+    const { doc, engine } = setup()
+    stroke(engine, diagonal(10), false)
+    engine.resize(HEIGHT, WIDTH, 1)
+    expect(doc.strokeCount).toBe(1)
+  })
+
+  it('reports a stroke that did not fit in memory and removes its preview', () => {
+    const { canvas, doc, engine } = setup()
+    const before = pixels(canvas)
+    vi.spyOn(doc, 'commitStroke').mockImplementation(() => {
+      throw new Error('This artwork has reached the memory limit.')
+    })
+    stroke(engine, diagonal(10))
+    expect(engine.getState().notice).toMatch(/memory limit/)
+    expect(largestDifference(pixels(canvas), before)).toBe(0)
+  })
+
+  it('measures long freezes but not a finger held still', () => {
+    const { engine } = setup()
+    const tick = (at: number) => {
+      const batch = frames
+      frames = []
+      for (const callback of batch) callback(at)
+    }
+    engine.beginStroke({ x: 20, y: 20 }, 0.5, 0)
+    for (let i = 0; i < 60; i += 1) tick(1000 + i * 16)
+    expect(engine.perf.snapshot().missedFramePercent).toBe(0)
+    expect(engine.perf.snapshot().frameInterval.count).toBe(59)
+    tick(1000 + 59 * 16 + 2500)
+    expect(engine.perf.snapshot().frameInterval.max).toBe(2500)
+  })
+
+  it('stops scheduling and frees documents opened after it was disposed', () => {
+    const { engine } = setup()
+    engine.dispose()
+    const late = new ArtworkDocument({ width: 64, height: 64, createCanvas: createTestCanvas })
+    const dispose = vi.spyOn(late, 'dispose')
+    engine.openDocument(late)
+    engine.fit()
+    expect(dispose).toHaveBeenCalled()
+    expect(frames).toHaveLength(0)
   })
 
   it('never paints outside the paper', () => {
@@ -191,6 +254,7 @@ type FakePointer = {
   y: number
   pressure?: number
   coalesced?: FakePointer[]
+  buttons?: number
 }
 
 function pointerEvent(type: string, p: FakePointer): Event {
@@ -202,7 +266,7 @@ function pointerEvent(type: string, p: FakePointer): Event {
     clientY: { value: p.y },
     pressure: { value: p.pressure ?? 0.5 },
     button: { value: 0 },
-    buttons: { value: 1 },
+    buttons: { value: p.buttons ?? 1 },
     getCoalescedEvents: {
       value: () => (p.coalesced ?? []).map((c) => pointerEvent(type, { ...p, ...c })),
     },
@@ -279,11 +343,33 @@ describe('InputController', () => {
     expect(engine.getView().tx).toBeCloseTo(before.tx + 30)
   })
 
-  it('discards the stroke when the system cancels the pointer', () => {
-    const { doc, fire } = setupInput()
+  it.each(['pointercancel', 'lostpointercapture'])('discards the stroke on %s', (type) => {
+    const { doc, engine, fire } = setupInput()
     fire('pointerdown', { x: 100, y: 100 })
     fire('pointermove', { x: 150, y: 120 })
-    fire('pointercancel', { x: 150, y: 120 })
+    fire(type, { x: 150, y: 120 })
+    expect(engine.isDrawing).toBe(false)
     expect(doc.strokeCount).toBe(0)
+  })
+
+  it('discards the stroke when the window loses focus or the page closes', () => {
+    const { engine, input, fire } = setupInput()
+    fire('pointerdown', { x: 100, y: 100 })
+    window.dispatchEvent(new Event('blur'))
+    expect(engine.isDrawing).toBe(false)
+    fire('pointerup', { x: 100, y: 100 })
+    fire('pointerdown', { x: 100, y: 100 })
+    expect(engine.isDrawing).toBe(true)
+    input.dispose()
+    expect(engine.isDrawing).toBe(false)
+  })
+
+  it('finishes a mouse stroke whose release happened outside the window', () => {
+    const { doc, engine, fire } = setupInput()
+    fire('pointerdown', { pointerType: 'mouse', x: 100, y: 100 })
+    fire('pointermove', { pointerType: 'mouse', x: 150, y: 120 })
+    fire('pointermove', { pointerType: 'mouse', x: 200, y: 120, buttons: 0 })
+    expect(engine.isDrawing).toBe(false)
+    expect(doc.strokeCount).toBe(1)
   })
 })

@@ -53,6 +53,7 @@ export class StudioEngine {
   private screen: Size = { width: 1, height: 1 }
   private pixelRatio = 1
   private fitted = true
+  private disposed = false
 
   private frameId: number | null = null
   private viewDirty = false
@@ -106,7 +107,8 @@ export class StudioEngine {
 
   resize(cssWidth: number, cssHeight: number, devicePixelRatio: number): void {
     if (cssWidth < 1 || cssHeight < 1) return
-    this.cancelStroke()
+    // Rotating the device mid-stroke should keep what was drawn so far.
+    this.endStroke()
     const budget = Math.sqrt(MAX_SCREEN_PIXELS / (cssWidth * cssHeight))
     this.pixelRatio = Math.min(devicePixelRatio, budget)
     this.screen = {
@@ -159,7 +161,7 @@ export class StudioEngine {
   setNavigating(active: boolean): void {
     if (this.navigating === active) return
     this.navigating = active
-    if (!active) this.perf.breakRun()
+    this.perf.breakRun()
     this.schedule()
   }
 
@@ -198,6 +200,7 @@ export class StudioEngine {
       return false
     }
     this.flush()
+    this.prepareCaches()
     this.builder = new StrokeBuilder(this.style.size)
     this.strokeStyle = this.style
     this.renderer.beginStroke(this.builder, this.strokeStyle)
@@ -221,7 +224,12 @@ export class StudioEngine {
     builder.finish()
     this.builder = null
     const liveArea = this.renderer.endStroke()
-    const change = this.doc.commitStroke(this.strokeStyle, builder.samples, builder.poly)
+    let change: DocumentChange = { rect: null, structural: false }
+    try {
+      change = this.doc.commitStroke(this.strokeStyle, builder.samples, builder.poly)
+    } catch (error) {
+      this.setNotice(error instanceof Error ? error.message : 'The stroke could not be saved.')
+    }
     this.renderer.renderDocumentRect(change.rect ?? { x: 0, y: 0, w: 0, h: 0 }, liveArea)
     this.perf.commit(performance.now() - startedAt)
     this.clearPendingSamples()
@@ -249,15 +257,16 @@ export class StudioEngine {
   // --- Document edits ------------------------------------------------------
 
   undo(): void {
-    this.historyStep(() => this.doc.undo())
+    // Mid-stroke, undo means "not this stroke" rather than removing the previous one too.
+    if (this.builder) this.cancelStroke()
+    else this.historyStep(() => this.doc.undo())
   }
 
   redo(): void {
-    this.historyStep(() => this.doc.redo())
+    if (!this.builder) this.historyStep(() => this.doc.redo())
   }
 
   private historyStep(step: () => DocumentChange | null): void {
-    this.cancelStroke()
     const startedAt = performance.now()
     const change = step()
     if (!change) return
@@ -331,6 +340,10 @@ export class StudioEngine {
 
   /** Show another document and return the previous one, which the caller must dispose. */
   openDocument(doc: ArtworkDocument): ArtworkDocument {
+    if (this.disposed) {
+      doc.dispose()
+      return doc
+    }
     this.cancelStroke()
     const previous = this.doc
     this.renderer.setDocument(doc)
@@ -349,7 +362,7 @@ export class StudioEngine {
   memoryBytes(): { layers: number; history: number; screen: number } {
     return {
       layers: this.doc.layerByteSize(),
-      history: this.doc.historyByteSize(),
+      history: this.doc.historyByteSize() + this.doc.pooledByteSize(),
       screen: this.screen.width * this.screen.height * 4 * 6,
     }
   }
@@ -380,7 +393,7 @@ export class StudioEngine {
   // --- Frame loop ----------------------------------------------------------
 
   private schedule(): void {
-    if (this.frameId !== null) return
+    if (this.frameId !== null || this.disposed) return
     this.frameId = requestAnimationFrame((at) => {
       this.frameId = null
       this.renderFrame(at)
@@ -405,22 +418,39 @@ export class StudioEngine {
     const drawing = this.builder !== null
     const repainted = this.viewDirty
     this.flush()
-    if (drawing) this.renderer.renderLive()
-    // Wheel zoom has no release event, so caches wait for the first frame without a view change.
-    else if (repainted) this.schedule()
-    else if (!this.navigating) this.renderer.prepareCaches()
+    if (drawing && this.pendingSamples > 0) this.renderer.renderLive()
 
-    if (drawing || (repainted && this.navigating)) {
+    if (drawing || this.navigating) {
       this.perf.frame(at, performance.now() - startedAt, this.pendingSamples, this.oldestSampleAt)
+      // Keep ticking even without input, so a still finger is not mistaken for a slow frame.
+      this.schedule()
+    } else if (repainted) {
+      // Wheel zoom has no release event, so caches wait for the first frame without a view change.
+      this.schedule()
+    } else {
+      this.prepareCaches()
     }
     this.clearPendingSamples()
+  }
+
+  private prepareCaches(): void {
+    if (this.renderer.cachesReady) return
+    const startedAt = performance.now()
+    this.renderer.prepareCaches()
+    this.perf.cache(performance.now() - startedAt)
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed
   }
 
   dispose(): void {
     if (this.frameId !== null) cancelAnimationFrame(this.frameId)
     this.frameId = null
+    this.disposed = true
     this.builder = null
     this.listeners.clear()
+    this.renderer.resize(0, 0)
     this.doc.dispose()
   }
 }

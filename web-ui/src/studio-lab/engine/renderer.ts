@@ -97,6 +97,10 @@ export class StudioRenderer {
     this.drawLayers(this.ctx, this.doc.layers)
   }
 
+  get cachesReady(): boolean {
+    return this.cachesValid
+  }
+
   /** Build the below/above caches so the next stroke starts without a hitch. */
   prepareCaches(): void {
     if (this.cachesValid) return

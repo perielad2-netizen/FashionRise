@@ -1,4 +1,4 @@
-import type { PerfSnapshot } from './perfMonitor'
+import type { Distribution, PerfSnapshot } from './perfMonitor'
 import { fillWithStress, seededRandom, wanderingPath } from './stressScene'
 import type { StudioEngine } from './studioEngine'
 import type { Point, Size } from './viewport'
@@ -48,7 +48,10 @@ export type DeviceTestResult = {
   loadMs: number
   draw: PerfSnapshot
   navigate: PerfSnapshot
-  history: PerfSnapshot['history']
+  /** Undo and redo by swapping kept tiles. */
+  history: Distribution
+  /** The same steps after their pixels were dropped, so tiles are rebuilt from vectors. */
+  historyRebuild: Distribution
   memoryMb: { layers: number; history: number; screen: number }
 }
 
@@ -56,8 +59,10 @@ export type DeviceTestResult = {
 const SAMPLES_PER_SECOND = 240
 const NAVIGATE_MS = 1500
 
-function nextFrame(): Promise<number> {
-  return new Promise((resolve) => requestAnimationFrame(resolve))
+/** Stops the test when the page is closed while it runs. */
+async function nextFrame(engine: StudioEngine): Promise<void> {
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  if (engine.isDisposed) throw new Error('The device test was stopped.')
 }
 
 async function drawScriptedStroke(
@@ -79,10 +84,10 @@ async function drawScriptedStroke(
       if (sent === 0) engine.beginStroke(point, pressure, sampledAt)
       else engine.addSample(point, pressure, sampledAt)
     }
-    await nextFrame()
+    await nextFrame(engine)
   }
   engine.endStroke()
-  await nextFrame()
+  await nextFrame(engine)
 }
 
 async function navigate(engine: StudioEngine, center: Point): Promise<void> {
@@ -104,9 +109,20 @@ async function navigate(engine: StudioEngine, center: Point): Promise<void> {
       ],
     )
     spread = next
-    await nextFrame()
+    await nextFrame(engine)
   }
   engine.setNavigating(false)
+}
+
+async function undoRedoAll(engine: StudioEngine, steps: number): Promise<Distribution> {
+  engine.perf.reset()
+  for (const step of ['undo', 'redo'] as const) {
+    for (let i = 0; i < steps; i += 1) {
+      engine[step]()
+      await nextFrame(engine)
+    }
+  }
+  return engine.perf.snapshot().history
 }
 
 export async function runScene(
@@ -122,8 +138,8 @@ export async function runScene(
   try {
     // Draw in the middle of the stack so layers above and below both matter.
     engine.selectLayer(doc.layers[Math.floor(doc.layers.length / 2)]!.id)
-    await nextFrame()
-    await nextFrame()
+    await nextFrame(engine)
+    await nextFrame(engine)
 
     const random = seededRandom(99)
     const unit = scene.document.width / 2048
@@ -137,19 +153,14 @@ export async function runScene(
     const draw = engine.perf.snapshot()
     const memory = engine.memoryBytes()
 
-    engine.perf.reset()
-    for (let i = 0; i < scene.drawnStrokes; i += 1) {
-      engine.undo()
-      await nextFrame()
-    }
-    for (let i = 0; i < scene.drawnStrokes; i += 1) {
-      engine.redo()
-      await nextFrame()
-    }
-    const history = engine.perf.snapshot().history
+    const history = await undoRedoAll(engine, scene.drawnStrokes)
+    doc.dropHistoryPixels()
+    const historyRebuild = await undoRedoAll(engine, scene.drawnStrokes)
 
     engine.perf.reset()
     await navigate(engine, center)
+    await nextFrame(engine)
+    await nextFrame(engine)
     const navigation = engine.perf.snapshot()
 
     const mb = (bytes: number) => Math.round(bytes / 1024 / 1024)
@@ -159,6 +170,7 @@ export async function runScene(
       draw,
       navigate: navigation,
       history,
+      historyRebuild,
       memoryMb: {
         layers: mb(memory.layers),
         history: mb(memory.history),

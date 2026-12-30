@@ -1,7 +1,5 @@
 /** One 60 Hz frame plus scheduling jitter; anything longer visibly missed a frame. */
 const MISSED_FRAME_MS = 20
-/** Gaps this long are pauses between strokes, not dropped frames. */
-const IDLE_GAP_MS = 1000
 
 export type Distribution = {
   count: number
@@ -25,6 +23,8 @@ export type PerfSnapshot = {
   /** Pointer release to the finished tiles. */
   commit: Distribution
   history: Distribution
+  /** Rebuilding the below/above caches after navigation or a layer change. */
+  caches: Distribution
   samplesPerFrame: number
 }
 
@@ -55,14 +55,14 @@ export class PerfMonitor {
   private latency: number[] = []
   private commits: number[] = []
   private history: number[] = []
+  private caches: number[] = []
   private samples = 0
   private sampledFrames = 0
   private lastFrameAt: number | null = null
 
   frame(frameAt: number, renderMs: number, samples: number, oldestSampleAt: number | null): void {
     if (this.lastFrameAt !== null) {
-      const gap = frameAt - this.lastFrameAt
-      if (gap > 0 && gap < IDLE_GAP_MS) push(this.intervals, gap)
+      push(this.intervals, frameAt - this.lastFrameAt)
     }
     this.lastFrameAt = frameAt
     push(this.render, renderMs)
@@ -71,8 +71,7 @@ export class PerfMonitor {
       this.sampledFrames += 1
     }
     if (oldestSampleAt !== null) {
-      const latency = performance.now() - oldestSampleAt
-      if (latency >= 0 && latency < IDLE_GAP_MS) push(this.latency, latency)
+      push(this.latency, Math.max(0, performance.now() - oldestSampleAt))
     }
   }
 
@@ -89,12 +88,17 @@ export class PerfMonitor {
     push(this.history, ms)
   }
 
+  cache(ms: number): void {
+    push(this.caches, ms)
+  }
+
   reset(): void {
     this.intervals = []
     this.render = []
     this.latency = []
     this.commits = []
     this.history = []
+    this.caches = []
     this.samples = 0
     this.sampledFrames = 0
     this.lastFrameAt = null
@@ -111,6 +115,7 @@ export class PerfMonitor {
       inputToDraw: distribution(this.latency),
       commit: distribution(this.commits),
       history: distribution(this.history),
+      caches: distribution(this.caches),
       samplesPerFrame: this.sampledFrames > 0 ? this.samples / this.sampledFrames : 0,
     }
   }

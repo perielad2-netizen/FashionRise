@@ -112,7 +112,7 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement || !(event.ctrlKey || event.metaKey)) return
+      if (busy || event.target instanceof HTMLInputElement || !(event.ctrlKey || event.metaKey)) return
       const key = event.key.toLowerCase()
       if (key !== 'z' && key !== 'y') return
       event.preventDefault()
@@ -121,7 +121,7 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [engine])
+  }, [engine, busy])
 
   useEffect(() => {
     if (!state.notice) return

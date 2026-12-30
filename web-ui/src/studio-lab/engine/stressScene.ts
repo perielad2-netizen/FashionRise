@@ -59,7 +59,10 @@ export function createStressStrokes(count: number, doc: Size, seed = 7): StrokeR
 
 const BATCH = 40
 
-/** Load artwork in batches so the page stays responsive on slow devices. */
+/**
+ * Load artwork in batches so the page stays responsive on slow devices. Disposes
+ * the document if it does not fit in memory, since the caller never gets to use it.
+ */
 export async function fillWithStress(
   doc: ArtworkDocument,
   strokes: number,
@@ -67,9 +70,14 @@ export async function fillWithStress(
 ): Promise<void> {
   const records = createStressStrokes(strokes, doc)
   while (doc.layers.length < layers) doc.loadLayer(`Layer ${doc.layers.length + 1}`)
-  for (let i = 0; i < records.length; i += BATCH) {
-    const layer = doc.layers[Math.floor((i / records.length) * layers)]!
-    doc.loadStrokes(layer, records.slice(i, i + BATCH))
-    await new Promise((resolve) => setTimeout(resolve, 0))
+  try {
+    for (let i = 0; i < records.length; i += BATCH) {
+      const layer = doc.layers[Math.floor((i / records.length) * layers)]!
+      doc.loadStrokes(layer, records.slice(i, i + BATCH))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  } catch (error) {
+    doc.dispose()
+    throw error
   }
 }
