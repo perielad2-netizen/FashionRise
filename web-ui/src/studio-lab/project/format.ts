@@ -1,7 +1,7 @@
 import type { ArtworkDocument, LayerData, LayerProperties, Reference } from '../engine/artworkDocument'
 import { MAX_DOCUMENT_EDGE } from '../engine/artworkDocument'
 import { BRUSHES } from '../engine/brushes'
-import type { BlendMode, LayerItem, Rect, StrokeRecord } from '../engine/types'
+import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion, type LayerFill, type LayerItem, type Rect, type Repeat, type StrokeRecord } from '../engine/types'
 
 /**
  * The saved form of a project. Strokes are stored next to this manifest under their
@@ -9,7 +9,10 @@ import type { BlendMode, LayerItem, Rect, StrokeRecord } from '../engine/types'
  * technical flats, measurements and materials are meant to join it.
  */
 export const FORMAT = 'fashionrise-studio'
-export const FORMAT_VERSION = 1
+/** Newest version this editor reads. */
+export const FORMAT_VERSION = 2
+/** Written for drawings without garments, so that nothing about them changes. */
+const PLAIN_VERSION = 1
 
 export const SIDES = ['front', 'back'] as const
 export type SideId = (typeof SIDES)[number]
@@ -25,7 +28,9 @@ export type SavedItem =
       clipped: boolean
     }
 
-export type SavedLayer = LayerProperties & { id: string; items: SavedItem[] }
+/** Garment settings are only present on layers that have them. */
+export type SavedLayer = Omit<LayerProperties, 'regionId' | 'fill'> &
+  Partial<Pick<LayerProperties, 'regionId' | 'fill'>> & { id: string; items: SavedItem[] }
 
 export type SavedReference = Pick<Reference, 'source' | 'rect' | 'opacity' | 'visible'>
 
@@ -33,11 +38,13 @@ export type SavedSide = {
   layers: SavedLayer[]
   activeLayerId: string
   reference: SavedReference | null
+  /** Garments of this side. Their ids never change, so other documents can point to them. */
+  regions?: GarmentRegion[]
 }
 
 export type ProjectManifest = {
   format: typeof FORMAT
-  version: typeof FORMAT_VERSION
+  version: number
   id: string
   name: string
   createdAt: number
@@ -46,11 +53,15 @@ export type ProjectManifest = {
   canvas: { width: number; height: number }
   activeSide: SideId
   sides: Record<SideId, SavedSide>
+  /** The damaged project this one was rescued from. */
+  recoveredFrom?: string
 }
 
 export type SavedStroke = Omit<StrokeRecord, 'kind'>
 
 export class FormatError extends Error {}
+/** Not damaged, so it must not be rescued into a copy. */
+export class NewerFormatError extends FormatError {}
 
 const damaged = (what: string) =>
   new FormatError(`This project could not be opened because its ${what} is damaged.`)
@@ -75,13 +86,20 @@ function saveItem(item: LayerItem): SavedItem {
 /** `stored` is the side as last read, whose unknown fields are kept. */
 export function saveSide(doc: ArtworkDocument, stored?: SavedSide): SavedSide {
   const before = new Map(stored?.layers.map((l) => [l.id, l]))
+  const { regions: _, ...known } = stored ?? {}
   return {
-    ...stored,
-    layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, items }) => ({
-      ...before.get(id),
-      ...{ id, name, visible, locked, opacity, blend, clipped },
-      items: items.map(saveItem),
-    })),
+    ...known,
+    ...(doc.regions.length > 0 && { regions: doc.regions }),
+    layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, regionId, fill, items }) => {
+      const { regionId: _region, fill: _fill, ...rest } = before.get(id) ?? {}
+      return {
+        ...rest,
+        ...{ id, name, visible, locked, opacity, blend, clipped },
+        ...(regionId !== null && { regionId }),
+        ...(fill && { fill }),
+        items: items.map(saveItem),
+      }
+    }),
     activeLayerId: doc.activeLayer.id,
     reference: doc.reference && {
       source: doc.reference.source,
@@ -90,6 +108,21 @@ export function saveSide(doc: ArtworkDocument, stored?: SavedSide): SavedSide {
       visible: doc.reference.visible,
     },
   }
+}
+
+export const versionFor = (sides: Record<SideId, SavedSide>): number =>
+  SIDES.some((s) => sides[s].regions) ? FORMAT_VERSION : PLAIN_VERSION
+
+/** Uploaded pictures that a side shows. */
+export function assetsOf(side: SavedSide): string[] {
+  const sources = [side.reference?.source, ...side.layers.map((l) => l.fill?.fabric?.source)]
+  return sources.flatMap((s) => (s?.kind === 'import' ? [s.assetId] : []))
+}
+
+export function strokeIdsOf(side: SavedSide): string[] {
+  const idsIn = (items: SavedItem[]): string[] =>
+    items.flatMap((i) => (i.type === 'group' ? idsIn(i.items) : [i.id]))
+  return side.layers.flatMap((l) => idsIn(l.items))
 }
 
 export function* strokesIn(items: Iterable<LayerItem>): Generator<StrokeRecord> {
@@ -115,7 +148,7 @@ export function readManifest(raw: unknown): ProjectManifest {
     throw damaged('description')
   }
   if (raw.version > FORMAT_VERSION) {
-    throw new FormatError('This project was saved by a newer version of the studio. Reload the page to update.')
+    throw new NewerFormatError('This project was saved by a newer version of the studio. Reload the page to update.')
   }
   const { canvas, sides } = raw
   const isEdge = (n: unknown) => Number.isInteger(n) && (n as number) > 0 && (n as number) <= MAX_DOCUMENT_EDGE
@@ -136,12 +169,54 @@ function checkSide(side: unknown): void {
     if (!isShare(layer.opacity) || !isBlend(layer.blend)) throw damaged('layer list')
     checkItems(layer.items)
   }
+  checkGarments(side)
   const { reference } = side
   if (reference === null) return
   if (!isObject(reference) || !isObject(reference.source) || !isRect(reference.rect)) {
     throw damaged('reference')
   }
   if (!isShare(reference.opacity)) throw damaged('reference')
+}
+
+function checkGarments({ regions = [], layers }: Json): void {
+  if (!Array.isArray(regions)) throw damaged('garment list')
+  const ids = new Set<unknown>()
+  for (const region of regions as unknown[]) {
+    if (!isObject(region) || typeof region.id !== 'string' || typeof region.name !== 'string') {
+      throw damaged('garment list')
+    }
+    const { rings } = region
+    if (!Array.isArray(rings) || !rings.every(isRing)) throw damaged('garment list')
+    ids.add(region.id)
+  }
+  for (const { regionId = null, fill = null } of layers as Json[]) {
+    if (regionId !== null && !ids.has(regionId)) throw damaged('garment list')
+    if (fill !== null && (regionId === null || !isFill(fill))) throw damaged('garment colors')
+  }
+}
+
+const isRing = (ring: unknown) =>
+  ring instanceof Float32Array && ring.length >= 6 && ring.length % 2 === 0 && ring.every(Number.isFinite)
+const isColor = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+
+function isFill(fill: unknown): fill is LayerFill {
+  if (!isObject(fill) || !isColor(fill.color) || typeof fill.lining !== 'boolean') return false
+  const { fabric } = fill
+  if (fabric === null) return true
+  if (!isObject(fabric) || !isObject(fabric.source)) return false
+  const { source, tint, scale, angle, x, y, opacity, repeat } = fabric
+  const known =
+    source.kind === 'builtin'
+      ? FABRIC_IDS.includes(source.id as FabricId)
+      : source.kind === 'import' && typeof source.assetId === 'string'
+  return (
+    known &&
+    (tint === null || isColor(tint)) &&
+    [scale, angle, x, y].every(Number.isFinite) &&
+    (scale as number) > 0 &&
+    isShare(opacity) &&
+    REPEATS.includes(repeat as Repeat)
+  )
 }
 
 function checkItems(items: unknown): void {
@@ -162,7 +237,7 @@ function readStroke(raw: SavedStroke | undefined): StrokeRecord | null {
   if (!raw || !(raw.brush in BRUSHES) || !(raw.points instanceof Float32Array)) return null
   const { size, opacity, hardness, flow, smoothing, string } = raw
   if (![size, opacity, hardness, flow, smoothing, string].every(Number.isFinite)) return null
-  if (raw.points.length === 0 || raw.points.length % 4 !== 0) return null
+  if (raw.points.length === 0 || raw.points.length % 4 !== 0 || !raw.points.every(Number.isFinite)) return null
   return { kind: 'stroke', ...raw }
 }
 
@@ -195,6 +270,8 @@ export function loadSide(side: SavedSide, strokes: ReadonlyMap<string, SavedStro
     opacity: layer.opacity,
     blend: layer.blend,
     clipped: layer.clipped === true,
+    regionId: layer.regionId ?? null,
+    fill: layer.fill ?? null,
     items: loadItems(layer.items),
   }))
   return { layers, missing }

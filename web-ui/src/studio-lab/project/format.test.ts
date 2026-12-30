@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { ArtworkDocument } from '../engine/artworkDocument'
 import { defaultStyle } from '../engine/brushes'
-import type { LayerItem, StrokeRecord } from '../engine/types'
+import type { GarmentRegion, LayerFill, LayerItem, StrokeRecord } from '../engine/types'
 import { createTestCanvas } from '../engine/testCanvas'
-import { FormatError, loadSide, readManifest, saveSide, saveStroke, strokesIn } from './format'
+import { FormatError, loadSide, readManifest, saveSide, saveStroke, strokesIn, versionFor } from './format'
 
 const stroke = (id: string): StrokeRecord => ({
   ...defaultStyle('ink', '#102030'),
@@ -13,7 +13,7 @@ const stroke = (id: string): StrokeRecord => ({
 })
 
 const layer = (id: string, items: LayerItem[]) => ({
-  ...{ id, name: id, visible: true, locked: false, opacity: 0.5, blend: 'multiply' as const, clipped: false },
+  ...{ id, name: id, visible: true, locked: false, opacity: 0.5, blend: 'multiply' as const, clipped: false, regionId: null, fill: null },
   items,
 })
 
@@ -65,13 +65,60 @@ describe('saving and loading', () => {
   })
 
   it('leaves out and counts strokes that are missing or unreadable', () => {
-    const doc = documentWith(layer('a', [stroke('good'), stroke('lost'), stroke('broken')]))
+    const doc = documentWith(layer('a', [stroke('good'), stroke('lost'), stroke('broken'), stroke('nan')]))
     const strokes = savedStrokes(doc)
     strokes.delete('lost')
     strokes.set('broken', { ...strokes.get('broken')!, points: new Float32Array(3) })
+    strokes.set('nan', { ...strokes.get('nan')!, points: new Float32Array([1, 2, NaN, 0]) })
     const { layers, missing } = loadSide(saveSide(doc), strokes)
-    expect(missing).toBe(2)
+    expect(missing).toBe(3)
     expect(layers[0].items.map((i) => i.id)).toEqual(['good'])
+  })
+})
+
+const region = (change: Partial<GarmentRegion> = {}): GarmentRegion => ({
+  ...{ id: 'r', name: 'Blouse', rings: [new Float32Array([0, 0, 50, 0, 50, 50])], material: { note: 'cotton' } },
+  ...change,
+})
+const denim: LayerFill = {
+  ...{ color: '#cc2030', lining: false },
+  fabric: {
+    ...{ source: { kind: 'builtin', id: 'denim' }, tint: null, scale: 1.5, angle: 20 },
+    ...{ x: 4, y: 5, opacity: 0.9, repeat: 'straight' },
+  },
+}
+
+function withGarment(change: Partial<GarmentRegion> = {}, fill: object = denim) {
+  const doc = documentWith(layer('lines', [stroke('s')]))
+  const colored = { ...layer('fill', []), regionId: 'r', fill: fill as LayerFill }
+  doc.loadLayers([colored, ...doc.layers], 'lines', [region(change)])
+  return saveSide(doc)
+}
+
+describe('garments', () => {
+  it('returns the same garments, colors and fabrics', () => {
+    const side = withGarment()
+    const read = readManifest(manifest({ version: 2, sides: { front: side, back: side } })).sides.front
+    expect(read.regions).toEqual([region()])
+    expect(loadSide(read, new Map()).layers[0]).toMatchObject({ regionId: 'r', fill: denim })
+  })
+
+  it('writes drawings without garments exactly as before', () => {
+    const side = saveSide(documentWith(layer('a', [stroke('s')])))
+    expect(Object.keys(side)).not.toContain('regions')
+    expect(Object.keys(side.layers[0])).not.toContain('fill')
+    expect(Object.keys(side.layers[0])).not.toContain('regionId')
+    expect(versionFor({ front: side, back: side })).toBe(1)
+    expect(versionFor({ front: side, back: withGarment() })).toBe(2)
+  })
+
+  it.each([
+    ['an outline with a broken point', withGarment({ rings: [new Float32Array([0, 0, 50, NaN, 50, 50])] })],
+    ['a color without its garment', { ...withGarment(), regions: [] }],
+    ['an unknown material', withGarment({}, { ...denim, fabric: { ...denim.fabric, source: { kind: 'builtin', id: 'wood' } } })],
+    ['a color that is none', withGarment({}, { ...denim, color: 'red;' })],
+  ])('refuses %s', (_, side) => {
+    expect(() => readManifest(manifest({ sides: { front: side, back: side } }))).toThrow(/garment/)
   })
 })
 
@@ -82,7 +129,7 @@ describe('checking a manifest', () => {
   })
 
   it('refuses a newer version', () => {
-    expect(() => readManifest(manifest({ version: 2 }))).toThrow(/newer version/)
+    expect(() => readManifest(manifest({ version: 3 }))).toThrow(/newer version/)
   })
 
   it.each([

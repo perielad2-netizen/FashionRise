@@ -67,14 +67,14 @@ function figureCentre(image: HTMLImageElement): number {
 }
 
 /** Decode a picked picture, upright and no larger than needed. */
-export async function readPicture(file: Blob): Promise<{ image: ImageBitmap; blob: Blob }> {
+export async function readPicture(file: Blob, longest = MAX_IMPORT_EDGE): Promise<{ image: ImageBitmap; blob: Blob }> {
   let full: ImageBitmap
   try {
     full = await createImageBitmap(file)
   } catch {
     throw new Error('This picture could not be opened. Try a JPG or PNG.')
   }
-  const scale = Math.min(1, MAX_IMPORT_EDGE / Math.max(full.width, full.height))
+  const scale = Math.min(1, longest / Math.max(full.width, full.height))
   const canvas = document.createElement('canvas')
   canvas.width = Math.max(1, Math.round(full.width * scale))
   canvas.height = Math.max(1, Math.round(full.height * scale))

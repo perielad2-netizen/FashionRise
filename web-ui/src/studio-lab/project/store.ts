@@ -6,6 +6,8 @@ export type ProjectSummary = {
   updatedAt: number
   /** Small picture as a data URL. */
   preview: string | null
+  /** The damaged project this one was rescued from. */
+  recoveredFrom?: string
 }
 
 export type Asset = { id: string; blob: Blob }
@@ -17,15 +19,20 @@ export type ProjectSave = {
   removedStrokes: string[]
   newAssets: Asset[]
   removedAssets: string[]
+  /** The manifest as last opened without problems, to fall back on. */
+  backup: ProjectManifest | null
 }
 
 export type StoredProject = {
   manifest: unknown
+  backup: unknown
   strokes: Map<string, SavedStroke>
   assets: Map<string, Blob>
 }
 
 const SCHEMA_VERSION = 1
+/** Kept among the assets, because a store of its own would need a new schema version. */
+const BACKUP = '~backup'
 
 const request = <T>(r: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -101,19 +108,19 @@ export class ProjectStore {
       request<unknown>(tx.objectStore('projects').get(id)),
       request<SavedStroke[]>(tx.objectStore('strokes').getAll(allOf(id))),
       request(tx.objectStore('assets').getAllKeys(allOf(id))),
-      request<Blob[]>(tx.objectStore('assets').getAll(allOf(id))),
+      request<unknown[]>(tx.objectStore('assets').getAll(allOf(id))),
     ])
     if (manifest === undefined) return null
     return {
       manifest,
       strokes: new Map(strokes.map((s) => [s.id, s])),
-      assets: new Map(blobs.map((blob, i) => [(assetKeys[i] as [string, string])[1], blob])),
+      ...splitAssets(blobs.map((blob, i) => [(assetKeys[i] as [string, string])[1], blob])),
     }
   }
 
   async save(save: ProjectSave): Promise<void> {
     const { manifest, preview } = save
-    const { id, name, updatedAt } = manifest
+    const { id, name, updatedAt, recoveredFrom } = manifest
     const tx = await this.begin(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
     const done = finished(tx)
     try {
@@ -123,8 +130,12 @@ export class ProjectStore {
       const assets = tx.objectStore('assets')
       for (const asset of save.newAssets) assets.put(asset.blob, [id, asset.id])
       for (const assetId of save.removedAssets) assets.delete([id, assetId])
+      if (save.backup) assets.put(save.backup, [id, BACKUP])
       tx.objectStore('projects').put(manifest)
-      tx.objectStore('summaries').put({ id, name, updatedAt, preview } satisfies ProjectSummary)
+      tx.objectStore('summaries').put({
+        ...{ id, name, updatedAt, preview },
+        ...(recoveredFrom && { recoveredFrom }),
+      } satisfies ProjectSummary)
       // Without this a closing page can end before the browser commits by itself.
       tx.commit()
     } catch (error) {
@@ -155,12 +166,15 @@ export class ProjectStore {
     const project = tx.objectStore('projects').get(id)
     project.onsuccess = () => {
       if (project.result) {
-        tx.objectStore('projects').put({ ...project.result, ...header, createdAt: copy.now })
+        const { recoveredFrom: _, ...rest } = project.result as ProjectManifest
+        tx.objectStore('projects').put({ ...rest, ...header, createdAt: copy.now })
       }
     }
     const summary = tx.objectStore('summaries').get(id)
     summary.onsuccess = () => {
-      if (summary.result) tx.objectStore('summaries').put({ ...summary.result, ...header })
+      if (!summary.result) return
+      const { recoveredFrom: _, ...rest } = summary.result as ProjectSummary
+      tx.objectStore('summaries').put({ ...rest, ...header })
     }
     for (const store of ['strokes', 'assets']) {
       const cursor = tx.objectStore(store).openCursor(allOf(id))
@@ -183,4 +197,11 @@ export class ProjectStore {
     tx.objectStore('assets').delete(allOf(id))
     await done
   }
+}
+
+function splitAssets(entries: [string, unknown][]): Pick<StoredProject, 'assets' | 'backup'> {
+  const all = new Map(entries)
+  const backup = all.get(BACKUP) ?? null
+  all.delete(BACKUP)
+  return { backup, assets: all as Map<string, Blob> }
 }

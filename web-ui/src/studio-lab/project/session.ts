@@ -1,7 +1,7 @@
 import type { ArtworkDocument, Reference } from '../engine/artworkDocument'
 import type { StudioEngine } from '../engine/studioEngine'
 import { recordActivity } from '../engine/interruptions'
-import type { StrokeRecord } from '../engine/types'
+import type { FabricFill, StrokeRecord } from '../engine/types'
 import type { Size } from '../engine/viewport'
 import {
   DEFAULT_CROQUIS_OPACITY,
@@ -11,14 +11,18 @@ import {
   readPicture,
 } from './croquis'
 import {
+  assetsOf,
   FORMAT,
-  FORMAT_VERSION,
+  FormatError,
   loadSide,
+  NewerFormatError,
   readManifest,
   saveSide,
   saveStroke,
   SIDES,
+  strokeIdsOf,
   strokesIn,
+  versionFor,
   type ProjectManifest,
   type SavedReference,
   type SideId,
@@ -33,6 +37,8 @@ const SAVE_AT_LATEST_MS = 5000
 const RETRY_WHILE_BUSY_MS = 400
 const PREVIEW_EVERY_MS = 20_000
 const PREVIEW_SIZE = 360
+/** Longest side of an uploaded fabric. */
+const FABRIC_EDGE = 1024
 /** An unseen side larger than this is kept as vectors only. */
 const KEEP_HIDDEN_SIDE_BYTES = 48 * 1024 * 1024
 
@@ -61,6 +67,9 @@ type Project = {
   /** Imported pictures by id, and which of them are already stored. */
   assets: Map<string, Blob>
   savedAssets: Set<string>
+  /** The manifest as opened. The first save keeps it as a backup, with all it needs. */
+  backup: ProjectManifest | null
+  backupSaved?: boolean
   /** Sum of both sides' revisions, and of changes outside the documents. */
   savedRevision: number
   ownRevision: number
@@ -72,6 +81,8 @@ type Project = {
 }
 
 const ELSEWHERE = 'This design is open in another tab. Close it there first.'
+
+type OpenedProject = Omit<Project, 'unlock'> & { missing: number }
 
 type StartResult = 'new' | 'open' | 'recovered' | 'list'
 
@@ -238,6 +249,7 @@ export class ProjectSession {
       savedStrokes: new Set(),
       assets: new Map(),
       savedAssets: new Set(),
+      backup: null,
       savedRevision: -1,
       ownRevision: 0,
       preview: { picture: null, stale: true, at: 0 },
@@ -258,11 +270,19 @@ export class ProjectSession {
     this.engine.setNotice(null)
     this.writeMarker({ loading: id })
     let project: Project
+    let rescued: ProjectSummary | undefined
     try {
       const stored = await this.queued(() => this.store.load(id))
       if (!stored) throw new Error('This project no longer exists.')
-      project = { ...(await this.read(stored)), unlock }
-      try {
+      const { missing, ...content } = await this.readBest(id, stored)
+      project = { ...content, unlock }
+      const isDamaged = missing > 0 || content.stored !== stored.manifest
+      if (isDamaged) {
+        rescued = this.state.projects.find((p) => p.recoveredFrom === id)
+        if (rescued) for (const side of SIDES) project.docs[side].dispose()
+        else project = await this.rescue(project, missing)
+      }
+      if (!rescued) try {
         await this.leave()
         await project.docs[project.side].restorePixels()
       } catch (error) {
@@ -275,11 +295,60 @@ export class ProjectSession {
     } finally {
       this.writeMarker({ loading: null })
     }
+    if (rescued) {
+      unlock()
+      await this.open(rescued.id)
+      this.engine.setNotice('That design is damaged, so its recovered copy was opened instead.')
+      return
+    }
     this.show(project)
+    if (project.id !== id) await this.saveNow(true)
     await this.refreshList()
   }
 
-  private async read({ manifest: raw, strokes, assets }: StoredProject): Promise<Omit<Project, 'unlock'>> {
+  /**
+   * A damaged project is never written to again. What can be read continues as a new
+   * project, so nothing that might still be saved from the original is lost.
+   */
+  private async rescue(project: Project, missing: number): Promise<Project> {
+    const id = crypto.randomUUID()
+    const unlock = await this.lock.take(id)
+    project.unlock()
+    this.engine.setNotice(
+      (missing > 0
+        ? `${missing} ${missing === 1 ? 'stroke' : 'strokes'} could not be read.`
+        : 'The latest version could not be read, so an earlier one was opened.') +
+        ' This is a recovered copy. The original was left as it is.',
+    )
+    return {
+      ...project,
+      id,
+      name: this.freeName(`${project.name} (recovered)`),
+      stored: { ...project.stored, recoveredFrom: project.id },
+      savedStrokes: new Set(),
+      savedAssets: new Set(),
+      backup: null,
+      savedRevision: -1,
+      preview: { picture: null, stale: true, at: 0 },
+      unlock: unlock ?? (() => undefined),
+    }
+  }
+
+  /** The project as saved, or its backup if the description itself cannot be read. */
+  private async readBest(id: string, stored: StoredProject): Promise<OpenedProject> {
+    try {
+      return await this.read(stored, stored.manifest)
+    } catch (error) {
+      if (!(error instanceof FormatError) || error instanceof NewerFormatError || !stored.backup) throw error
+      try {
+        return await this.read(stored, { ...readManifest(stored.backup), id })
+      } catch {
+        throw error
+      }
+    }
+  }
+
+  private async read({ strokes, assets }: StoredProject, raw: unknown): Promise<OpenedProject> {
     const manifest = readManifest(raw)
     const size = { width: manifest.canvas.width, height: manifest.canvas.height }
     const docs = {} as Record<SideId, ArtworkDocument>
@@ -290,7 +359,7 @@ export class ProjectSession {
       const doc = this.engine.createDocument(size)
       const loaded = loadSide(saved, strokes)
       missing += loaded.missing
-      doc.loadLayers(loaded.layers, saved.activeLayerId)
+      doc.loadLayers(loaded.layers, saved.activeLayerId, saved.regions)
       docs[side] = doc
       if (saved.reference) {
         try {
@@ -301,15 +370,15 @@ export class ProjectSession {
         }
       }
     }
-    if (missing > 0) {
-      this.engine.setNotice(`${missing} ${missing === 1 ? 'stroke' : 'strokes'} could not be read and were left out.`)
-    }
     const { id, name, createdAt, updatedAt, activeSide } = manifest
     return {
       ...{ id, name, createdAt, updatedAt, size, docs, side: activeSide, stored: manifest },
-      savedStrokes: new Set(SIDES.flatMap((s) => [...strokesOf(docs[s])]).map((s) => s.id)),
+      missing,
+      // Including those only the previous backup needed, so the next save clears them away.
+      savedStrokes: new Set(strokes.keys()),
       assets: new Map(assets),
       savedAssets: new Set(assets.keys()),
+      backup: manifest,
       savedRevision: docs.front.revision + docs.back.revision,
       ownRevision: 0,
       preview: {
@@ -341,10 +410,44 @@ export class ProjectSession {
     const shown = this.engine.openDocument(project.docs[project.side])
     if (!this.project) shown.dispose()
     this.project = project
+    void this.loadFabrics(project)
     this.engine.fit()
     this.writeMarker({ last: project.id })
     this.publish({ save: 'saved', problem: null })
     this.publishProject()
+  }
+
+  /** Uploaded fabrics show as a plain colour until their picture is there. */
+  private async loadFabrics(project: Project): Promise<void> {
+    const wanted = new Set(
+      SIDES.flatMap((s) => project.docs[s].layers).flatMap(({ fill }) =>
+        fill?.fabric?.source.kind === 'import' ? [fill.fabric.source.assetId] : [],
+      ),
+    )
+    let lost = false
+    for (const id of wanted) {
+      const image = await createImageBitmap(project.assets.get(id) ?? new Blob()).catch(() => null)
+      if (this.project !== project) return image?.close()
+      if (image) this.engine.fabrics.addUpload(id, image)
+      else lost = true
+    }
+    if (wanted.size > 0) this.engine.refresh()
+    if (lost) this.engine.setNotice('An uploaded fabric could not be loaded, so its garment shows a plain color.')
+  }
+
+  /** Keeps an uploaded fabric with the project and gets it ready to use. */
+  async importFabric(file: Blob, name: string): Promise<FabricFill | null> {
+    const { project } = this
+    if (!project) return null
+    const { image, blob } = await readPicture(file, FABRIC_EDGE)
+    if (this.project !== project) return null
+    const assetId = crypto.randomUUID()
+    project.assets.set(assetId, blob)
+    const repeat = this.engine.addFabric(assetId, image)
+    return {
+      ...{ source: { kind: 'import', assetId, name }, tint: null, repeat },
+      ...{ scale: 1, angle: 0, x: 0, y: 0, opacity: 1 },
+    }
   }
 
   /** Save and put away the open project. The engine gets a blank page meanwhile. */
@@ -362,6 +465,7 @@ export class ProjectSession {
     this.cancelSave()
     this.project = null
     this.engine.openDocument(this.engine.createDocument(project.size))
+    this.engine.fabrics.forgetUploads()
     for (const side of SIDES) project.docs[side].dispose()
     project.unlock()
     this.publishProject()
@@ -571,33 +675,33 @@ export class ProjectSession {
 
     const { id, name, createdAt, size, side, docs } = project
     if (changed) project.updatedAt = now
+    const sides = {
+      front: saveSide(docs.front, project.stored.sides?.front),
+      back: saveSide(docs.back, project.stored.sides?.back),
+    }
     const manifest: ProjectManifest = {
       ...project.stored,
-      ...{ format: FORMAT, version: FORMAT_VERSION, id, name, createdAt, updatedAt: project.updatedAt },
+      ...{ format: FORMAT, version: versionFor(sides), id, name, createdAt, updatedAt: project.updatedAt },
       canvas: { ...project.stored.canvas, ...size },
       activeSide: side,
-      sides: {
-        front: saveSide(docs.front, project.stored.sides?.front),
-        back: saveSide(docs.back, project.stored.sides?.back),
-      },
+      sides,
     }
     for (const s of SIDES) manifest.sides[s].reference ??= project.unloaded[s] ?? null
     const strokes = new Map(SIDES.flatMap((s) => [...strokesOf(docs[s])]).map((s) => [s.id, s]))
-    const assetIds = new Set(
-      SIDES.map((s) => manifest.sides[s].reference?.source).flatMap((source) =>
-        source?.kind === 'import' ? [source.assetId] : [],
-      ),
-    )
+    const kept = [manifest, ...(project.backup ? [project.backup] : [])].flatMap((m) => SIDES.map((s) => m.sides[s]))
+    const strokeIds = new Set(kept.flatMap(strokeIdsOf))
+    const assetIds = new Set(kept.flatMap(assetsOf))
     try {
       const saving = this.store.save({
         manifest,
         preview: picture ?? preview.picture,
         newStrokes: [...strokes.values()].filter((s) => !project.savedStrokes.has(s.id)).map(saveStroke),
-        removedStrokes: [...project.savedStrokes].filter((s) => !strokes.has(s)),
+        removedStrokes: [...project.savedStrokes].filter((s) => !strokeIds.has(s)),
         newAssets: [...assetIds]
-          .filter((a) => !project.savedAssets.has(a))
+          .filter((a) => !project.savedAssets.has(a) && project.assets.has(a))
           .map((a) => ({ id: a, blob: project.assets.get(a)! })),
         removedAssets: [...project.savedAssets].filter((a) => !assetIds.has(a)),
+        backup: project.backupSaved ? null : project.backup,
       })
       recordActivity('saving', startedAt)
       await saving
@@ -611,7 +715,8 @@ export class ProjectSession {
       return
     }
     project.stored = manifest
-    project.savedStrokes = new Set(strokes.keys())
+    project.backupSaved = true
+    project.savedStrokes = new Set([...project.savedStrokes, ...strokes.keys()].filter((s) => strokeIds.has(s)))
     project.savedAssets = assetIds
     project.savedRevision = revision
     this.settle(project, 'saved')
@@ -629,6 +734,7 @@ export class ProjectSession {
   /** Null when there is no memory for it, which must not stop the drawing from being saved. */
   private async drawPreview(): Promise<string | null> {
     try {
+      await this.engine.fabricsReady()
       const canvas = this.engine.drawPreview(PREVIEW_SIZE)
       // Encoding in the background, because `toDataURL` would hold up the next stroke.
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.8))
