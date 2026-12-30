@@ -165,7 +165,7 @@ export class LayerCompositor {
       if (!region) return
       const { fabric } = layer.fill
       const isPlain = operation === 'source-over' && alpha === 1
-      if (fabric && isPlain && this.fabrics?.isOpaque(fabric)) {
+      if (fabric && isPlain && this.fabrics?.isOpaque(layer.fill)) {
         this.fabrics.paint(ctx, fabric, at, doc.width / 2048, (c) => traceRings(c, region.rings, at))
         return
       }

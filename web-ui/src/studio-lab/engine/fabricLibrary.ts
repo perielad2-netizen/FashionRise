@@ -114,11 +114,11 @@ export class FabricLibrary {
   }
 
   /** Whether it can be painted right onto the page. Others have holes to cut out first. */
-  isOpaque(fabric: FabricFill): boolean {
-    const { source, opacity, tint } = fabric
-    if (!this.isReady(fabric) || opacity < 1) return false
-    // Holes in an upload simply stay open, but multiplying would colour the page behind them.
-    return source.kind === 'builtin' ? !MATERIALS[source.id].sheer : tint === null
+  isOpaque({ fabric, lining }: LayerFill): boolean {
+    if (!fabric || !this.isReady(fabric) || fabric.opacity < 1) return false
+    const { source, tint } = fabric
+    // Holes in an upload simply stay open. Multiplying would colour the page behind them.
+    return source.kind === 'builtin' ? !MATERIALS[source.id].sheer : tint === null && !lining
   }
 
   /**
@@ -161,7 +161,8 @@ export class FabricLibrary {
     const level = Math.min(LEVELS - 1, shrunk)
     const image = picture.levels[level]!
     const size = (texel * picture.width) / image.width
-    let sheer = true
+    // Whether something was painted into the holes of the picture, to be taken out again.
+    let sheer = tint !== null
     if (source.kind === 'builtin') {
       const material = MATERIALS[source.id]
       sheer = material.sheer
@@ -196,6 +197,7 @@ export class FabricLibrary {
 
   byteSize(): number {
     let bytes = 0
+    for (const { width, height } of this.uploads.values()) bytes += width * height * 4
     for (const { picture, drape } of this.entries.values()) {
       for (const { width, height } of [...picture.levels, ...(drape ? [drape] : [])]) bytes += width * height * 4
     }

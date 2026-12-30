@@ -1,5 +1,6 @@
 import {
   activityNear,
+  canSeeScript,
   engineMs,
   keepHeartbeat,
   scriptMs,
@@ -33,9 +34,10 @@ export type Distribution = {
  *   queued drawing, which `after` names when it is known.
  * - page: another script on this page filled it
  * - stopped: the whole page stood still, as in browser clean-up or a busy phone
+ * - unknown: it stood still, and this browser does not say whether script was the reason
  * - hidden: the page was in the background
  */
-export type PauseCause = 'engine' | 'graphics' | 'page' | 'stopped' | 'hidden'
+export type PauseCause = 'engine' | 'graphics' | 'page' | 'stopped' | 'unknown' | 'hidden'
 
 export type Pause = { ms: number; cause: PauseCause; after: Activity | null; during: 'drawing' | 'release' }
 
@@ -145,7 +147,8 @@ export function causeOf(delay: Span): PauseCause {
   const own = engineMs(delay)
   if (own >= half) return 'engine'
   if (scriptMs(delay) - own >= half) return 'page'
-  return stoppedMs(delay) - own >= half ? 'stopped' : 'graphics'
+  if (stoppedMs(delay) - own < half) return 'graphics'
+  return canSeeScript() ? 'stopped' : 'unknown'
 }
 
 const ms = ({ from, to }: Span) => to - from
@@ -238,6 +241,11 @@ export class PerfMonitor {
     this.samples = 0
     this.sampledFrames = 0
     this.lastFrameAt = null
+  }
+
+  /** Finished strokes and gestures, cheap enough to read while they are measured. */
+  get finished(): { strokes: number; gestures: number } {
+    return { strokes: this.strokeReleases.length, gestures: this.navigationReleases.length }
   }
 
   snapshot(): PerfSnapshot {

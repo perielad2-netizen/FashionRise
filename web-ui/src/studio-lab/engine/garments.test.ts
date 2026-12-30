@@ -45,7 +45,7 @@ function look(doc: ArtworkDocument, fabrics: FabricLibrary | null = null): Uint8
 }
 
 function add(doc: ArtworkDocument, region: GarmentRegion, fill: LayerFill): string {
-  doc.showDraft(region, { fill, onTop: false })
+  doc.showDraft(region, { fill, above: null })
   expect(doc.keepDraft()).toBe(true)
   return doc.fillLayer(region.id)!.id
 }
@@ -68,7 +68,7 @@ describe('garments', () => {
   it('shows a garment that is being shaped without changing the drawing', () => {
     const doc = makeDocument()
     const { revision } = doc
-    doc.showDraft(BLOUSE, { fill: plain('#2040c0'), onTop: false })
+    doc.showDraft(BLOUSE, { fill: plain('#2040c0'), above: null })
     expect(rgbaAt(look(doc), W, 30, 30)[3]).toBe(255)
     expect(doc.layers).toHaveLength(1)
     expect(doc.regions).toHaveLength(0)
@@ -199,6 +199,81 @@ describe('fabrics', () => {
     const swatch = makeSwatch('denim', 48, 48)
     expect(swatch).toHaveLength(48 * 48 * 4)
     expect(new Set(swatch).size).toBeGreaterThan(20)
+  })
+})
+
+describe('uploaded fabrics', () => {
+  /** Red on the left, a hole on the right. */
+  const upload = () => {
+    const picture = createTestCanvas(32, 32)
+    const ctx = context2d(picture)
+    ctx.fillStyle = '#ff0000'
+    ctx.fillRect(0, 0, 16, 32)
+    return picture
+  }
+  const source = { kind: 'import', assetId: 'a' } as const
+
+  it.each([
+    ['as it is', {}, false],
+    ['tinted', { tint: '#808080' }, false],
+    ['lined', {}, true],
+    ['tinted and lined', { tint: '#808080' }, true],
+    ['half see-through', { opacity: 0.5 }, false],
+  ] as const)('leaves everything around the garment alone when %s', async (_, change, lining) => {
+    const doc = makeDocument()
+    draw(doc, 130, '#3060c0', 260)
+    const behind = look(doc)
+    const fabrics = new FabricLibrary(createTestCanvas, (id) => Promise.resolve(makeFabric(id)))
+    fabrics.addUpload('a', upload())
+    const fill = { ...plain('#c02030'), fabric: fabric('denim', { source, ...change }), lining }
+    doc.showDraft(BLOUSE, { fill, above: doc.activeLayer })
+    expect(doc.keepDraft()).toBe(true)
+    expect(await fabrics.prepare(doc.layers.map((l) => l.fill))).toBe(true)
+    const data = look(doc, fabrics)
+    for (const [x, y] of [[70, 70], [200, 60], [30, 200], [10, 10]] as const) {
+      expect(rgbaAt(data, W, x, y)).toEqual(rgbaAt(behind, W, x, y))
+    }
+    expect(largestDifference(data, behind)).toBeGreaterThan(100)
+  })
+})
+
+describe('garment steps', () => {
+  it('counts dragging the color of a fabric as one step, and no change as none', () => {
+    const doc = makeDocument()
+    const at = (color: string): LayerFill => ({ ...plain(color), fabric: fabric('cotton', { tint: color }) })
+    const id = add(doc, BLOUSE, at('#2040c0'))
+    for (const color of ['#2041c0', '#2050c0', '#20ffc0']) expect(doc.updateLayer(id, { fill: at(color) })).toBe(true)
+    const { revision } = doc
+    expect(doc.updateLayer(id, { fill: at('#20ffc0') })).toBe(false)
+    expect(doc.revision).toBe(revision)
+    doc.undo()
+    expect(doc.layer(id)!.fill).toEqual(at('#2040c0'))
+  })
+
+  it('puts a new color right above the paint that was tapped, below other lines', () => {
+    const doc = makeDocument()
+    draw(doc, 40, '#c02030', 60)
+    const paint = doc.activeLayer
+    const lines = doc.addLayer()!
+    doc.activeLayerId = lines.id
+    draw(doc, 90)
+    expect(doc.paintedLayerAt({ x: 40, y: 40 })).toBe(paint)
+    expect(doc.paintedLayerAt({ x: 40, y: 90 })).toBe(lines)
+    expect(doc.paintedLayerAt({ x: 40, y: 230 })).toBeNull()
+    doc.showDraft(BLOUSE, { fill: plain('#2040c0'), above: paint })
+    doc.keepDraft()
+    expect(doc.layers.map((l) => l.id)).toEqual([paint.id, doc.fillLayer('blouse')!.id, lines.id])
+    const data = look(doc)
+    expect(rgbaAt(data, W, 40, 40)).toEqual([0x20, 0x40, 0xc0, 255])
+    expect(rgbaAt(data, W, 40, 90)).toEqual([0, 0, 0, 255])
+  })
+
+  it('keeps the outline when there is no room for another layer', () => {
+    const doc = makeDocument()
+    while (doc.addLayer());
+    doc.showDraft(BLOUSE, { fill: plain('#2040c0'), above: null })
+    expect(doc.keepDraft()).toBe(false)
+    expect(rgbaAt(look(doc), W, 30, 30)[3]).toBe(255)
   })
 })
 

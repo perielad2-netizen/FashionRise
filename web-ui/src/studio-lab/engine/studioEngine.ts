@@ -5,6 +5,7 @@ import {
   type DocumentChange,
   type LabLayer,
   type LayerProperties,
+  type NewFill,
 } from './artworkDocument'
 import { BRUSHES, type BrushSettings } from './brushes'
 import { BrushPainter } from './brushPainter'
@@ -144,6 +145,8 @@ export class StudioEngine {
   private state: EngineState
   private notice: string | null = null
   private builder: StrokeBuilder | null = null
+  /** The current stroke needed a new layer inside a garment. */
+  private madeLayer = false
   /** Style the current stroke started with; later style changes apply to the next one. */
   private strokeStyle: StrokeStyle | null = null
   private screen: Size = { width: 1, height: 1 }
@@ -154,6 +157,8 @@ export class StudioEngine {
 
   private frameId: number | null = null
   private viewDirty = false
+  /** Layers changed during a stroke or gesture and have to be painted after it. */
+  private repaintDue = false
   private navigating = false
   private turning = false
   /** Monitors that record the current stroke or gesture. */
@@ -433,6 +438,7 @@ export class StudioEngine {
     tilt = 0,
   ): boolean {
     if (this.builder) return false
+    this.madeLayer = false
     const layer = this.layerToPaint()
     if (!layer) return false
     if (!layer.visible || layer.locked) {
@@ -469,11 +475,13 @@ export class StudioEngine {
       return null
     }
     const { name } = active
+    const { layers } = this.doc
     const layer = this.doc.paintInside(active.regionId)
     if (!layer) {
       this.explainLayerLimit()
       return null
     }
+    this.madeLayer = this.doc.layers !== layers
     this.repaintLayers()
     this.setNotice(`Painting stays inside ${name}.`)
     return layer
@@ -525,6 +533,14 @@ export class StudioEngine {
     if (!this.builder) return
     this.builder = null
     this.renderer.cancelStroke()
+    if (this.madeLayer) {
+      // The first finger of a pinch must not leave an empty layer behind.
+      this.madeLayer = false
+      this.doc.takeBack()
+      this.setNotice(null)
+      this.repaintLayers()
+      this.publish()
+    }
     this.clearPendingSamples()
     this.breakRun()
   }
@@ -627,7 +643,7 @@ export class StudioEngine {
     }
     // The comparison below needs all pixels.
     const blended = this.doc.layer(id)!.blend !== 'normal'
-    if (!this.edit(() => this.doc.mergeDown(id) === 'merged')) {
+    if (!this.edit(() => this.doc.mergeDown(id, this.fabrics) === 'merged')) {
       this.setNotice(
         blended
           ? 'Merging would change how this blended layer looks, so nothing was changed. Keep the layers separate.'
@@ -644,7 +660,7 @@ export class StudioEngine {
   }
 
   /** Show a garment that is not part of the drawing yet, or null to stop. */
-  showDraft(region: GarmentRegion | null, layer: { fill: LayerFill; onTop: boolean } | null = null): void {
+  showDraft(region: GarmentRegion | null, layer: NewFill | null = null): void {
     if (!region && !this.doc.draft) return
     this.doc.showDraft(region, layer)
     this.repaintLayers()
@@ -730,9 +746,20 @@ export class StudioEngine {
     const { doc } = this
     const fills = doc.shownLayers.map((l) => l.fill)
     if (fills.every((f) => !f?.fabric || this.fabrics.isReady(f.fabric))) return
-    void this.fabrics.prepare(fills).then((added) => {
-      if (added && !this.disposed && this.doc === doc) this.repaintLayers()
-    })
+    void this.fabrics.prepare(fills).then(
+      (added) => {
+        if (added && this.doc === doc) this.repaintSoon()
+      },
+      // The plain colour stays, and the next change tries again.
+      () => undefined,
+    )
+  }
+
+  /** Something came in from outside. A stroke or gesture in progress is finished first. */
+  repaintSoon(): void {
+    if (this.disposed) return
+    if (this.isBusy) this.repaintDue = true
+    else this.repaintLayers()
   }
 
   private isUnlocked(id: string): boolean {
@@ -750,6 +777,7 @@ export class StudioEngine {
   }
 
   private repaintLayers(): void {
+    this.repaintDue = false
     this.prepareFabrics()
     this.renderer.invalidateLayers()
     this.viewDirty = true
@@ -806,7 +834,7 @@ export class StudioEngine {
     return {
       layers: this.doc.layerByteSize(),
       history: this.doc.historyByteSize() + this.doc.pooledByteSize(),
-      screen: this.renderer.byteSize() + this.painter.textures.byteSize() + this.fabrics.byteSize(),
+      screen: this.renderer.byteSize() + this.painter.textures.byteSize() + this.fabrics.byteSize() + this.worker.byteSize(),
     }
   }
 
@@ -892,6 +920,7 @@ export class StudioEngine {
   private renderFrame(at: number): void {
     const startedAt = performance.now()
     const drawing = this.builder !== null
+    if (this.repaintDue && !this.isBusy) this.repaintLayers()
     const repainted = this.viewDirty
     this.flush()
     if (drawing && this.pendingSamples > 0) this.renderer.renderLive()

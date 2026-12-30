@@ -95,10 +95,11 @@ const NAVIGATE_MS = 1500
 const FIRST_STROKE_MS = 700
 const ZOOM_GESTURES = 5
 
-/** Stops the test when the page is closed while it runs. */
-async function nextFrame(engine: StudioEngine): Promise<void> {
-  await new Promise((resolve) => requestAnimationFrame(resolve))
+/** Gives the frame's own time. Stops the test when the page is closed while it runs. */
+async function nextFrame(engine: StudioEngine): Promise<number> {
+  const at = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
   if (engine.isDisposed) throw new Error('The device test was stopped.')
+  return at
 }
 
 async function drawScriptedStroke(
@@ -329,8 +330,7 @@ async function drag(engine: StudioEngine, change: (t: number) => void): Promise<
   const startedAt = performance.now()
   for (let t = 0; t < 1; t = (performance.now() - startedAt) / DRAG_MS) {
     change(t)
-    await nextFrame(engine)
-    perf.frame(performance.now(), 0, 0, null)
+    perf.frame(await nextFrame(engine), 0, 0, null)
   }
   return perf.snapshot()
 }
@@ -394,7 +394,7 @@ export async function runGarmentScene(
           ...{ scale: 1, angle: 0, opacity: 1, x: page.width / 2, y: page.height / 2 },
         },
       }
-      engine.showDraft({ id, name: `Garment ${i + 1}`, rings, material: null }, { fill, onTop: false })
+      engine.showDraft({ id, name: `Garment ${i + 1}`, rings, material: null }, { fill, above: null })
       engine.editGarments((d) => d.keepDraft())
       return { id, rings, fill, layerId: doc.fillLayer(id)!.id }
     })
@@ -429,6 +429,7 @@ export async function runGarmentScene(
   } finally {
     engine.focusGarment(null)
     engine.openDocument(previous).dispose()
+    void engine.worker.setPicture(null)
   }
 }
 

@@ -43,6 +43,8 @@ export type AreaRequest = {
 export type AreaResult = {
   rings: Float32Array[]
   problem: AreaProblem | null
+  /** The first step that gave no area. */
+  failed: number | null
   /** The last tap was on paint and not on an empty space between lines. */
   onPaint: boolean
 }
@@ -64,7 +66,7 @@ const SOLID = 200
 const UNDER_PAINT = 40
 /** On a painted area, lines up to twice this wide belong to it. Anything wider is outside. */
 const LINE_ON_PAINT = 8
-const CACHED_AREAS = 8
+const CACHED_AREAS = 4
 
 type Area = { labels: Uint8Array; onPaint: boolean }
 
@@ -87,15 +89,18 @@ export class AreaFinder {
   }
 
   find({ page, base, steps, settings, allowOpen }: AreaRequest): AreaResult {
-    const scale = this.picture?.scale ?? fillScale(page)
-    const width = this.picture?.width ?? Math.round(page.width * scale)
-    const height = this.picture?.height ?? Math.round(page.height * scale)
+    // Without a tap the picture may still be that of another page.
+    const picture = steps.some((s) => s.kind === 'tap') ? this.picture : null
+    const scale = picture?.scale ?? fillScale(page)
+    const width = picture?.width ?? Math.round(page.width * scale)
+    const height = picture?.height ?? Math.round(page.height * scale)
     const mask: Mask = { width, height, scale, data: new Uint8Array(width * height) }
     const unit = (page.width / STANDARD_WIDTH) * scale
     if (base) paintRings(mask, base, 1)
     let problem: AreaProblem | null = null
+    let failed: number | null = null
     let onPaint = false
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
       const value = step.mode === 'add' ? 1 : 0
       if (step.kind === 'lasso') {
         paintRings(mask, [step.ring], value, true)
@@ -106,7 +111,7 @@ export class AreaFinder {
       if (x < 0 || y < 0 || x >= width || y >= height) continue
       const area = this.area(y * width + x, settings, unit, allowOpen)
       if (typeof area === 'string') {
-        problem = area
+        if (failed === null) [problem, failed] = [area, index]
         continue
       }
       onPaint = area.onPaint
@@ -118,7 +123,7 @@ export class AreaFinder {
       smooth: settings.smooth * unit,
       minArea: SPECK_AREA * unit * unit,
     })
-    return { rings, problem, onPaint }
+    return { rings, problem, failed, onPaint }
   }
 
   private area(seed: number, settings: AreaSettings, unit: number, allowOpen: boolean): Area | AreaProblem {

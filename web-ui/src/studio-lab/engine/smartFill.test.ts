@@ -177,4 +177,28 @@ describe('outlines', () => {
     expect(Math.max(x, y)).toBeLessThanOrEqual(0)
     expect(Math.min(x + w, y + h)).toBeGreaterThanOrEqual(50)
   })
+
+  it('ignores the picture of another page when an area is only drawn around', () => {
+    const finder = new AreaFinder()
+    finder.setPicture(picture(box))
+    const page = { width: 1024, height: 3000 }
+    const ring = new Float32Array([100, 2000, 900, 2000, 900, 2800, 100, 2800])
+    const { rings } = finder.find({
+      ...{ page, base: null, settings: SETTINGS, allowOpen: false },
+      steps: [{ mode: 'add', kind: 'lasso', ring }],
+    })
+    const { x, y, w, h } = ringsBounds(rings)!
+    for (const [value, wanted] of [[x, 100], [y, 2000], [w, 800], [h, 800]] as const) expect(Math.abs(value - wanted)).toBeLessThan(6)
+  })
+
+  it('names the step that failed and keeps the others', () => {
+    const { failed, problem, rings } = search(picture(box), {
+      steps: [
+        { mode: 'add', kind: 'tap', x: 800, y: 900 },
+        { mode: 'add', kind: 'tap', x: 200, y: 200 },
+      ],
+    })
+    expect([failed, problem]).toEqual([1, 'open'])
+    expect(area(rings)).toBeGreaterThan(400_000)
+  })
 })

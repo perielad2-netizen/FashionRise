@@ -91,9 +91,9 @@ describe('PerfMonitor', () => {
     expect(perf.snapshot().pauses.map((p) => p.cause)).toEqual(['engine'])
   })
 
-  it('tells a stopped page from its own script', () => {
+  it('tells a stopped page from its own script, and says when the browser cannot', () => {
     const { pauses, fps, steadyFps } = run([...repeat(16.7, 20), 300, 16.7, 400], [...repeat(0, 20), 280, 0, 5])
-    expect(pauses.map((p) => p.cause)).toEqual(['engine', 'stopped'])
+    expect(pauses.map((p) => p.cause)).toEqual(['engine', 'unknown'])
     expect(fps).toBeLessThan(30)
     expect(steadyFps).toBeCloseTo(60, 0)
   })

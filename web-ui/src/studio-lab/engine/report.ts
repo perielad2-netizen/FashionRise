@@ -58,6 +58,7 @@ const CAUSES: Record<PauseCause, string> = {
   graphics: 'waiting for the graphics chip',
   page: 'other script on the page',
   stopped: 'whole page stopped (browser clean-up or phone)',
+  unknown: 'whole page stopped (this browser does not say why)',
   hidden: 'page was in the background',
 }
 

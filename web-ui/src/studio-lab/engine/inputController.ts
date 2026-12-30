@@ -88,6 +88,8 @@ export class InputController {
 
   private readonly onDown = (event: PointerEvent): void => {
     event.preventDefault()
+    // A name being typed is kept once its field is left, which `preventDefault` stops from happening.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     this.updateBounds()
     this.capture(event.pointerId)
 

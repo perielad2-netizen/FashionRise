@@ -71,8 +71,9 @@ export class StudioWorker {
     return this.run({ kind: 'swatch', fabric, width, height })
   }
 
-  /** The drawing that taps are answered from, until the next one is set. */
-  async setPicture(picture: FillPicture): Promise<void> {
+  /** The drawing that taps are answered from. Null frees it. */
+  async setPicture(picture: FillPicture | null): Promise<void> {
+    if (!picture && !this.picture) return
     this.picture = picture
     await this.run({ kind: 'picture', picture })
   }
@@ -81,10 +82,18 @@ export class StudioWorker {
     return this.run({ kind: 'area', request })
   }
 
-  /** Free the drawing's copy when no area is being shaped. */
+  /** The drawing is held here and in the worker. */
+  byteSize(): number {
+    return (this.picture?.pixels.length ?? 0) * 2
+  }
+
+  /** Nothing may wait for an answer that will not come. */
   dispose(): void {
     this.worker?.terminate()
     this.worker = null
+    this.picture = null
+    const jobs = [...this.pending.values()]
     this.pending.clear()
+    for (const job of jobs) job.reject(new Error('The studio was closed.'))
   }
 }

@@ -422,6 +422,27 @@ describe('StudioEngine rendering', () => {
     expect(largestDifference(pixels(canvas), before)).toBe(0)
   })
 
+  it('leaves no layer behind when the first stroke on a color is cancelled', () => {
+    const { canvas, doc, engine } = setup()
+    const ring = new Float32Array([20, 20, 200, 20, 200, 300, 20, 300])
+    const region = { id: 'skirt', name: 'Skirt', material: null, rings: [ring] }
+    engine.showDraft(region, { fill: { color: '#2040c0', fabric: null, lining: false }, above: null })
+    engine.editGarments((d) => d.keepDraft())
+    doc.activeLayerId = doc.fillLayer('skirt')!.id
+    flushFrames()
+    const before = pixels(canvas)
+    const { layers } = doc
+    stroke(engine, diagonal(30), false)
+    expect(doc.layers).toHaveLength(layers.length + 1)
+    engine.cancelStroke()
+    flushFrames()
+    expect(doc.layers).toEqual(layers)
+    expect(doc.activeLayerId).toBe(doc.fillLayer('skirt')!.id)
+    expect(largestDifference(pixels(canvas), before)).toBe(0)
+    stroke(engine, diagonal(30))
+    expect(doc.layers).toHaveLength(layers.length + 1)
+  })
+
   it('keeps the style a stroke started with', () => {
     const { doc, engine } = setup()
     engine.setStyle({ color: '#ff0000' })

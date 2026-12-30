@@ -5,7 +5,7 @@ import type { FabricId } from './types'
 export type Task =
   | { kind: 'fabric'; fabric: FabricId }
   | { kind: 'swatch'; fabric: FabricId; width: number; height: number }
-  | { kind: 'picture'; picture: FillPicture }
+  | { kind: 'picture'; picture: FillPicture | null }
   | { kind: 'area'; request: AreaRequest }
 
 export type TaskResult<T extends Task> = T extends { kind: 'fabric' }

@@ -25,6 +25,8 @@ let hiddenSince: number | null = null
 let watching = false
 /** Whether the browser tells script apart from its own work on a frame. */
 let seesScripts = false
+/** Whether it reports slow work at all. */
+let seesTasks = false
 let heartbeat: ReturnType<typeof setInterval> | null = null
 let neededAt = 0
 
@@ -74,6 +76,7 @@ export function watchInterruptions(): void {
   const types = PerformanceObserver.supportedEntryTypes ?? []
   const spanOf = (e: { startTime: number; duration: number }) => ({ from: e.startTime, to: e.startTime + e.duration })
   if (types.includes('longtask')) {
+    seesTasks = true
     new PerformanceObserver((list) => list.getEntries().forEach((e) => add(longTasks, spanOf(e)))).observe({
       type: 'longtask',
     })
@@ -103,6 +106,9 @@ export function engineMs(span: Span): number {
 export function scriptMs(span: Span): number {
   return overlap(seesScripts ? scripts : longTasks, span)
 }
+
+/** Without this, other script on the page looks the same as a stopped page. */
+export const canSeeScript = () => seesScripts || seesTasks
 
 /** Time in which the page did not run at all, not even its timers. */
 export function stoppedMs({ from, to }: Span): number {
