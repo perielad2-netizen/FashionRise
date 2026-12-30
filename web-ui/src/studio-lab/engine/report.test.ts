@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { recordEngineWork } from './interruptions'
 import { PerfMonitor } from './perfMonitor'
 import { buildReport, type DeviceInfo } from './report'
@@ -31,9 +31,9 @@ describe('buildReport', () => {
       mouse: none,
       zoom: none,
     })
-    expect(text).toContain('Drawing: 60 FPS on 60 Hz display, 0.0% over 20 ms, 0.0% late - on target')
+    expect(text).toContain('Drawing: 60 FPS, 60 Hz display, 0.0% over 20 ms, 0.0% late - on target')
     expect(text).toContain('Stroke release: median 10, p95 19, max 20 ms')
-    expect(text).toContain('Drawing: 25 FPS on display rate unclear, 100.0% over 20 ms')
+    expect(text).toContain('Drawing: 25 FPS, display rate unclear, 100.0% over 20 ms')
     expect(text).toContain('Pressure range: 0.10 to 0.90')
     expect(text).toContain('Two-finger zoom: not tested')
     expect(text).not.toContain('Mouse')
@@ -57,10 +57,20 @@ describe('PerfMonitor', () => {
   }
   const repeat = (gap: number, count: number) => Array.from({ length: count }, () => gap)
 
+  const rates = (gaps: number[]) => run(gaps).displayRates.map((r) => r.hz)
+
   it('finds the real display rate even when most frames are missed', () => {
-    expect(run(repeat(8.33, 50)).displayHz).toBe(120)
-    expect(run(repeat(16.7, 50)).displayHz).toBe(60)
-    expect(run([...repeat(16.7, 40), ...repeat(8.4, 8)]).displayHz).toBe(120)
+    expect(rates(repeat(8.33, 50))).toEqual([120])
+    expect(rates(repeat(16.7, 50))).toEqual([60])
+    expect(rates([...repeat(16.7, 14), ...repeat(8.4, 8), ...repeat(16.7, 14)])).toEqual([120])
+  })
+
+  it('reports each rate of an adaptive display and judges frames by the rate at that moment', () => {
+    const { displayRates, lateFramePercent } = run([...repeat(8.33, 200), ...repeat(16.7, 100)])
+    expect(displayRates.map((r) => r.hz)).toEqual([120, 60])
+    expect(displayRates.reduce((sum, r) => sum + r.percent, 0)).toBeCloseTo(100)
+    // Only the frames around the change are unclear.
+    expect(lateFramePercent).toBeLessThan(8)
   })
 
   it('counts a frame as late by the display it was drawn on', () => {
@@ -71,7 +81,7 @@ describe('PerfMonitor', () => {
   })
 
   it('does not take a steady half rate for a slower display', () => {
-    expect(run(repeat(33.3, 100))).toMatchObject({ displayHz: 0, lateFramePercent: 100 })
+    expect(run(repeat(33.3, 100))).toMatchObject({ displayRates: [], lateFramePercent: 100 })
   })
 
   it('blames the engine for a release that waited for its own slow frame', () => {
@@ -81,9 +91,31 @@ describe('PerfMonitor', () => {
     expect(perf.snapshot().pauses.map((p) => p.cause)).toEqual(['engine'])
   })
 
-  it('tells engine pauses from browser pauses', () => {
-    const { pauses } = run([16.7, 300, 16.7, 400], [0, 280, 0, 5])
-    expect(pauses.map((p) => p.cause)).toEqual(['engine', 'browser'])
+  it('tells a stopped page from its own script', () => {
+    const { pauses, fps, steadyFps } = run([...repeat(16.7, 20), 300, 16.7, 400], [...repeat(0, 20), 280, 0, 5])
+    expect(pauses.map((p) => p.cause)).toEqual(['engine', 'stopped'])
+    expect(fps).toBeLessThan(30)
+    expect(steadyFps).toBeCloseTo(60, 0)
+  })
+
+  describe('with a running page', () => {
+    afterEach(() => void vi.useRealTimers())
+
+    it('sees that only the picture was late, and names the work that came before', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'], now: 0 })
+      // A fresh copy, because the timer of the shared one runs on real time.
+      vi.resetModules()
+      const { recordActivity } = await import('./interruptions')
+      const perf = new (await import('./perfMonitor')).PerfMonitor()
+      vi.advanceTimersByTime(5000)
+      recordActivity('opening artwork', performance.now() - 200)
+      perf.frame(performance.now(), 0, 0, null)
+      vi.advanceTimersByTime(600)
+      perf.frame(performance.now(), 0, 0, null)
+      expect(perf.snapshot().pauses).toEqual([
+        { ms: 600, cause: 'graphics', after: 'opening artwork', during: 'drawing' },
+      ])
+    })
   })
 
   it('gives every run its own id', () => {

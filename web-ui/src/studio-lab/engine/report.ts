@@ -54,25 +54,41 @@ const spread = (d: Distribution) =>
   `median ${d.p50.toFixed(0)}, p95 ${d.p95.toFixed(0)}, max ${d.max.toFixed(0)} ms`
 
 const CAUSES: Record<PauseCause, string> = {
-  engine: 'drawing engine',
+  engine: 'drawing engine script',
+  graphics: 'waiting for the graphics chip',
   page: 'other script on the page',
-  browser: 'browser, graphics or phone',
+  stopped: 'whole page stopped (browser clean-up or phone)',
   hidden: 'page was in the background',
+}
+
+function rates({ displayRates }: PerfSnapshot): string {
+  if (displayRates.length === 0) return 'display rate unclear'
+  if (displayRates.length === 1) return `${displayRates[0]!.hz} Hz display`
+  return `display at ${displayRates.map((r) => `${r.hz} Hz ${r.percent.toFixed(0)}%`).join(', ')}`
+}
+
+function pauseLines({ pauses }: PerfSnapshot): string[] {
+  const groups = new Map<string, number[]>()
+  for (const { ms, cause, after } of pauses) {
+    const name = CAUSES[cause] + (after && cause !== 'hidden' ? `, after ${after}` : '')
+    groups.set(name, [...(groups.get(name) ?? []), ms])
+  }
+  return [...groups].map(
+    ([name, list]) => `    Pauses: ${list.length}, longest ${Math.max(...list).toFixed(0)} ms - ${name}`,
+  )
 }
 
 function frames(label: string, perf: PerfSnapshot): string[] {
   const onTarget = perf.fps >= TARGET_FPS && perf.missedFramePercent <= TARGET_MISSED_PERCENT
-  const display = perf.displayHz > 0 ? `${perf.displayHz} Hz display` : 'display rate unclear'
-  const lines = [
-    `  ${label}: ${perf.fps.toFixed(0)} FPS on ${display}, ${perf.missedFramePercent.toFixed(1)}% over 20 ms, ${perf.lateFramePercent.toFixed(1)}% late - ${onTarget ? 'on target' : 'BELOW TARGET'}`,
+  const steady = perf.pauses.length > 0 ? ` (${perf.steadyFps.toFixed(0)} without pauses)` : ''
+  return [
+    `  ${label}: ${perf.fps.toFixed(0)} FPS${steady}, ${rates(perf)}, ${perf.missedFramePercent.toFixed(1)}% over 20 ms, ${perf.lateFramePercent.toFixed(1)}% late - ${onTarget ? 'on target' : 'BELOW TARGET'}`,
+    ...pauseLines(perf),
   ]
-  for (const cause of Object.keys(CAUSES) as PauseCause[]) {
-    const found = perf.pauses.filter((p) => p.cause === cause)
-    if (found.length === 0) continue
-    const worst = Math.max(...found.map((p) => p.ms))
-    lines.push(`    Pauses caused by ${CAUSES[cause]}: ${found.length}, longest ${worst.toFixed(0)} ms`)
-  }
-  return lines
+}
+
+function firstLines(label: string, perf: PerfSnapshot): string[] {
+  return [`  ${label}: longest frame ${perf.frameInterval.max.toFixed(0)} ms`, ...pauseLines(perf)]
 }
 
 function runLine({ run }: PerfSnapshot): string {
@@ -87,6 +103,8 @@ function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
   const { drawing, resting } = result.memoryMb
   return [
     title,
+    `  Opened in ${(result.loadMs / 1000).toFixed(1)} s`,
+    ...firstLines('First stroke after opening', result.first),
     runLine(result.draw),
     ...frames('Drawing', result.draw),
     `  Stroke release: ${spread(result.draw.strokeRelease)}`,
@@ -148,9 +166,10 @@ export function buildReport(
   if (test) {
     for (const result of test.scenes) lines.push(...deviceLines(result))
     if (test.brushes.length > 0) lines.push('Each brush on 1,000 strokes')
-    for (const { brush, draw } of test.brushes) {
+    for (const { brush, first, draw } of test.brushes) {
       lines.push(
         ...frames(BRUSHES[brush].name, draw),
+        ...firstLines('  First stroke with this brush', first),
         `    Run ${draw.run.id}, release ${spread(draw.strokeRelease)}`,
       )
     }
@@ -158,7 +177,9 @@ export function buildReport(
   lines.push(
     '',
     `Target: at least ${TARGET_FPS} FPS and at most ${TARGET_MISSED_PERCENT}% of frames over 20 ms.`,
-    'Late: a frame that missed a refresh of the display, at the rate it ran at during that test.',
+    'Late: a frame that missed a refresh of the display, at the rate the display ran at in that moment.',
+    'Display rate: read from the frames themselves. 60 Hz in a mix can also mean every second frame was missed.',
+    'After: the last heavy work the studio did before a pause. It usually caused it.',
     'Release: from lifting the finger or pen until the finished picture is painted. Display delay is not included.',
   )
   return lines.join('\n')

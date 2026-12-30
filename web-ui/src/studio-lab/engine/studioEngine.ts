@@ -7,7 +7,9 @@ import {
 } from './artworkDocument'
 import { BRUSHES, type BrushSettings } from './brushes'
 import { BrushPainter } from './brushPainter'
-import { recordEngineWork, watchInterruptions } from './interruptions'
+import { prepareGrain } from './brushTextures'
+import { GraphicsQueue } from './graphicsQueue'
+import { recordActivity, recordEngineWork, watchInterruptions } from './interruptions'
 import { afterNextPaint, PerfMonitor } from './perfMonitor'
 import { StudioRenderer } from './renderer'
 import { StrokeBuilder } from './strokeBuilder'
@@ -42,6 +44,8 @@ const MAX_STRING = 60
 /** Pause after the last change before spending time on memory and detail. */
 const IDLE_AFTER_MS = 350
 const IDLE_SLICE_MS = 7
+/** Long enough that dragging through colors does not prepare every one of them. */
+const WARM_AFTER_MS = 80
 /** Reduced tiles are half size, so their loss shows only above this zoom. */
 const REDUCED_SHOWS_ABOVE = 0.55
 
@@ -131,6 +135,8 @@ export class StudioEngine {
 
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private detailWork: Generator<void, boolean> | null = null
+  private warmTimer: ReturnType<typeof setTimeout> | null = null
+  private warmed = ''
 
   constructor(canvas: HTMLCanvasElement, options: EngineOptions = {}) {
     watchInterruptions()
@@ -332,6 +338,32 @@ export class StudioEngine {
       this.settings = { ...this.settings, [brush]: { ...this.settings[brush], ...patch } }
     }
     this.publish()
+    this.planWarmUp()
+  }
+
+  private planWarmUp(): void {
+    if (this.warmTimer !== null) clearTimeout(this.warmTimer)
+    this.warmTimer = setTimeout(() => {
+      this.warmTimer = null
+      if (!this.isBusy && !this.disposed) this.warmBrush()
+    }, WARM_AFTER_MS)
+  }
+
+  /** So that the first stroke with a brush is as quick as the next ones. */
+  private warmBrush(): void {
+    const style = this.currentStyle()
+    const scale = this.renderer.paintScale
+    const key = [style.brush, style.color, style.hardness, style.flow, scale > 0.6].join()
+    if (key === this.warmed) return
+    this.warmed = key
+    const startedAt = performance.now()
+    const canvas = this.createCanvas(128, 128)
+    const queue = new GraphicsQueue(this.createCanvas)
+    this.painter.warm(canvas, style, [1, scale], this.doc.width / 2048)
+    queue.painted(canvas)
+    queue.finish()
+    freeCanvas(canvas)
+    recordActivity('preparing a brush', startedAt)
   }
 
   private currentStyle(): StrokeStyle {
@@ -717,15 +749,22 @@ export class StudioEngine {
 
   /** One short slice at a time, so input is never kept waiting. */
   private workWhileIdle(): void {
+    if (prepareGrain()) return this.planIdleWork(0)
+    this.warmBrush()
+    const startedAt = performance.now()
     this.detailWork ??= this.doc.restoreDetail(this.sharpArea())
     const result = runFor(this.detailWork, IDLE_SLICE_MS)
+    this.doc.finishGraphics()
+    if (!result || result.value) recordActivity('restoring detail', startedAt)
     if (!result) return this.planIdleWork(0)
     this.detailWork = null
     if (result.value) {
       this.repaintLayers()
       return
     }
-    if (this.doc.reduceDetail(this.sharpArea(), COMFORTABLE_LAYER_BYTES, 8)) this.planIdleWork(0)
+    if (!this.doc.reduceDetail(this.sharpArea(), COMFORTABLE_LAYER_BYTES, 8)) return
+    recordActivity('freeing memory', startedAt)
+    this.planIdleWork(0)
   }
 
   /** Whether saving or other background work may run now without disturbing drawing. */
@@ -741,6 +780,7 @@ export class StudioEngine {
     if (this.frameId !== null) cancelAnimationFrame(this.frameId)
     this.frameId = null
     this.stopIdleWork()
+    if (this.warmTimer !== null) clearTimeout(this.warmTimer)
     this.disposed = true
     this.builder = null
     this.listeners.clear()

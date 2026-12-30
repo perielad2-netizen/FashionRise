@@ -1,5 +1,6 @@
 import type { ArtworkDocument } from './artworkDocument'
 import { defaultStyle } from './brushes'
+import { recordActivity } from './interruptions'
 import type { BrushId, StrokeRecord } from './types'
 import type { Size } from './viewport'
 
@@ -75,14 +76,17 @@ export async function fillWithStress(
   strokes: number,
   layers: number,
 ): Promise<void> {
+  const startedAt = performance.now()
   const records = createStressStrokes(strokes, doc)
   while (doc.layers.length < layers) doc.loadLayer(`Layer ${doc.layers.length + 1}`)
   try {
     for (let i = 0; i < records.length; i += BATCH) {
       const layer = doc.layers[Math.floor((i / records.length) * layers)]!
       doc.loadStrokes(layer, records.slice(i, i + BATCH))
+      doc.finishGraphics()
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
+    if (strokes > 0) recordActivity('opening artwork', startedAt)
   } catch (error) {
     doc.dispose()
     throw error

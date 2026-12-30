@@ -1,5 +1,6 @@
 import { BRUSHES } from './brushes'
 import type { BrushPainter } from './brushPainter'
+import { GraphicsQueue } from './graphicsQueue'
 import { marksForRecord } from './strokeBuilder'
 import { bucketMarks, marksBounds, tileCol, tileKey, tileRow, type Marks } from './strokeRaster'
 import {
@@ -46,6 +47,7 @@ export function countStrokes(items: LayerItem[]): number {
 /** Paints vector items into tiles, and owns the spare tiles. */
 export class TilePainter {
   readonly grid: Grid
+  readonly queue: GraphicsQueue
   private readonly painter: BrushPainter
   private readonly createCanvas: CanvasFactory
   private pool: HTMLCanvasElement[] = []
@@ -55,6 +57,7 @@ export class TilePainter {
     this.grid = grid
     this.painter = painter
     this.createCanvas = createCanvas
+    this.queue = new GraphicsQueue(createCanvas)
   }
 
   get tileBytes(): number {
@@ -107,6 +110,7 @@ export class TilePainter {
     const { tileSize, width } = this.grid
     const at = { scale: 1, tx: -tileCol(key) * tileSize, ty: -tileRow(key) * tileSize }
     const unit = width / 2048
+    this.queue.painted(tile)
     const ctx = context2d(tile)
     resetContext(ctx)
     const operation = BRUSHES[record.brush].operation

@@ -1,4 +1,5 @@
 import { BrushPainter } from './brushPainter'
+import { recordActivity } from './interruptions'
 import { marksForRecord } from './strokeBuilder'
 import { marksBounds, tileCol, tileRow, type Marks } from './strokeRaster'
 import { countStrokes, runToEnd, runFor, TilePainter, tilesIn, type TileMap } from './tilePainter'
@@ -28,6 +29,7 @@ const DEFAULT_LAYER_BYTES = 384 * 1024 * 1024
 /** Above this, layers that are not being drawn on keep half-size tiles where that is not visible. */
 export const COMFORTABLE_LAYER_BYTES = 120 * 1024 * 1024
 const MAX_HISTORY_STEPS = 200
+const MEMORY_LIMIT = 'This artwork has reached the memory limit. Delete a layer to continue.'
 /** A slider drag is one undo step. */
 const DRAG_PAUSE_MS = 900
 
@@ -218,8 +220,17 @@ export class ArtworkDocument {
   loadStrokes(layer: LabLayer, records: StrokeRecord[]): void {
     if (this.canUndo || this.canRedo) throw new Error('loadStrokes requires an empty history')
     for (const record of records) {
-      const { before } = this.paintStroke(layer, record, marksForRecord(record))
-      for (const old of before.values()) if (old) this.tiles.recycle(old)
+      const marks = marksForRecord(record)
+      for (const [key, indexes] of this.tiles.buckets(record, marks)) {
+        let tile = layer.tiles.get(key)
+        if (!tile && record.brush === 'eraser') continue
+        if (!tile) {
+          if (this.layerByteSize() + this.tiles.tileBytes > this.layerBytes) throw new Error(MEMORY_LIMIT)
+          layer.tiles.set(key, (tile = this.tiles.acquire()))
+        }
+        // No history step holds these tiles yet, so they need no copy.
+        this.tiles.paintStroke(tile, key, record, marks, indexes)
+      }
       layer.items.push(record)
     }
     this.revision += 1
@@ -243,7 +254,7 @@ export class ArtworkDocument {
         const old = layer.tiles.get(key)
         if (!old && record.brush === 'eraser') continue
         if ((!old || shared.has(old)) && (available -= 1) < 0) {
-          throw new Error('This artwork has reached the memory limit. Delete a layer to continue.')
+          throw new Error(MEMORY_LIMIT)
         }
         const tile = this.tiles.acquire(old)
         after.set(key, tile)
@@ -371,18 +382,28 @@ export class ArtworkDocument {
 
   /** Rebuild dropped layers in slices, so the page stays responsive. */
   async restorePixels(sliceMs = 24): Promise<void> {
+    const startedAt = performance.now()
+    const stale = this.layers.some((l) => l.stale)
     for (const layer of this.layers) {
       if (!layer.stale) continue
       const steps = this.tiles.rebuild(layer.items)
       let result = runFor(steps, sliceMs)
+      this.finishGraphics()
       while (!result) {
         await new Promise((resolve) => setTimeout(resolve, 0))
         result = runFor(steps, sliceMs)
+        this.finishGraphics()
       }
       layer.tiles = result.value
       layer.stale = false
       if (layer !== this.activeLayer) this.reduceDetail(null, COMFORTABLE_LAYER_BYTES, Infinity)
     }
+    if (stale) recordActivity('opening artwork', startedAt)
+  }
+
+  /** Wait for painted tiles now, so the next stroke does not have to. */
+  finishGraphics(): void {
+    this.tiles.queue.finish()
   }
 
   // --- Layers --------------------------------------------------------------

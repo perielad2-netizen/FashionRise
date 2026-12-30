@@ -46,7 +46,8 @@ export const DEVICE_TEST_SCENES: DeviceTestScene[] = [
   },
 ]
 
-export type BrushTestResult = { brush: BrushId; draw: PerfSnapshot }
+/** `first` is one stroke right after picking the brush, with none of its textures prepared. */
+export type BrushTestResult = { brush: BrushId; first: PerfSnapshot; draw: PerfSnapshot }
 
 export type DeviceTest = {
   scenes: (DeviceTestResult | DeviceTestFailure)[]
@@ -58,6 +59,8 @@ export type DeviceTestFailure = { scene: DeviceTestScene; error: string }
 export type DeviceTestResult = {
   scene: DeviceTestScene
   loadMs: number
+  /** One stroke in the moment the artwork has opened. */
+  first: PerfSnapshot
   draw: PerfSnapshot
   navigate: PerfSnapshot
   /** Undo and redo by swapping kept tiles. */
@@ -71,6 +74,7 @@ export type DeviceTestResult = {
 /** Matches a fast digitizer: several samples arrive for every displayed frame. */
 const SAMPLES_PER_SECOND = 240
 const NAVIGATE_MS = 1500
+const FIRST_STROKE_MS = 700
 const ZOOM_GESTURES = 5
 
 /** Stops the test when the page is closed while it runs. */
@@ -163,6 +167,36 @@ async function memoryAtRest(engine: StudioEngine): Promise<number> {
   return totalMemory(engine)
 }
 
+const STEADY_FRAMES = 12
+const STEADY_AT_MOST_MS = 4000
+
+/** Waits for a run of even frames, so what came before is not measured again. */
+async function untilSteady(engine: StudioEngine): Promise<void> {
+  engine.document.finishGraphics()
+  const until = performance.now() + STEADY_AT_MOST_MS
+  let even = 0
+  let last = performance.now()
+  let shortest = Infinity
+  while (even < STEADY_FRAMES && performance.now() < until) {
+    await nextFrame(engine)
+    const now = performance.now()
+    const gap = now - last
+    last = now
+    if (gap > 4) shortest = Math.min(shortest, gap)
+    even = gap < Math.max(shortest * 1.6, 20) ? even + 1 : 0
+  }
+}
+
+/** One stroke on its own, to show what the user meets at that moment. */
+async function measureFirstStroke(engine: StudioEngine, page: Size, unit: number): Promise<PerfSnapshot> {
+  engine.perf.reset()
+  const samples = Math.round((FIRST_STROKE_MS / 1000) * SAMPLES_PER_SECOND)
+  await drawScriptedStroke(engine, wanderingPath(seededRandom(5), page, samples, 14 * unit), FIRST_STROKE_MS, 5)
+  await nextFrame(engine)
+  await nextFrame(engine)
+  return engine.perf.snapshot()
+}
+
 export async function runScene(
   engine: StudioEngine,
   scene: DeviceTestScene,
@@ -179,8 +213,12 @@ export async function runScene(
     await nextFrame(engine)
     await nextFrame(engine)
 
-    const random = seededRandom(99)
     const unit = scene.document.width / 2048
+    engine.setStyle({ brush: 'ink', size: 14 * unit })
+    const first = await measureFirstStroke(engine, scene.document, unit)
+    await untilSteady(engine)
+
+    const random = seededRandom(99)
     engine.perf.reset()
     for (let i = 0; i < scene.drawnStrokes; i += 1) {
       engine.setStyle({ brush: i % 5 === 4 ? 'eraser' : 'ink', size: 14 * unit })
@@ -206,6 +244,7 @@ export async function runScene(
     return {
       scene,
       loadMs,
+      first,
       draw,
       navigate: navigation,
       history,
@@ -231,9 +270,12 @@ export async function runBrushScene(engine: StudioEngine): Promise<BrushTestResu
     engine.selectLayer(doc.layers[1]!.id)
     for (const { id, defaults } of Object.values(BRUSHES)) {
       const random = seededRandom(41)
+      await untilSteady(engine)
+      engine.painter.textures.dispose()
       engine.setStyle({ brush: id, ...defaults, ...(id === 'eraser' ? { hardness: 0.3 } : {}) })
       await nextFrame(engine)
-      await nextFrame(engine)
+      const first = await measureFirstStroke(engine, BRUSH_PAGE, 1)
+      await untilSteady(engine)
       engine.perf.reset()
       for (let i = 0; i < BRUSH_STROKES; i += 1) {
         const samples = Math.round((BRUSH_STROKE_MS / 1000) * SAMPLES_PER_SECOND)
@@ -242,7 +284,7 @@ export async function runBrushScene(engine: StudioEngine): Promise<BrushTestResu
       }
       await nextFrame(engine)
       await nextFrame(engine)
-      results.push({ brush: id, draw: engine.perf.snapshot() })
+      results.push({ brush: id, first, draw: engine.perf.snapshot() })
     }
     return results
   } finally {

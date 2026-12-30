@@ -1,5 +1,6 @@
 import type { ArtworkDocument, Reference } from '../engine/artworkDocument'
 import type { StudioEngine } from '../engine/studioEngine'
+import { recordActivity } from '../engine/interruptions'
 import type { StrokeRecord } from '../engine/types'
 import type { Size } from '../engine/viewport'
 import {
@@ -208,8 +209,10 @@ export class ProjectSession {
   private readonly onVisibility = (event: Event): void => {
     const visible = event.type !== 'pagehide' && document.visibilityState === 'visible'
     this.writeMarker({ open: visible })
-    // The page may be closed without another chance to save.
-    if (!visible) void this.saveNow(true).catch(() => undefined)
+    if (visible) return
+    // The page may be closed without another chance to save, so the drawing goes first.
+    void this.saveNow()
+    void this.saveNow(true)
   }
 
   // --- Projects --------------------------------------------------------------
@@ -547,8 +550,7 @@ export class ProjectSession {
   private async write(freshPreview: boolean): Promise<void> {
     const { project } = this
     if (!project) return
-    const revision = this.revision(project)
-    const changed = revision !== project.savedRevision
+    let changed = this.revision(project) !== project.savedRevision
     const now = Date.now()
     const { preview } = project
     const canDraw =
@@ -561,6 +563,11 @@ export class ProjectSession {
     const drawsPreview = canDraw && wanted
     if (!changed && !drawsPreview) return this.settle(project, 'saved')
     this.publish({ save: 'saving' })
+    const picture = drawsPreview ? await this.drawPreview() : null
+    // Drawing may have gone on while the picture was made.
+    const revision = this.revision(project)
+    changed = revision !== project.savedRevision
+    const startedAt = performance.now()
 
     const { id, name, createdAt, size, side, docs } = project
     if (changed) project.updatedAt = now
@@ -581,9 +588,8 @@ export class ProjectSession {
         source?.kind === 'import' ? [source.assetId] : [],
       ),
     )
-    const picture = drawsPreview ? this.drawPreview() : null
     try {
-      await this.store.save({
+      const saving = this.store.save({
         manifest,
         preview: picture ?? preview.picture,
         newStrokes: [...strokes.values()].filter((s) => !project.savedStrokes.has(s.id)).map(saveStroke),
@@ -593,6 +599,8 @@ export class ProjectSession {
           .map((a) => ({ id: a, blob: project.assets.get(a)! })),
         removedAssets: [...project.savedAssets].filter((a) => !assetIds.has(a)),
       })
+      recordActivity('saving', startedAt)
+      await saving
       project.preview = picture ? { picture, stale: false, at: now } : { ...preview, stale: true }
     } catch (error) {
       const full = error instanceof DOMException && error.name === 'QuotaExceededError'
@@ -619,13 +627,14 @@ export class ProjectSession {
   }
 
   /** Null when there is no memory for it, which must not stop the drawing from being saved. */
-  private drawPreview(): string | null {
+  private async drawPreview(): Promise<string | null> {
     try {
       const canvas = this.engine.drawPreview(PREVIEW_SIZE)
-      const picture = canvas.toDataURL('image/webp', 0.8)
+      // Encoding in the background, because `toDataURL` would hold up the next stroke.
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', 0.8))
       canvas.width = 0
       canvas.height = 0
-      return picture
+      return blob && (await dataUrl(blob))
     } catch {
       return null
     }
@@ -647,6 +656,15 @@ export class ProjectSession {
 
 function* strokesOf(doc: ArtworkDocument): Generator<StrokeRecord> {
   for (const layer of doc.layers) yield* strokesIn(layer.items)
+}
+
+function dataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
 }
 
 export function messageOf(error: unknown): string {

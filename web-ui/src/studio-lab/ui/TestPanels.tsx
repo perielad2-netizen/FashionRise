@@ -16,7 +16,7 @@ export function PerfPanel({ engine }: { engine: StudioEngine }) {
       <dt>Frame rate</dt>
       <dd>{perf.fps.toFixed(0)} fps</dd>
       <dt>Display</dt>
-      <dd>{perf.displayHz ? `${perf.displayHz} Hz` : '–'}</dd>
+      <dd>{perf.displayRates.map((r) => `${r.hz}`).join(' / ') || '–'}{perf.displayRates.length > 0 && ' Hz'}</dd>
       <dt>Late frames</dt>
       <dd>{perf.lateFramePercent.toFixed(1)}%</dd>
       <dt>Draw time p95</dt>

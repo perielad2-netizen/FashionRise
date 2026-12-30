@@ -1,11 +1,22 @@
-import { engineMs, longTaskMs, wasHidden, type Span } from './interruptions'
+import {
+  activityNear,
+  engineMs,
+  keepHeartbeat,
+  scriptMs,
+  stoppedMs,
+  wasHidden,
+  type Activity,
+  type Span,
+} from './interruptions'
 
 /** One 60 Hz frame plus scheduling jitter. Kept so results compare with earlier phases. */
 const SLOW_FRAME_MS = 20
 /** Gaps this long are noticeable, so they are listed with their cause. */
 const PAUSE_MS = 80
-/** Slower rates are left out: they would excuse an engine that manages only half the frames. */
-const DISPLAY_RATES = [240, 165, 144, 120, 90, 72, 60]
+/** Rates below 60 are left out: they would excuse an engine that manages only half the frames. */
+const DISPLAY_RATES = [240, 165, 144, 120, 96, 90, 80, 72, 60]
+/** Adaptive displays change rate within a gesture, so the rate is judged from frames this near. */
+const RATE_WINDOW = 20
 
 export type Distribution = {
   count: number
@@ -18,25 +29,31 @@ export type Distribution = {
 
 /**
  * - engine: the engine's own scripts filled most of the pause
- * - page: another script on this page did
- * - browser: no script ran, so it was graphics work, the browser or the phone itself
+ * - graphics: the page kept running but the picture was not ready. Usually the studio's own
+ *   queued drawing, which `after` names when it is known.
+ * - page: another script on this page filled it
+ * - stopped: the whole page stood still, as in browser clean-up or a busy phone
  * - hidden: the page was in the background
  */
-export type PauseCause = 'engine' | 'page' | 'browser' | 'hidden'
+export type PauseCause = 'engine' | 'graphics' | 'page' | 'stopped' | 'hidden'
 
-export type Pause = { ms: number; cause: PauseCause; during: 'drawing' | 'release' }
+export type Pause = { ms: number; cause: PauseCause; after: Activity | null; during: 'drawing' | 'release' }
+
+export type RateShare = { hz: number; percent: number }
 
 export type PerfSnapshot = {
   /** Identifies one uninterrupted measurement, so results cannot be mixed up. */
   run: { id: string; startedAt: string | null; activeSeconds: number }
-  /** Refresh rate the display really used during this run; 0 when too short to tell. */
-  displayHz: number
+  /** Refresh rates the display really used, by share of the time, most used first. */
+  displayRates: RateShare[]
   /** Time between consecutive animation frames while drawing or navigating. */
   frameInterval: Distribution
   fps: number
+  /** The same without the listed pauses, to tell steady speed from single interruptions. */
+  steadyFps: number
   /** Share of active frames longer than 20 ms. */
   missedFramePercent: number
-  /** Share of active frames that came later than the display could have shown them. */
+  /** Share of active frames that came later than the display could have shown them, at the rate it ran at then. */
   lateFramePercent: number
   /** Pauses while active, with their cause. Pauses in the background are not in the frame rate. */
   pauses: Pause[]
@@ -73,19 +90,46 @@ export function distribution(values: number[]): Distribution {
   }
 }
 
+function nearestRate(interval: number): number {
+  const best = DISPLAY_RATES.reduce((a, b) => (Math.abs(interval - 1000 / a) <= Math.abs(interval - 1000 / b) ? a : b))
+  const expected = 1000 / best
+  return Math.abs(interval - expected) < expected * 0.07 ? best : 0
+}
+
 /**
- * Animation frames start on display refreshes, so gaps are whole multiples of the
- * refresh interval. The shortest gap that keeps coming back is that interval, even
- * when the engine misses most frames.
+ * The refresh rate behind each frame gap. Animation frames start on display refreshes,
+ * so gaps are whole multiples of the refresh interval. The shortest gap that keeps coming
+ * back nearby is that interval, even when the engine misses most frames. 0 is unknown.
  */
-export function estimateDisplayHz(intervals: number[]): number {
-  const needed = Math.max(4, intervals.length * 0.05)
-  for (const hz of DISPLAY_RATES) {
-    const expected = 1000 / hz
-    const matching = intervals.filter((v) => Math.abs(v - expected) < expected * 0.07)
-    if (matching.length >= needed) return hz
-  }
-  return 0
+export function localRates(intervals: number[]): number[] {
+  const nearest = intervals.map(nearestRate)
+  let known = 0
+  const rates = intervals.map((_, i) => {
+    const counts = new Map<number, number>()
+    for (const hz of nearest.slice(Math.max(0, i - RATE_WINDOW), i + RATE_WINDOW + 1)) {
+      if (hz > 0) counts.set(hz, (counts.get(hz) ?? 0) + 1)
+    }
+    const found = [...counts].filter(([, count]) => count >= 4).map(([hz]) => hz)
+    if (found.length > 0) known = Math.max(...found)
+    return known
+  })
+  const first = rates.find((hz) => hz > 0) ?? 0
+  return rates.map((hz) => hz || first)
+}
+
+function rateShares(intervals: number[], rates: number[]): RateShare[] {
+  const time = new Map<number, number>()
+  let total = 0
+  intervals.forEach((v, i) => {
+    // A pause says nothing about the display.
+    if (v > PAUSE_MS || rates[i] === 0) return
+    time.set(rates[i]!, (time.get(rates[i]!) ?? 0) + v)
+    total += v
+  })
+  return [...time]
+    .map(([hz, spent]) => ({ hz, percent: (100 * spent) / total }))
+    .filter(({ percent }) => percent >= 1)
+    .sort((a, b) => b.percent - a.percent)
 }
 
 const LIMIT = 6000
@@ -95,12 +139,13 @@ function push<T>(list: T[], value: T): void {
   list.push(value)
 }
 
-function causeOf(delay: Span): PauseCause {
+export function causeOf(delay: Span): PauseCause {
   const half = (delay.to - delay.from) / 2
   if (wasHidden(delay)) return 'hidden'
   const own = engineMs(delay)
   if (own >= half) return 'engine'
-  return longTaskMs(delay) - own >= half ? 'page' : 'browser'
+  if (scriptMs(delay) - own >= half) return 'page'
+  return stoppedMs(delay) - own >= half ? 'stopped' : 'graphics'
 }
 
 const ms = ({ from, to }: Span) => to - from
@@ -128,6 +173,7 @@ export class PerfMonitor {
   private lastFrameAt: number | null = null
 
   frame(frameAt: number, renderMs: number, samples: number, oldestSampleAt: number | null): void {
+    keepHeartbeat()
     this.startedAt ??= new Date().toISOString()
     if (this.lastFrameAt !== null) {
       push(this.intervals, { from: this.lastFrameAt, to: frameAt })
@@ -198,24 +244,27 @@ export class PerfMonitor {
     const visible = (delays: Span[]) => delays.filter((d) => !wasHidden(d)).map(ms)
     const intervals = visible(this.intervals)
     const frameInterval = distribution(intervals)
-    const displayHz = estimateDisplayHz(intervals)
+    const rates = localRates(intervals)
+    const late = intervals.filter((v, i) => v > 1500 / (rates[i] || 60)).length
+    const steady = distribution(intervals.filter((v) => v <= PAUSE_MS)).mean
     const share = (limit: number) =>
       intervals.length > 0 ? (100 * intervals.filter((v) => v > limit).length) / intervals.length : 0
     const pausesIn = (delays: Span[], during: Pause['during']): Pause[] =>
       delays
         .filter((d) => ms(d) > PAUSE_MS)
-        .map((d) => ({ ms: ms(d), cause: causeOf(d), during }))
+        .map((d) => ({ ms: ms(d), cause: causeOf(d), after: activityNear(d), during }))
     return {
       run: {
         id: this.runId,
         startedAt: this.startedAt,
         activeSeconds: intervals.reduce((sum, v) => sum + v, 0) / 1000,
       },
-      displayHz,
+      displayRates: rateShares(intervals, rates),
       frameInterval,
       fps: frameInterval.mean > 0 ? 1000 / frameInterval.mean : 0,
+      steadyFps: steady > 0 ? 1000 / steady : 0,
       missedFramePercent: share(SLOW_FRAME_MS),
-      lateFramePercent: share(1500 / (displayHz || 60)),
+      lateFramePercent: intervals.length > 0 ? (100 * late) / intervals.length : 0,
       pauses: [
         ...pausesIn(this.intervals, 'drawing'),
         ...pausesIn([...this.strokeReleases, ...this.navigationReleases], 'release'),

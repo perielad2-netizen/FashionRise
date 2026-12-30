@@ -65,6 +65,13 @@ function grainField(
   return field
 }
 
+/** The grain fields take a while to compute, so idle time prepares them. Returns whether one was missing. */
+export function prepareGrain(): boolean {
+  const missing = Object.values(GRAINS).find((grain) => !grain.cached)
+  if (missing) missing.cached = missing()
+  return missing !== undefined
+}
+
 export function parseColor(color: string): [number, number, number] {
   const value = Number.parseInt(color.slice(1), 16)
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255]

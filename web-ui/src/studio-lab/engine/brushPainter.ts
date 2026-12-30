@@ -2,12 +2,13 @@ import { BRUSHES, usesDabs } from './brushes'
 import { BrushTextures, hash, STAMP_VARIANTS, type GrainKind } from './brushTextures'
 import { MARK_STRIDE } from './strokeBuilder'
 import { traceCapsule, type Marks } from './strokeRaster'
-import type { CanvasFactory, Placement, Rect, StrokeStyle } from './types'
+import { context2d, resetContext, type CanvasFactory, type Placement, type Rect, type StrokeStyle } from './types'
 
 const TAU = Math.PI * 2
 /** Grain features cover this many document pixels per texture pixel. */
 const GRAIN_ZOOM: Record<GrainKind, number> = { tooth: 0.9, coarse: 1.25, mottle: 2 }
 const CHARCOAL_CRUMBS = 4
+const WARM_MARKS = 24
 
 /**
  * Paints marks at any zoom. Grain is fixed to the page, so a stroke looks the same
@@ -185,6 +186,27 @@ export class BrushPainter {
     ctx.globalCompositeOperation = 'destination-out'
     ctx.fillRect((rect.x - at.tx) / k, (rect.y - at.ty) / k, rect.w / k, rect.h / k)
     ctx.globalCompositeOperation = 'source-over'
+  }
+
+  /**
+   * Paint a throwaway stroke. Textures and the graphics chip's programs are made on first
+   * use, and without this the first real stroke would wait for them.
+   */
+  warm(canvas: HTMLCanvasElement, style: StrokeStyle, scales: number[], unit: number): void {
+    const ctx = context2d(canvas)
+    const { radius, dab } = BRUSHES[style.brush]
+    for (const scale of scales) {
+      const size = canvas.width / scale
+      const marks: number[] = []
+      for (let i = 0; i <= WARM_MARKS; i += 1) {
+        const t = i / WARM_MARKS
+        marks.push(size * t, size / 2, (style.size / 2) * radius(t, 0), dab(t, 0) * style.flow)
+      }
+      const at = { scale, tx: 0, ty: 0 }
+      resetContext(ctx)
+      this.paint(ctx, at, style, marks, unit)
+      this.finish(ctx, at, style, unit, { x: 0, y: 0, w: canvas.width, h: canvas.height })
+    }
   }
 
   /** Whether a finished stroke can be painted straight onto artwork, without a separate buffer. */
