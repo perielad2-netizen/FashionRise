@@ -48,6 +48,51 @@ export type GroupRecord = {
 
 export type LayerItem = StrokeRecord | GroupRecord
 
+export const FABRIC_IDS = [
+  'cotton', 'linen', 'denim', 'knit', 'silk', 'satin', 'velvet', 'leather', 'lace', 'chiffon',
+] as const
+export type FabricId = (typeof FABRIC_IDS)[number]
+
+/** How a picture continues past its edges: as it is, faded into itself, or mirrored. */
+export const REPEATS = ['straight', 'blend', 'mirror'] as const
+export type Repeat = (typeof REPEATS)[number]
+
+/** A material as it lies on a garment. */
+export type FabricFill = {
+  source: { kind: 'builtin'; id: FabricId } | { kind: 'import'; assetId: string; name: string }
+  /** #rrggbb, or null for the material's own colour. */
+  tint: string | null
+  scale: number
+  /** Degrees. */
+  angle: number
+  /** The page point the pattern starts from. */
+  x: number
+  y: number
+  opacity: number
+  /** How an uploaded picture continues past its edge. */
+  repeat: Repeat
+}
+
+/** What a fill layer shows inside its garment. */
+export type LayerFill = {
+  color: string
+  fabric: FabricFill | null
+  /** The colour also shows behind the fabric. Off keeps lace and chiffon see-through. */
+  lining: boolean
+}
+
+/**
+ * A garment, or a part of one. The id is stable, so a tech pack can refer to it. The outline
+ * is a drawing in page pixels and says nothing about physical size.
+ */
+export type GarmentRegion = {
+  id: string
+  name: string
+  rings: readonly Float32Array[]
+  /** Free text such as composition or weight. */
+  material: { note: string } | null
+}
+
 export type Rect = { x: number; y: number; w: number; h: number }
 
 /** Axis-aligned mapping from document pixels to canvas pixels: canvas = doc * scale + t. */
