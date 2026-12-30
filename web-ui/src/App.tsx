@@ -13,6 +13,7 @@ import { ForgotPasswordPage } from '@/pages/ForgotPasswordPage'
 import { ResetPasswordPage } from '@/pages/ResetPasswordPage'
 import { VerifyEmailPage } from '@/pages/VerifyEmailPage'
 import { AuthProvider, useAuth } from '@/services/auth/AuthProvider'
+import { isStudioLabAllowed } from '@/studio-lab/labGate'
 
 const DesignStudioLabPage = import.meta.env.DEV
   ? lazy(() =>
@@ -37,6 +38,15 @@ const StudioLayoutLabPage = import.meta.env.DEV
       })),
     )
   : null
+
+const StudioLabPage =
+  import.meta.env.DEV && isStudioLabAllowed(import.meta.env)
+    ? lazy(() =>
+        import('@/studio-lab/StudioLabPage').then((m) => ({
+          default: m.StudioLabPage,
+        })),
+      )
+    : null
 
 function RootRedirect() {
   const { isAuthenticated, bootstrapping } = useAuth()
@@ -123,6 +133,20 @@ function AppRoutes() {
                   }
                 >
                   <StudioLayoutLabPage />
+                </Suspense>
+              }
+            />
+          ) : null}
+          {import.meta.env.DEV && StudioLabPage ? (
+            <Route
+              path="/studio-lab"
+              element={
+                <Suspense
+                  fallback={
+                    <div style={{ padding: 24, color: '#f8f4f0' }}>Loading Studio Lab…</div>
+                  }
+                >
+                  <StudioLabPage />
                 </Suspense>
               }
             />

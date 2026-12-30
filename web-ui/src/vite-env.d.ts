@@ -19,6 +19,8 @@ interface ImportMetaEnv {
   readonly VITE_MY_CROQUIS_STORAGE_NOTICE_TEXT?: string
   /** Owner/legal-approved AI notice body. Empty → consent fail-closed. */
   readonly VITE_MY_CROQUIS_AI_NOTICE_TEXT?: string
+  /** Development only: 'true' adds the experimental /studio-lab route. */
+  readonly VITE_STUDIO_LAB_ENABLED?: string
   /** Short git SHA injected at build time for App version badge. */
   readonly VITE_BUILD_SHA?: string
 }
