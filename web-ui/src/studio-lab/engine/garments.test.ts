@@ -164,6 +164,16 @@ describe('fabrics', () => {
     expect(rgbaAt(data, W, 200, 200)[3]).toBe(0)
   })
 
+  it('looks the same painted onto the page and through a buffer', async () => {
+    const doc = makeDocument()
+    const id = add(doc, BLOUSE, { ...plain('#c02030'), fabric: fabric('satin') })
+    const fabrics = library()
+    await fabrics.prepare(doc.layers.map((l) => l.fill))
+    const direct = look(doc, fabrics)
+    doc.updateLayer(id, { opacity: 0.999 })
+    expect(largestDifference(look(doc, fabrics), direct)).toBeLessThanOrEqual(3)
+  })
+
   it('shows the page through lace, unless it is lined', async () => {
     const doc = makeDocument()
     const id = add(doc, TROUSERS, { ...plain('#c02030'), fabric: fabric('lace') })
@@ -181,7 +191,8 @@ describe('fabrics', () => {
 
   it.each(FABRIC_IDS)('%s repeats without a seam', (id) => {
     const { map } = makeFabric(id)
-    expect(repeatsCleanly(map, MAP_SIZE, MAP_SIZE)).toBe(true)
+    const onGrey = map.map((v, i) => 128 + ((v - 128) * map[i | 3]!) / 255)
+    expect(repeatsCleanly(onGrey, MAP_SIZE, MAP_SIZE)).toBe(true)
   })
 
   it('makes a small picture of a material', () => {

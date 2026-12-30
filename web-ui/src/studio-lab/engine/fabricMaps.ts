@@ -3,8 +3,7 @@ import type { FabricId } from './types'
 
 /**
  * The materials, computed instead of photographed, so they are free of rights, repeat
- * without a seam and stay sharp. A map holds only light, shadow and transparency: grey
- * leaves the colour of the garment as it is, darker shades it and lighter adds shine.
+ * without a seam and stay sharp. A map holds only light, shadow and transparency.
  */
 export const MAP_SIZE = 1024
 /** Pixels of a standard page that one map covers. */
@@ -375,8 +374,16 @@ function drape({ kind, amount }: Drape): (u: number, v: number) => number {
   }
 }
 
-function write(out: Uint8ClampedArray, i: number, light: number, cover: number): void {
+/** As see-through black or white, which shades a colour like `hardLight` with a plain blend. */
+function writeShade(out: Uint8ClampedArray, i: number, light: number): void {
   // A little noise keeps soft shading free of bands.
+  const strength = (light - 0.5) * 510 + hash(i) - 0.5
+  out.fill(strength > 0 ? 255 : 0, i * 4, i * 4 + 3)
+  out[i * 4 + 3] = Math.abs(strength)
+}
+
+/** Grey leaves the colour of the garment as it is, darker shades it and lighter adds shine. */
+function writeLight(out: Uint8ClampedArray, i: number, light: number, cover: number): void {
   const value = light * 255 + hash(i) - 0.5
   out[i * 4] = value
   out[i * 4 + 1] = value
@@ -384,6 +391,7 @@ function write(out: Uint8ClampedArray, i: number, light: number, cover: number):
   out[i * 4 + 3] = cover * 255
 }
 
+/** `map` holds `writeLight` for sheer materials, whose holes it has to carry, and `writeShade` for others. */
 export type FabricMap = { map: Uint8ClampedArray; drape: Uint8ClampedArray }
 
 export function makeFabric(id: FabricId): FabricMap {
@@ -393,14 +401,15 @@ export function makeFabric(id: FabricId): FabricMap {
   for (let y = 0; y < MAP_SIZE; y += 1) {
     for (let x = 0; x < MAP_SIZE; x += 1) {
       const [light, cover] = texel(x, y)
-      write(map, y * MAP_SIZE + x, light, cover)
+      if (material.sheer) writeLight(map, y * MAP_SIZE + x, light, cover)
+      else writeShade(map, y * MAP_SIZE + x, light)
     }
   }
   const fold = drape(material.drape)
   const folds = new Uint8ClampedArray(DRAPE_SIZE * DRAPE_SIZE * 4)
   for (let y = 0; y < DRAPE_SIZE; y += 1) {
     for (let x = 0; x < DRAPE_SIZE; x += 1) {
-      write(folds, y * DRAPE_SIZE + x, 0.5 + fold(x / DRAPE_SIZE, y / DRAPE_SIZE), 1)
+      writeShade(folds, y * DRAPE_SIZE + x, 0.5 + fold(x / DRAPE_SIZE, y / DRAPE_SIZE))
     }
   }
   return { map, drape: folds }

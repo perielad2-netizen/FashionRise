@@ -1,12 +1,13 @@
 import type { ArtworkDocument, LabLayer } from './artworkDocument'
 import type { FabricLibrary } from './fabricLibrary'
-import { traceRings } from './shapes'
+import { ringsBounds, traceRings, type Rings } from './shapes'
 import { tileKey } from './strokeRaster'
 import { BLEND } from './tilePainter'
 import {
   clipTo,
   context2d,
   freeCanvas,
+  intersectRect,
   resetContext,
   type CanvasFactory,
   type Placement,
@@ -149,17 +150,26 @@ export class LayerCompositor {
     doc: ArtworkDocument,
     at: Placement,
     layer: LabLayer,
-    area: Rect,
+    whole: Rect,
     operation: GlobalCompositeOperation,
     alpha: number,
     live?: LiveLayer,
   ): void {
-    const { x, y, w, h } = area
     const region = layer.regionId === null ? undefined : doc.shownRegion(layer.regionId)
+    // Only as much as the garment covers, because fabrics take several passes.
+    const area = region ? coveredBy(region.rings, at, whole) : whole
+    if (!area) return
+    const { x, y, w, h } = area
     let source: CanvasRenderingContext2D | null = null
     if (layer.fill) {
       if (!region) return
-      if (!layer.fill.fabric) {
+      const { fabric } = layer.fill
+      const isPlain = operation === 'source-over' && alpha === 1
+      if (fabric && isPlain && this.fabrics?.isOpaque(fabric)) {
+        this.fabrics.paint(ctx, fabric, at, doc.width / 2048, (c) => traceRings(c, region.rings, at))
+        return
+      }
+      if (!fabric) {
         ctx.globalCompositeOperation = operation
         ctx.globalAlpha = alpha
         ctx.fillStyle = layer.fill.color
@@ -204,7 +214,8 @@ export class LayerCompositor {
     area: Rect,
   ): void {
     if (!fill?.fabric) return
-    const painted = this.fabrics?.paint(ctx, fill.fabric, at, doc.width / 2048, area) ?? false
+    const cover = (c: CanvasRenderingContext2D) => c.rect(area.x, area.y, area.w, area.h)
+    const painted = this.fabrics?.paint(ctx, fill.fabric, at, doc.width / 2048, cover) ?? false
     // Until a fabric is ready, its colour stands in for it.
     if (painted && !fill.lining) return
     ctx.globalCompositeOperation = 'destination-over'
@@ -212,6 +223,17 @@ export class LayerCompositor {
     ctx.fillStyle = fill.color
     ctx.fillRect(area.x, area.y, area.w, area.h)
   }
+}
+
+/** The part of `area` that a garment can reach, in whole pixels. */
+function coveredBy(rings: Rings, { scale, tx, ty }: Placement, area: Rect): Rect | null {
+  const bounds = ringsBounds(rings)
+  if (!bounds) return null
+  const x = Math.floor(bounds.x * scale + tx) - 1
+  const y = Math.floor(bounds.y * scale + ty) - 1
+  const right = Math.ceil((bounds.x + bounds.w) * scale + tx) + 1
+  const bottom = Math.ceil((bounds.y + bounds.h) * scale + ty) + 1
+  return intersectRect({ x, y, w: right - x, h: bottom - y }, area)
 }
 
 /**

@@ -7,7 +7,6 @@ import {
   type FabricId,
   type LayerFill,
   type Placement,
-  type Rect,
 } from './types'
 
 /** Half, quarter and eighth size, so a fine weave does not flicker when seen from afar. */
@@ -26,6 +25,8 @@ export class FabricLibrary {
   private readonly createCanvas: CanvasFactory
   private readonly make: (id: FabricId) => Promise<FabricMap>
   private readonly entries = new Map<string, Entry>()
+  /** Making a pattern copies its picture, so each is made once. */
+  private readonly patterns = new WeakMap<HTMLCanvasElement, CanvasPattern>()
   private readonly loading = new Map<string, Promise<boolean>>()
   /** Uploaded pictures of the open project. */
   private readonly uploads = new Map<string, CanvasImageSource & { width: number; height: number }>()
@@ -112,8 +113,25 @@ export class FabricLibrary {
     return { width: canvas.width, height: canvas.height, levels }
   }
 
-  /** `unit` is the size of a standard page pixel. Returns false while the material is not ready. */
-  paint(ctx: CanvasRenderingContext2D, fabric: FabricFill, at: Placement, unit: number, area: Rect): boolean {
+  /** Whether it can be painted right onto the page. Others have holes to cut out first. */
+  isOpaque(fabric: FabricFill): boolean {
+    const { source, opacity, tint } = fabric
+    if (!this.isReady(fabric) || opacity < 1) return false
+    // Holes in an upload simply stay open, but multiplying would colour the page behind them.
+    return source.kind === 'builtin' ? !MATERIALS[source.id].sheer : tint === null
+  }
+
+  /**
+   * `trace` outlines what to cover. `unit` is the size of a standard page pixel. Returns
+   * false while the material is not ready.
+   */
+  paint(
+    ctx: CanvasRenderingContext2D,
+    fabric: FabricFill,
+    at: Placement,
+    unit: number,
+    trace: (ctx: CanvasRenderingContext2D) => void,
+  ): boolean {
     const entry = this.entries.get(keyOf(fabric))
     if (!entry) return false
     const { source, tint, opacity } = fabric
@@ -125,18 +143,18 @@ export class FabricLibrary {
       ctx.globalCompositeOperation = operation
       ctx.globalAlpha = alpha
       ctx.beginPath()
-      ctx.rect(area.x, area.y, area.w, area.h)
+      trace(ctx)
       ctx.save()
       if (typeof style === 'string') ctx.fillStyle = style
       else {
-        ctx.fillStyle = ctx.createPattern(style, 'repeat')!
+        ctx.fillStyle = this.patternOf(ctx, style)
         ctx.imageSmoothingEnabled = true
-        // The pattern follows this transform; the rectangle above no longer does.
+        // The pattern follows this transform; the outline above no longer does.
         ctx.translate(at.tx + fabric.x * at.scale, at.ty + fabric.y * at.scale)
         ctx.rotate((fabric.angle * Math.PI) / 180)
         ctx.scale(size * at.scale, size * at.scale)
       }
-      ctx.fill()
+      ctx.fill('evenodd')
       ctx.restore()
     }
     const shrunk = Math.max(0, Math.floor(-Math.log2(Math.max(1e-4, texel * at.scale)) + 0.25))
@@ -148,9 +166,9 @@ export class FabricLibrary {
       const material = MATERIALS[source.id]
       sheer = material.sheer
       fill(tint ?? material.natural, 'source-over')
-      fill(image, 'hard-light', size)
+      fill(image, sheer ? 'hard-light' : 'source-atop', size)
       const folds = (DRAPE_COVERS / DRAPE_SIZE) * unit * fabric.scale
-      fill(entry.drape!, 'hard-light', folds)
+      fill(entry.drape!, 'source-atop', folds)
     } else {
       fill(image, 'source-over', size)
       if (tint) fill(tint, 'multiply')
@@ -160,6 +178,12 @@ export class FabricLibrary {
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
     return true
+  }
+
+  private patternOf(ctx: CanvasRenderingContext2D, picture: HTMLCanvasElement): CanvasPattern {
+    let pattern = this.patterns.get(picture)
+    if (!pattern) this.patterns.set(picture, (pattern = ctx.createPattern(picture, 'repeat')!))
+    return pattern
   }
 
   private dropUnused(used: ReadonlySet<string>): void {
