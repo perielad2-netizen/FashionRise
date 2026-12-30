@@ -350,6 +350,9 @@ const steps = {
       }),
       'base64',
     )
+    const { leftLeg, waist, face, paper, betweenLegs } = PLACES
+    const around = { leftLeg, waist, face, paper, betweenLegs }
+    const colors = (await exported(CLEAR, around)).colors
     await press('Fill garments')
     await tap(PLACES.blouse)
     await tab('Fabric')
@@ -361,6 +364,7 @@ const steps = {
     await press('Done')
     await saved()
     const before = await picture()
+    assert.deepEqual((await exported(CLEAR, around)).colors, colors, 'everything around the blouse is untouched')
     assert.equal((await stored()).assets, 1 + 1, 'the picture and the backup of the last opened version')
     await page.reload()
     await button('Undo').waitFor()
