@@ -92,7 +92,7 @@ export const BRUSHES: Record<BrushId, BrushDefinition> = {
   marker: {
     id: 'marker',
     name: 'Fashion marker',
-    use: 'Flat translucent colour that darkens where strokes overlap.',
+    use: 'Flat translucent color that darkens where strokes overlap.',
     operation: 'multiply',
     radius: () => 1,
     dab: () => 1,
