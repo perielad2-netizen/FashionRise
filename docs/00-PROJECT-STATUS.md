@@ -9,7 +9,22 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
+**Last updated:** 2026-12-30 20:00 Asia/Jerusalem — Studio Lab Phase 0 prototype ready for owner GO / NO-GO (not merged, not deployed) · KISS
+
+
+## EXPERIMENT — FashionRise Pro Studio, Phase 0 (2026-12-30 Asia/Jerusalem)
+
+**What:** isolated prototype of a professional 2D illustration engine at `/studio-lab`, on branch `cursor/studio-lab-phase0-77c6`. Run with `cd web-ui && npm run dev:studio-lab`.
+
+**Result:** on a cloud machine slowed 4×, drawing on a 1,000-stroke artwork ran at 58.7 FPS against 20.8 FPS for the current engine. Pinch zoom reached only 25 FPS there. **No real phone or tablet has been tested.**
+
+**Isolation:** off by default and absent from production and native builds. The live drawing engine, user workflows, database and backend are unchanged. No paid AI calls.
+
+**Next:** owner runs "Test this device" on a phone and tablet, then decides GO / NO-GO. Do not start Phase 1 before that.
+
+**Details:** [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
+
+---
 
 
 ## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)
