@@ -1,4 +1,6 @@
 import type { ArtworkDocument, LabLayer } from './artworkDocument'
+import type { FabricLibrary } from './fabricLibrary'
+import { traceRings } from './shapes'
 import { tileKey } from './strokeRaster'
 import { BLEND } from './tilePainter'
 import {
@@ -18,6 +20,7 @@ const MIPMAP_BELOW_SCALE = 0.5
 export type LiveLayer = { layer: LabLayer; canvas: HTMLCanvasElement }
 
 type LayerGroup = { base: LabLayer; clips: LabLayer[] }
+type Buffer = 'group' | 'masked' | 'part'
 
 /** A layer with the layers clipped to it. */
 export function groupLayers(layers: LabLayer[]): LayerGroup[] {
@@ -30,36 +33,38 @@ export function groupLayers(layers: LabLayer[]): LayerGroup[] {
   return groups
 }
 
-const isEmpty = (layer: LabLayer, live?: LiveLayer) =>
-  layer.tiles.size === 0 && live?.layer !== layer
+/** Whether a layer has anything to show. */
+export const hasContent = (layer: LabLayer) => layer.fill !== null || layer.tiles.size > 0
 
 /** Whether the layers look the same drawn on their own first and then onto the page. */
 export function canFlatten(layers: LabLayer[]): boolean {
-  return layers.every((l) => !l.visible || l.tiles.size === 0 || l.blend === 'normal')
+  return layers.every((l) => !l.visible || !hasContent(l) || l.blend === 'normal')
 }
 
 /**
- * Draws a stack of layers with blending and clipping. Used for the screen, exports
- * and thumbnails, so they cannot disagree. Work buffers exist only once clipping needs them.
+ * Draws a stack of layers with blending, clipping and garments. Used for the screen, exports
+ * and thumbnails, so they cannot disagree. Work buffers exist only once they are needed.
  */
 export class LayerCompositor {
   private readonly createCanvas: CanvasFactory
-  private group: HTMLCanvasElement | null = null
-  private masked: HTMLCanvasElement | null = null
+  /** Without it, fabrics show as their plain colour. */
+  private readonly fabrics: FabricLibrary | null
+  private readonly buffers = new Map<Buffer, HTMLCanvasElement>()
 
-  constructor(createCanvas: CanvasFactory) {
+  constructor(createCanvas: CanvasFactory, fabrics: FabricLibrary | null = null) {
     this.createCanvas = createCanvas
+    this.fabrics = fabrics
   }
 
   byteSize(): number {
-    return [this.group, this.masked].reduce((sum, c) => sum + (c ? c.width * c.height * 4 : 0), 0)
+    let bytes = 0
+    for (const { width, height } of this.buffers.values()) bytes += width * height * 4
+    return bytes
   }
 
   dispose(): void {
-    if (this.group) freeCanvas(this.group)
-    if (this.masked) freeCanvas(this.masked)
-    this.group = null
-    this.masked = null
+    for (const canvas of this.buffers.values()) freeCanvas(canvas)
+    this.buffers.clear()
   }
 
   /** `area` must be whole pixels inside the target, and inside the page. */
@@ -71,11 +76,12 @@ export class LayerCompositor {
     area: Rect,
     live?: LiveLayer,
   ): void {
+    const shows = (l: LabLayer) => l.visible && (hasContent(l) || live?.layer === l)
     ctx.save()
     clipTo(ctx, area)
     for (const { base, clips } of groupLayers(layers)) {
-      if (!base.visible || isEmpty(base, live)) continue
-      const shown = clips.filter((l) => l.visible && !isEmpty(l, live))
+      if (!shows(base)) continue
+      const shown = clips.filter(shows)
       if (shown.length === 0) {
         this.drawLayer(ctx, doc, at, base, area, BLEND[base.blend], base.opacity, live)
         continue
@@ -95,8 +101,7 @@ export class LayerCompositor {
     live?: LiveLayer,
   ): void {
     const { x, y, w, h } = area
-    this.group = this.buffer(this.group, ctx.canvas)
-    const group = this.start(this.group, area)
+    const group = this.start('group', ctx.canvas, area)
     this.drawLayer(group, doc, at, base, area, 'source-over', 1, live)
     const firstBlended = clips.findIndex((l) => l.blend !== 'normal')
     const plain = firstBlended < 0 ? clips : clips.slice(0, firstBlended)
@@ -106,34 +111,31 @@ export class LayerCompositor {
     group.restore()
     ctx.globalCompositeOperation = BLEND[base.blend]
     ctx.globalAlpha = base.opacity
-    ctx.drawImage(this.group, x, y, w, h, x, y, w, h)
+    ctx.drawImage(group.canvas, x, y, w, h, x, y, w, h)
 
     // Blending needs the colours of the page itself, so these are cut out one by one.
     for (const clip of clips.slice(plain.length)) {
-      this.masked = this.buffer(this.masked, ctx.canvas)
-      const masked = this.start(this.masked, area)
+      const masked = this.start('masked', ctx.canvas, area)
       this.drawLayer(masked, doc, at, clip, area, 'source-over', 1, live)
       masked.globalCompositeOperation = 'destination-in'
-      masked.drawImage(this.group, x, y, w, h, x, y, w, h)
+      masked.drawImage(group.canvas, x, y, w, h, x, y, w, h)
       masked.restore()
       ctx.globalCompositeOperation = BLEND[clip.blend]
       ctx.globalAlpha = clip.opacity * base.opacity
-      ctx.drawImage(this.masked, x, y, w, h, x, y, w, h)
+      ctx.drawImage(masked.canvas, x, y, w, h, x, y, w, h)
     }
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
   }
 
-  private buffer(
-    canvas: HTMLCanvasElement | null,
-    like: { width: number; height: number },
-  ): HTMLCanvasElement {
-    if (canvas && canvas.width === like.width && canvas.height === like.height) return canvas
-    if (canvas) freeCanvas(canvas)
-    return this.createCanvas(like.width, like.height)
-  }
-
-  private start(canvas: HTMLCanvasElement, area: Rect): CanvasRenderingContext2D {
+  /** An empty buffer the size of the target, limited to `area` until it is restored. */
+  private start(name: Buffer, like: HTMLCanvasElement, area: Rect): CanvasRenderingContext2D {
+    let canvas = this.buffers.get(name)
+    if (!canvas || canvas.width !== like.width || canvas.height !== like.height) {
+      if (canvas) freeCanvas(canvas)
+      canvas = this.createCanvas(like.width, like.height)
+      this.buffers.set(name, canvas)
+    }
     const ctx = context2d(canvas)
     resetContext(ctx)
     ctx.save()
@@ -152,14 +154,63 @@ export class LayerCompositor {
     alpha: number,
     live?: LiveLayer,
   ): void {
+    const { x, y, w, h } = area
+    const region = layer.regionId === null ? undefined : doc.shownRegion(layer.regionId)
+    let source: CanvasRenderingContext2D | null = null
+    if (layer.fill) {
+      if (!region) return
+      if (!layer.fill.fabric) {
+        ctx.globalCompositeOperation = operation
+        ctx.globalAlpha = alpha
+        ctx.fillStyle = layer.fill.color
+        ctx.beginPath()
+        traceRings(ctx, region.rings, at)
+        ctx.fill('evenodd')
+        ctx.globalAlpha = 1
+        ctx.globalCompositeOperation = 'source-over'
+        return
+      }
+      source = this.start('part', ctx.canvas, area)
+      this.paintFabric(source, doc, at, layer, area)
+    } else if (region) {
+      source = this.start('part', ctx.canvas, area)
+      if (live?.layer === layer) source.drawImage(live.canvas, x, y, w, h, x, y, w, h)
+      else drawTiles(source, doc, at, layer, area)
+    }
+    if (source && region) {
+      source.globalCompositeOperation = 'destination-in'
+      source.globalAlpha = 1
+      source.fillStyle = '#000'
+      source.beginPath()
+      traceRings(source, region.rings, at)
+      source.fill('evenodd')
+      source.restore()
+    }
     ctx.globalCompositeOperation = operation
     ctx.globalAlpha = alpha
-    if (live?.layer === layer) {
-      const { x, y, w, h } = area
-      ctx.drawImage(live.canvas, x, y, w, h, x, y, w, h)
-    } else drawTiles(ctx, doc, at, layer, area)
+    if (source) ctx.drawImage(source.canvas, x, y, w, h, x, y, w, h)
+    else if (live?.layer === layer) ctx.drawImage(live.canvas, x, y, w, h, x, y, w, h)
+    else drawTiles(ctx, doc, at, layer, area)
     ctx.globalAlpha = 1
     ctx.globalCompositeOperation = 'source-over'
+  }
+
+  /** Covers the whole area; the garment's outline is cut out afterwards. */
+  private paintFabric(
+    ctx: CanvasRenderingContext2D,
+    doc: ArtworkDocument,
+    at: Placement,
+    { fill }: LabLayer,
+    area: Rect,
+  ): void {
+    if (!fill?.fabric) return
+    const painted = this.fabrics?.paint(ctx, fill.fabric, at, doc.width / 2048, area) ?? false
+    // Until a fabric is ready, its colour stands in for it.
+    if (painted && !fill.lining) return
+    ctx.globalCompositeOperation = 'destination-over'
+    ctx.globalAlpha = 1
+    ctx.fillStyle = fill.color
+    ctx.fillRect(area.x, area.y, area.w, area.h)
   }
 }
 

@@ -1,14 +1,19 @@
 import { BrushPainter } from './brushPainter'
 import { recordActivity } from './interruptions'
+import { LayerCompositor } from './layerCompositor'
 import { marksForRecord } from './strokeBuilder'
 import { marksBounds, tileCol, tileRow, type Marks } from './strokeRaster'
 import { countStrokes, runToEnd, runFor, TilePainter, tilesIn, type TileMap } from './tilePainter'
 import {
   createDomCanvas,
+  context2d,
   createId,
   freeCanvas,
+  resetContext,
   type BlendMode,
   type CanvasFactory,
+  type GarmentRegion,
+  type LayerFill,
   type LayerItem,
   type Rect,
   type StrokeRecord,
@@ -32,6 +37,16 @@ const MAX_HISTORY_STEPS = 200
 const MEMORY_LIMIT = 'This artwork has reached the memory limit. Delete a layer to continue.'
 /** A slider drag is one undo step. */
 const DRAG_PAUSE_MS = 900
+/** Merging is checked on a copy of about this many pixels. */
+const MERGE_CHECK_PIXELS = 700_000
+/** Out of 255. Less is rounding and cannot be seen. */
+const VISIBLE_DIFFERENCE = 5
+/**
+ * Half-covered pixels along an edge always blend a little differently after a merge.
+ * Areas are more than two pixels wide, and get almost no tolerance.
+ */
+const TOLERATED_EDGES = 0.0015
+const TOLERATED_AREA = 0.0001
 
 export type LayerProperties = {
   name: string
@@ -41,6 +56,10 @@ export type LayerProperties = {
   blend: BlendMode
   /** Shown only where the nearest unclipped layer below has pixels. */
   clipped: boolean
+  /** The garment this layer belongs to. Paint on it stays inside that garment. */
+  regionId: string | null
+  /** Set on layers that show a colour or fabric. They hold no strokes. */
+  fill: LayerFill | null
 }
 
 export type LabLayer = LayerProperties & {
@@ -95,6 +114,8 @@ type LayersEntry = {
   after: LabLayer[]
   activeBefore: string
   activeAfter: string
+  regionsBefore: GarmentRegion[]
+  regionsAfter: GarmentRegion[]
 }
 
 type HistoryEntry = StrokeEntry | ClearEntry | PropertyEntry | LayersEntry
@@ -121,7 +142,12 @@ const NEW_LAYER: Omit<LayerProperties, 'name'> = {
   opacity: 1,
   blend: 'normal',
   clipped: false,
+  regionId: null,
+  fill: null,
 }
+
+/** A garment that is still being shaped. It is shown, but not saved or exported. */
+export type Draft = { layers: LabLayer[]; regions: GarmentRegion[]; focus: LabLayer }
 
 /** One drawing: a stack of layers with their history. */
 export class ArtworkDocument {
@@ -132,6 +158,11 @@ export class ArtworkDocument {
   readonly rows: number
   layers: LabLayer[]
   activeLayerId: string
+  /** Replaced as a whole, never changed in place. */
+  regions: GarmentRegion[] = []
+  draft: Draft | null = null
+  /** A layer whose look is being adjusted, which may not be the one that is drawn on. */
+  focusId: string | null = null
   reference: Reference | null = null
   /** Grows with every change that would have to be saved. */
   revision = 0
@@ -140,6 +171,7 @@ export class ArtworkDocument {
   private readonly layerBytes: number
   private readonly tiles: TilePainter
   private readonly ownPainter: BrushPainter | null
+  private readonly createCanvas: CanvasFactory
   private done: HistoryEntry[] = []
   private undone: HistoryEntry[] = []
 
@@ -162,6 +194,7 @@ export class ArtworkDocument {
     this.historyBytes = options.historyBytes ?? DEFAULT_HISTORY_BYTES
     this.layerBytes = options.layerBytes ?? DEFAULT_LAYER_BYTES
     const createCanvas = options.createCanvas ?? createDomCanvas
+    this.createCanvas = createCanvas
     this.ownPainter = options.painter ? null : new BrushPainter(createCanvas)
     this.tiles = new TilePainter(this, options.painter ?? this.ownPainter!, createCanvas)
     const first = newLayer('Layer 1')
@@ -175,6 +208,25 @@ export class ArtworkDocument {
 
   layer(id: string): LabLayer | undefined {
     return this.layers.find((l) => l.id === id)
+  }
+
+  /** What the screen shows, with a garment that is still being shaped. */
+  get shownLayers(): LabLayer[] {
+    return this.draft?.layers ?? this.layers
+  }
+
+  /** The layer that changes most often now, so its neighbours can be cached. */
+  get focusLayer(): LabLayer {
+    return this.draft?.focus ?? this.layer(this.focusId ?? '') ?? this.activeLayer
+  }
+
+  region(id: string | null): GarmentRegion | undefined {
+    return this.regions.find((r) => r.id === id)
+  }
+
+  /** The outline a layer is limited to, as shown now. */
+  shownRegion(id: string): GarmentRegion | undefined {
+    return (this.draft?.regions ?? this.regions).find((r) => r.id === id)
   }
 
   get canUndo(): boolean {
@@ -413,7 +465,7 @@ export class ArtworkDocument {
     const layer = newLayer(name)
     // Between a layer and those clipped to it, a new one joins them. Otherwise they would
     // be clipped to the new, empty layer and disappear.
-    layer.clipped = this.layers[this.layers.indexOf(this.activeLayer) + 1]?.clipped ?? false
+    layer.clipped = this.isClipping(this.layers.indexOf(this.activeLayer) + 1)
     this.insertAbove(this.activeLayer, layer)
     return layer
   }
@@ -472,6 +524,10 @@ export class ArtworkDocument {
     const upper = this.layers[index]
     const lower = this.layers[index - 1]
     if (!upper || !lower) return 'There is no layer below to merge into.'
+    if (upper.fill || lower.fill) return 'Garment colors stay on their own layer, so they remain editable.'
+    if (upper.regionId !== lower.regionId) {
+      return 'One of these layers is limited to a garment. Merging would lose that.'
+    }
     if (!upper.visible || !lower.visible) return 'Show both layers before merging them.'
     if (upper.locked || lower.locked) return 'Unlock both layers before merging them.'
     if (this.isClipping(index - 1) && !upper.clipped) {
@@ -491,9 +547,12 @@ export class ArtworkDocument {
     return index > 0 && this.layers[index]?.clipped === true
   }
 
-  /** The upper layer becomes a group inside the lower one, so every stroke stays editable. */
-  mergeDown(id: string): boolean {
-    if (this.mergeProblem(id)) return false
+  /**
+   * The upper layer becomes a group inside the lower one, so every stroke stays editable.
+   * Refused when the picture would not look the same afterwards.
+   */
+  mergeDown(id: string): 'merged' | 'would change' | 'refused' {
+    if (this.mergeProblem(id)) return 'refused'
     const index = this.layers.findIndex((l) => l.id === id)
     const upper = this.layers[index]!
     const lower = this.layers[index - 1]!
@@ -537,9 +596,154 @@ export class ArtworkDocument {
     }
     const next = [...this.layers]
     next.splice(index - 1, 2, merged)
+    // Multiply and Screen see only what is in their own layer after a merge, and no longer
+    // the page and the layers further down.
+    if ([upper, lower].some((l) => l.blend !== 'normal') && !this.looksSame(next)) {
+      this.releaseTiles([...merged.tiles.values()])
+      return 'would change'
+    }
     const active = [upper.id, lower.id].includes(this.activeLayerId) ? merged.id : this.activeLayerId
     this.applyLayers(next, active)
+    return 'merged'
+  }
+
+  /** Whether another stack of layers gives the same picture, over the croquis as well. */
+  private looksSame(other: LabLayer[]): boolean {
+    const scale = Math.min(1, Math.sqrt(MERGE_CHECK_PIXELS / (this.width * this.height)))
+    const width = Math.max(1, Math.round(this.width * scale))
+    const height = Math.max(1, Math.round(this.height * scale))
+    const compositor = new LayerCompositor(this.createCanvas)
+    const picture = (layers: LabLayer[]) => {
+      const canvas = this.createCanvas(width, height)
+      const ctx = context2d(canvas)
+      resetContext(ctx)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, width, height)
+      const { reference } = this
+      // Counts even while hidden, because it can be shown again after the merge.
+      if (reference) {
+        const { x, y, w, h } = reference.rect
+        ctx.globalAlpha = reference.opacity
+        ctx.drawImage(reference.image, x * scale, y * scale, w * scale, h * scale)
+        ctx.globalAlpha = 1
+      }
+      compositor.draw(ctx, this, { scale, tx: 0, ty: 0 }, layers, { x: 0, y: 0, w: width, h: height })
+      const { data } = ctx.getImageData(0, 0, width, height)
+      freeCanvas(canvas)
+      return data
+    }
+    const before = picture(this.layers)
+    const after = picture(other)
+    compositor.dispose()
+    const differs = new Uint8Array(width * height)
+    let edges = 0
+    let area = 0
+    for (let i = 0; i < before.length; i += 4) {
+      const worst = Math.max(
+        Math.abs(before[i]! - after[i]!),
+        Math.abs(before[i + 1]! - after[i + 1]!),
+        Math.abs(before[i + 2]! - after[i + 2]!),
+      )
+      if (worst <= VISIBLE_DIFFERENCE) continue
+      const p = i / 4
+      differs[p] = 1
+      edges += 1
+      if (p > width && p % width > 0 && differs[p - 1] && differs[p - width] && differs[p - width - 1]) area += 1
+    }
+    return edges <= differs.length * TOLERATED_EDGES && area <= differs.length * TOLERATED_AREA
+  }
+
+  // --- Garments ------------------------------------------------------------
+
+  /** Show a garment without changing the drawing. Null hides it again. */
+  showDraft(region: GarmentRegion | null, layer: { fill: LayerFill; onTop: boolean } | null = null): void {
+    if (!region) {
+      this.draft = null
+      return
+    }
+    const known = this.region(region.id)
+    const regions = known ? this.regions.map((r) => (r === known ? region : r)) : [...this.regions, region]
+    const existing = this.fillLayer(region.id)
+    if (existing || !layer) {
+      this.draft = { layers: this.layers, regions, focus: existing ?? this.activeLayer }
+      return
+    }
+    const focus: LabLayer = { ...newLayer(region.name), regionId: region.id, fill: layer.fill }
+    // Being clipped means nothing at the bottom, but would once the garment is below.
+    this.layers[0]!.clipped = false
+    const layers = [...this.layers]
+    layers.splice(this.fillPosition(layer.onTop), 0, focus)
+    this.draft = { layers, regions, focus }
+  }
+
+  /** Make the garment shown now part of the drawing, as one undo step. */
+  keepDraft(): boolean {
+    const { draft } = this
+    this.draft = null
+    if (!draft || draft.layers.length > MAX_LAYERS) return false
+    this.applyLayers(draft.layers, this.activeLayerId, draft.regions)
     return true
+  }
+
+  /** Below the lines, or above them where a painted area gets a new colour. */
+  private fillPosition(onTop: boolean): number {
+    if (onTop) {
+      let at = this.layers.indexOf(this.activeLayer) + 1
+      while (this.isClipping(at)) at += 1
+      return at
+    }
+    const lines = this.layers.findIndex((l, i) => !l.fill && !l.regionId && !this.isClipping(i))
+    return lines < 0 ? this.layers.length : lines
+  }
+
+  /** The layer that colours a garment: the active one if it does, or else the topmost. */
+  fillLayer(regionId: string): LabLayer | undefined {
+    const fills = this.layers.filter((l) => l.fill && l.regionId === regionId)
+    return fills.find((l) => l.id === this.activeLayerId) ?? fills.at(-1)
+  }
+
+  updateRegion(id: string, patch: Partial<Omit<GarmentRegion, 'id'>>): boolean {
+    const region = this.region(id)
+    if (!region) return false
+    const next = this.regions.map((r) => (r === region ? { ...r, ...patch } : r))
+    const layers =
+      patch.name === undefined
+        ? this.layers
+        : this.layers.map((l) => (l.regionId === id && l.fill ? { ...l, name: patch.name! } : l))
+    this.applyLayers(layers, this.activeLayerId, next)
+    return true
+  }
+
+  /** Removes the garment with its colour. Paint inside it stays, no longer limited to it. */
+  deleteRegion(id: string): boolean {
+    if (!this.region(id)) return false
+    const layers = this.layers
+      .filter((l) => !(l.fill && l.regionId === id))
+      .map((l) =>
+        // A copy of its own, because the original must stay as it was for undo.
+        l.regionId === id ? { ...l, regionId: null, items: [...l.items], tiles: new Map(l.tiles) } : l,
+      )
+    if (layers.length === 0) layers.push(newLayer('Layer 1'))
+    const active = layers.some((l) => l.id === this.activeLayerId) ? this.activeLayerId : layers.at(-1)!.id
+    this.applyLayers(layers, active, this.regions.filter((r) => r.id !== id))
+    return true
+  }
+
+  /** The layer for painting inside a garment, above its colour. Null at the layer limit. */
+  paintInside(regionId: string): LabLayer | null {
+    const existing = this.layers.filter((l) => l.regionId === regionId && !l.fill && !l.locked && l.visible).at(-1)
+    if (existing) {
+      this.activeLayerId = existing.id
+      return existing
+    }
+    const region = this.region(regionId)
+    if (!region || this.layers.length >= MAX_LAYERS) return null
+    const fill = this.fillLayer(regionId)
+    const layer: LabLayer = { ...newLayer(`${region.name} paint`), regionId }
+    const at = fill ? this.layers.indexOf(fill) + 1 : this.fillPosition(false)
+    layer.clipped = this.isClipping(at)
+    this.applyLayers([...this.layers.slice(0, at), layer, ...this.layers.slice(at)], layer.id)
+    return layer
   }
 
   clearLayer(id: string): boolean {
@@ -566,11 +770,12 @@ export class ArtworkDocument {
 
     const at = performance.now()
     const last = this.done.at(-1)
+    const dragged = draggedValue(before, after)
     if (
       last?.kind === 'properties' &&
       last.layer === layer &&
-      keys.join() === 'opacity' &&
-      Object.keys(last.after).join() === 'opacity' &&
+      dragged !== null &&
+      dragged === draggedValue(last.before, last.after) &&
       at - last.at < DRAG_PAUSE_MS &&
       !this.undone.some((e) => !e.layer || e.layer === layer)
     ) {
@@ -582,7 +787,7 @@ export class ArtworkDocument {
     return true
   }
 
-  private applyLayers(next: LabLayer[], activeAfter: string): void {
+  private applyLayers(next: LabLayer[], activeAfter: string, regions = this.regions): void {
     this.record({
       kind: 'layers',
       layer: null,
@@ -590,8 +795,11 @@ export class ArtworkDocument {
       after: next,
       activeBefore: this.activeLayerId,
       activeAfter,
+      regionsBefore: this.regions,
+      regionsAfter: regions,
     })
     this.layers = next
+    this.regions = regions
     this.activeLayerId = activeAfter
     this.enforceHistoryBudget()
   }
@@ -630,6 +838,7 @@ export class ArtworkDocument {
   ): DocumentChange | null {
     const entry = from[index]
     if (!entry) return null
+    this.draft = null
     // Rebuilt tiles belong to no history step, so whatever replaces them must free them.
     const previous = entry.layer ? [...entry.layer.tiles.values()] : []
     // This can run out of memory, and then the step must not count as taken.
@@ -647,6 +856,7 @@ export class ArtworkDocument {
       case 'layers':
         this.restoreStale(entry.before)
         this.layers = entry.before
+        this.regions = entry.regionsBefore
         this.activeLayerId = entry.activeBefore
         return { rect: null, structural: true }
       case 'properties':
@@ -673,6 +883,7 @@ export class ArtworkDocument {
       case 'layers':
         this.restoreStale(entry.after)
         this.layers = entry.after
+        this.regions = entry.regionsAfter
         this.activeLayerId = entry.activeAfter
         return { rect: null, structural: true }
       case 'properties':
@@ -835,11 +1046,12 @@ export class ArtworkDocument {
   // --- Loading -------------------------------------------------------------
 
   /** Replace the layers with saved ones. Call `restorePixels` before showing them. */
-  loadLayers(layers: LayerData[], activeLayerId: string): void {
+  loadLayers(layers: LayerData[], activeLayerId: string, regions: GarmentRegion[] = []): void {
     if (this.canUndo || this.canRedo) throw new Error('loadLayers requires an empty history')
     if (layers.length === 0) throw new Error('A drawing needs at least one layer')
     this.layers = layers.map((l) => ({ ...l, items: [...l.items], tiles: new Map(), stale: true }))
     this.activeLayerId = this.layer(activeLayerId)?.id ?? this.layers.at(-1)!.id
+    this.regions = regions
   }
 
   /** Add an empty layer with no undo step. Only valid before any edit is recorded. */
@@ -858,7 +1070,7 @@ export class ArtworkDocument {
     this.revision += 1
   }
 
-  /** For tests and thumbnails: one layer at any scale, without its opacity. */
+  /** For tests: the tiles of one layer at any scale. */
   drawLayer(ctx: CanvasRenderingContext2D, layer: LabLayer, scale: number): void {
     ctx.imageSmoothingEnabled = true
     ctx.imageSmoothingQuality = 'medium'
@@ -884,6 +1096,29 @@ function closePicture(reference: Reference | null): void {
 
 function newLayer(name: string): LabLayer {
   return { id: createId('layer'), name, ...NEW_LAYER, items: [], tiles: new Map(), stale: false }
+}
+
+/** Settings that change all the time while a finger moves. */
+const DRAGGED = new Set(['color', 'tint', 'scale', 'angle', 'x', 'y', 'opacity'])
+
+/** The setting a slider or a finger is moving, or null if the change is something else. */
+function draggedValue(before: Partial<LayerProperties>, after: Partial<LayerProperties>): string | null {
+  const changed: string[] = []
+  const compare = (a: object, b: object, path: string) => {
+    for (const key of Object.keys(b)) {
+      const [from, to] = [a[key as never] as unknown, b[key as never] as unknown]
+      if (from === to) continue
+      const isPart = (key === 'fill' || key === 'fabric') && from !== null && to !== null
+      if (isPart) compare(from as object, to as object, `${path}${key}.`)
+      else changed.push(path + key)
+    }
+  }
+  compare(before, after, '')
+  // Moving a fabric changes both of its coordinates.
+  const names = new Set(changed.map((c) => c.split('.').at(-1)!))
+  const isDrag = [...names].every((n) => DRAGGED.has(n)) && (names.size === 1 || [...names].every((n) => 'xy'.includes(n)))
+  if (names.size === 0 || !isDrag) return null
+  return changed[0]!.replace(/\.[xy]$/, '.position')
 }
 
 function byteSize(tile: HTMLCanvasElement): number {

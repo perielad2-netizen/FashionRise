@@ -3,25 +3,35 @@ import {
   COMFORTABLE_LAYER_BYTES,
   MAX_LAYERS,
   type DocumentChange,
+  type LabLayer,
   type LayerProperties,
 } from './artworkDocument'
 import { BRUSHES, type BrushSettings } from './brushes'
 import { BrushPainter } from './brushPainter'
 import { prepareGrain } from './brushTextures'
+import { FabricLibrary, repeatsCleanly } from './fabricLibrary'
 import { GraphicsQueue } from './graphicsQueue'
 import { recordActivity, recordEngineWork, watchInterruptions } from './interruptions'
 import { afterNextPaint, PerfMonitor } from './perfMonitor'
+import { groupLayers } from './layerCompositor'
 import { StudioRenderer } from './renderer'
+import { insideRings, ringsBounds, type Rings } from './shapes'
+import { fillScale, type FillPicture } from './smartFill'
 import { StrokeBuilder } from './strokeBuilder'
+import { StudioWorker } from './studioWorker'
 import { runFor } from './tilePainter'
 import {
   context2d,
   createDomCanvas,
   freeCanvas,
   resetContext,
+  unionRect,
   type BrushId,
   type CanvasFactory,
+  type GarmentRegion,
   type LabView,
+  type LayerFill,
+  type Repeat,
   type Rect,
   type StrokeStyle,
 } from './types'
@@ -41,6 +51,8 @@ export const DEFAULT_DOCUMENT: Size = { width: 2048, height: 2732 }
 const MAX_SCREEN_PIXELS = 4_200_000
 /** Stabilization at 100% drags the brush on a string this long, in screen pixels. */
 const MAX_STRING = 60
+/** Rows of a page read back at once. */
+const SAMPLE_ROWS = 256
 /** Pause after the last change before spending time on memory and detail. */
 const IDLE_AFTER_MS = 350
 const IDLE_SLICE_MS = 7
@@ -57,6 +69,14 @@ export type EngineOptions = {
 /** Real input is measured per device, apart from the scripted test. */
 export type InputSource = 'touch' | 'pen' | 'mouse'
 
+/** Takes over one-finger input while it is active. Points are on the page. */
+export type FingerTool = {
+  start: (point: Point) => boolean
+  move: (point: Point) => void
+  end: () => void
+  cancel: () => void
+}
+
 type StrokeInput = {
   samples: number
   firstAt: number
@@ -71,6 +91,7 @@ export type EngineState = {
   /** Changes with every edit to the artwork. */
   revision: number
   layers: LayerState[]
+  regions: GarmentRegion[]
   activeLayerId: string
   canUndo: boolean
   canRedo: boolean
@@ -101,7 +122,11 @@ export class StudioEngine {
     zoom: new PerfMonitor(),
   }
   readonly painter: BrushPainter
+  readonly worker = new StudioWorker()
+  readonly fabrics: FabricLibrary
   brush: BrushId = 'ink'
+  /** Null while fingers draw. */
+  tool: FingerTool | null = null
 
   private color = '#1a1a1f'
   private testing = false
@@ -142,8 +167,9 @@ export class StudioEngine {
     watchInterruptions()
     this.createCanvas = options.createCanvas ?? createDomCanvas
     this.painter = new BrushPainter(this.createCanvas)
+    this.fabrics = new FabricLibrary(this.createCanvas, this.worker.makeFabric)
     this.doc = options.document ?? this.createDocument(DEFAULT_DOCUMENT)
-    this.renderer = new StudioRenderer(canvas, this.doc, this.painter, this.createCanvas)
+    this.renderer = new StudioRenderer(canvas, this.doc, this.painter, this.fabrics, this.createCanvas)
     this.state = this.buildState()
   }
 
@@ -160,10 +186,11 @@ export class StudioEngine {
     const { doc } = this
     return {
       revision: doc.revision,
-      layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, items }) => ({
-        ...{ id, name, visible, locked, opacity, blend, clipped },
+      layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, fill, regionId, items }) => ({
+        ...{ id, name, visible, locked, opacity, blend, clipped, fill, regionId },
         empty: items.length === 0,
       })),
+      regions: doc.regions,
       activeLayerId: doc.activeLayer.id,
       canUndo: doc.canUndo,
       canRedo: doc.canRedo,
@@ -384,7 +411,8 @@ export class StudioEngine {
     tilt = 0,
   ): boolean {
     if (this.builder) return false
-    const layer = this.doc.activeLayer
+    const layer = this.layerToPaint()
+    if (!layer) return false
     if (!layer.visible || layer.locked) {
       this.setNotice(
         layer.locked
@@ -404,6 +432,29 @@ export class StudioEngine {
     this.strokeInput = emptyStrokeInput()
     this.addSample(point, pressure, sampledAt, tilt)
     return true
+  }
+
+  /** Colour and fabric layers hold no strokes, so painting on one goes to a layer inside its garment. */
+  private layerToPaint(): LabLayer | null {
+    if (this.doc.focusId !== null) {
+      this.doc.focusId = null
+      this.repaintLayers()
+    }
+    const active = this.doc.activeLayer
+    if (!active.fill || !active.regionId || !active.visible || active.locked) return active
+    if (this.brush === 'eraser') {
+      this.setNotice('The eraser works on drawn layers. Use the garment tool to change this shape.')
+      return null
+    }
+    const { name } = active
+    const layer = this.doc.paintInside(active.regionId)
+    if (!layer) {
+      this.explainLayerLimit()
+      return null
+    }
+    this.repaintLayers()
+    this.setNotice(`Painting stays inside ${name}.`)
+    return layer
   }
 
   addSample(point: Point, pressure: number, sampledAt: number, tilt = 0): void {
@@ -541,8 +592,118 @@ export class StudioEngine {
 
   mergeDown(id: string): void {
     const problem = this.doc.mergeProblem(id)
-    if (problem) this.setNotice(problem)
-    else this.edit(() => this.doc.mergeDown(id))
+    if (problem) {
+      this.setNotice(problem)
+      return
+    }
+    // The comparison below needs all pixels.
+    const blended = this.doc.layer(id)!.blend !== 'normal'
+    if (!this.edit(() => this.doc.mergeDown(id) === 'merged')) {
+      this.setNotice(
+        blended
+          ? 'Merging would change how this blended layer looks, so nothing was changed. Keep the layers separate.'
+          : 'Merging would change the picture, so nothing was changed.',
+      )
+    }
+  }
+
+  // --- Garments ------------------------------------------------------------
+
+  /** Runs a change to garments and repaints. Returns what the change returned. */
+  editGarments(change: (doc: ArtworkDocument) => boolean): boolean {
+    return this.edit(() => change(this.doc))
+  }
+
+  /** Show a garment that is not part of the drawing yet, or null to stop. */
+  showDraft(region: GarmentRegion | null, layer: { fill: LayerFill; onTop: boolean } | null = null): void {
+    if (!region && !this.doc.draft) return
+    this.doc.showDraft(region, layer)
+    this.repaintLayers()
+  }
+
+  /** Mark the garment being worked on, and get its colour layer ready for quick changes. */
+  focusGarment(rings: Rings | null, layerId: string | null = null): void {
+    if (this.renderer.outline === rings && this.doc.focusId === layerId) return
+    this.renderer.outline = rings
+    this.doc.focusId = layerId
+    this.repaintLayers()
+  }
+
+  /** Change a colour or fabric. Only the garment itself is repainted, so this can follow a finger. */
+  setFill(layerId: string, fill: LayerFill): void {
+    const { doc } = this
+    const region = doc.layer(layerId)?.regionId
+    if (!region || !doc.updateLayer(layerId, { fill })) return
+    const { rings } = doc.region(region) ?? { rings: [] }
+    const bounds = ringsBounds(rings)
+    if (doc.focusLayer.id === layerId && this.renderer.cachesReady && !this.viewDirty && bounds) {
+      this.pendingRect = unionRect(this.pendingRect, bounds)
+      this.schedule()
+    } else this.repaintLayers()
+    this.prepareFabrics()
+    this.publish()
+  }
+
+  /** The topmost garment at a point of the page. */
+  regionAt({ x, y }: Point): GarmentRegion | null {
+    for (const { fill, visible, regionId } of [...this.doc.layers].reverse()) {
+      const region = fill && visible ? this.doc.region(regionId) : null
+      if (region && insideRings(region.rings, x, y)) return region
+    }
+    return null
+  }
+
+  /** The drawn layers without paper, croquis or garment colours, for finding an area. */
+  async samplePicture(source: 'visible' | 'active'): Promise<FillPicture> {
+    this.stopIdleWork()
+    const { doc } = this
+    const scale = fillScale(doc)
+    const width = Math.round(doc.width * scale)
+    const height = Math.round(doc.height * scale)
+    const canvas = this.createCanvas(width, height)
+    const ctx = context2d(canvas)
+    const layers =
+      source === 'active'
+        ? [{ ...doc.activeLayer, opacity: 1, visible: true, clipped: false }]
+        : groupLayers(doc.layers).flatMap(({ base, clips }) => (base.fill ? [] : [base, ...clips.filter((l) => !l.fill)]))
+    this.renderer.drawOnto(ctx, scale, layers)
+    const pixels = new Uint8ClampedArray(width * height * 4)
+    // In strips, because reading a whole page back would hold up the next frame.
+    for (let y = 0; y < height; y += SAMPLE_ROWS) {
+      const rows = Math.min(SAMPLE_ROWS, height - y)
+      pixels.set(ctx.getImageData(0, y, width, rows).data, y * width * 4)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    freeCanvas(canvas)
+    this.schedule()
+    return { width, height, scale, pixels }
+  }
+
+  /** Get an uploaded fabric ready. Returns the way of repeating that suits it. */
+  addFabric(assetId: string, image: ImageBitmap): Repeat {
+    this.fabrics.addUpload(assetId, image)
+    const { width, height } = image
+    const canvas = this.createCanvas(width, height)
+    const ctx = context2d(canvas)
+    ctx.drawImage(image, 0, 0)
+    const { data } = ctx.getImageData(0, 0, width, height)
+    freeCanvas(canvas)
+    return repeatsCleanly(data, width, height) ? 'straight' : 'blend'
+  }
+
+  /** Wait for the fabrics of the open drawing, for pictures that are not redrawn later. */
+  async fabricsReady(): Promise<void> {
+    await this.fabrics.prepare(this.doc.layers.map((l) => l.fill))
+  }
+
+  /** Fabrics are made in the background, and show as a plain colour until then. */
+  private prepareFabrics(): void {
+    const { doc } = this
+    const fills = doc.shownLayers.map((l) => l.fill)
+    if (fills.every((f) => !f?.fabric || this.fabrics.isReady(f.fabric))) return
+    void this.fabrics.prepare(fills).then((added) => {
+      if (added && !this.disposed && this.doc === doc) this.repaintLayers()
+    })
   }
 
   private isUnlocked(id: string): boolean {
@@ -560,6 +721,7 @@ export class StudioEngine {
   }
 
   private repaintLayers(): void {
+    this.prepareFabrics()
     this.renderer.invalidateLayers()
     this.viewDirty = true
     this.schedule()
@@ -581,6 +743,9 @@ export class StudioEngine {
     this.cancelStroke()
     this.stopIdleWork()
     const previous = this.doc
+    previous.draft = null
+    previous.focusId = null
+    this.renderer.outline = null
     this.renderer.setDocument(doc)
     this.doc = doc
     this.pendingRect = null
@@ -612,7 +777,7 @@ export class StudioEngine {
     return {
       layers: this.doc.layerByteSize(),
       history: this.doc.historyByteSize() + this.doc.pooledByteSize(),
-      screen: this.renderer.byteSize() + this.painter.textures.byteSize(),
+      screen: this.renderer.byteSize() + this.painter.textures.byteSize() + this.fabrics.byteSize(),
     }
   }
 
@@ -624,6 +789,7 @@ export class StudioEngine {
 
   async exportPng(options: { paper: boolean; reference: boolean }): Promise<Blob> {
     this.cancelStroke()
+    await this.fabricsReady()
     this.stopIdleWork()
     const canvas = this.createCanvas(this.doc.width, this.doc.height)
     try {
@@ -650,7 +816,8 @@ export class StudioEngine {
     const ctx = context2d(canvas)
     resetContext(ctx)
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    this.doc.drawLayer(ctx, layer, canvas.width / this.doc.width)
+    const alone = { ...layer, visible: true, clipped: false, opacity: 1, blend: 'normal' as const }
+    this.renderer.drawOnto(ctx, canvas.width / this.doc.width, [alone])
   }
 
   /** The whole page as a small picture for the project list. */
@@ -787,6 +954,8 @@ export class StudioEngine {
     this.renderer.dispose()
     this.doc.dispose()
     this.painter.textures.dispose()
+    this.fabrics.dispose()
+    this.worker.dispose()
   }
 }
 

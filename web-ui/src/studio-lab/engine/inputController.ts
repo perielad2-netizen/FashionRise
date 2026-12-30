@@ -43,6 +43,8 @@ export class InputController {
   private drawingType = ''
   private touches: Touch[] = []
   private penSeen = false
+  /** The active pointer moves a tool and draws no stroke. */
+  private usingTool = false
   private panning: { id: number; at: Point } | null = null
   /** After navigating, remaining fingers are ignored until all have lifted. */
   private waitForLift = false
@@ -90,8 +92,7 @@ export class InputController {
     this.capture(event.pointerId)
 
     if (event.pointerType === 'mouse' && event.button === 1) {
-      this.engine.cancelStroke()
-      this.drawingPointer = null
+      this.cancelDrawing()
       this.startPan(event)
       return
     }
@@ -108,8 +109,7 @@ export class InputController {
       if (this.drawingPointer !== null && this.drawingType === 'pen') return
       this.touches.push({ id: event.pointerId, at: this.local(event) })
       if (this.touches.length >= 2) {
-        this.engine.cancelStroke()
-        this.drawingPointer = null
+        this.cancelDrawing()
         this.panning = null
         this.waitForLift = true
         this.twisted = 0
@@ -128,6 +128,13 @@ export class InputController {
     if (this.drawingPointer !== null) return
     const at = this.local(event)
     const point = this.engine.cssToDocument(at)
+    if (this.engine.tool) {
+      if (!this.engine.tool.start(point)) return
+      this.drawingPointer = event.pointerId
+      this.drawingType = event.pointerType
+      this.usingTool = true
+      return
+    }
     const response = BRUSHES[this.engine.brush].speedResponse
     const [pressure, tilt] =
       event.pointerType === 'pen'
@@ -151,6 +158,15 @@ export class InputController {
         this.finishStroke(event)
         return
       }
+      const touch = this.touches.find((t) => t.id === event.pointerId)
+      if (this.usingTool) {
+        const merged = event.getCoalescedEvents?.() ?? []
+        for (const sample of merged.length > 0 ? merged : [event]) {
+          this.engine.tool?.move(this.engine.cssToDocument(this.local(sample)))
+        }
+        if (touch) touch.at = this.local(event)
+        return
+      }
       // The browser merges fast input into one event per frame; the merged samples
       // are what keep quick curves round. Unavailable outside secure contexts.
       const merged = event.getCoalescedEvents?.() ?? []
@@ -167,7 +183,6 @@ export class InputController {
       }
       recordEngineWork(startedAt)
       // A second finger may land next, and the gesture starts from where this one is now.
-      const touch = this.touches.find((t) => t.id === event.pointerId)
       if (touch) touch.at = this.local(event)
       return
     }
@@ -200,15 +215,23 @@ export class InputController {
 
   private readonly onCancel = (event: PointerEvent): void => {
     if (event.pointerId === this.drawingPointer) {
-      this.engine.cancelStroke()
-      this.drawingPointer = null
+      this.cancelDrawing()
     }
     this.release(event.pointerId)
   }
 
   private finishStroke(event: PointerEvent): void {
     this.drawingPointer = null
-    this.engine.endStroke(event.timeStamp)
+    if (this.usingTool) this.engine.tool?.end()
+    else this.engine.endStroke(event.timeStamp)
+    this.usingTool = false
+  }
+
+  private cancelDrawing(): void {
+    this.drawingPointer = null
+    if (this.usingTool) this.engine.tool?.cancel()
+    else this.engine.cancelStroke()
+    this.usingTool = false
   }
 
   private release(pointerId: number): void {
@@ -220,8 +243,7 @@ export class InputController {
 
   private stopTouchInput(): void {
     if (this.drawingPointer !== null) {
-      this.engine.cancelStroke()
-      this.drawingPointer = null
+      this.cancelDrawing()
     }
     this.touches = []
     this.panning = null

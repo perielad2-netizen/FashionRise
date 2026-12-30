@@ -489,7 +489,7 @@ describe('layers', () => {
     doc.updateLayer(lower.id, { opacity: lowerOpacity })
     doc.updateLayer(upper.id, { blend, clipped, opacity: 0.7 })
     const before = look()
-    expect(doc.mergeDown(upper.id)).toBe(true)
+    expect(doc.mergeDown(upper.id)).toBe('merged')
     expect(doc.layers).toHaveLength(1)
     expect(doc.strokeCount).toBe(3)
     // Only partly covered edge pixels may round differently.
@@ -506,12 +506,44 @@ describe('layers', () => {
     expect(largestDifference(look(), before)).toBe(0)
   })
 
+  it.each(['multiply', 'screen'] as const)('refuses to merge %s over artwork it would no longer blend with', (blend) => {
+    const { doc, lower, upper } = twoLayers()
+    // The lines of the upper layer now lie on paint two layers down, where the middle one is empty.
+    draw(doc, PEN, line(200))
+    doc.moveLayer(lower.id, 1)
+    const middle = doc.addLayer()!
+    doc.activeLayerId = middle.id
+    draw(doc, { ...PEN, color: '#3060c0' }, line(100))
+    doc.activeLayerId = doc.addLayer()!.id
+    draw(doc, { ...PEN, color: '#40a060', size: 40 }, line(200))
+    const top = doc.activeLayer
+    doc.updateLayer(top.id, { blend })
+    const { layers, revision } = doc
+    expect(doc.mergeDown(top.id)).toBe('would change')
+    expect(doc.layers).toBe(layers)
+    expect(doc.revision).toBe(revision)
+    expect(upper.items.length).toBeGreaterThan(0)
+  })
+
+  it('refuses a blended merge that only changes over the croquis', () => {
+    const { doc, upper } = twoLayers()
+    const image = createTestCanvas(300, 260)
+    const ctx = context2d(image)
+    ctx.fillStyle = '#d0a080'
+    ctx.fillRect(0, 0, 300, 260)
+    doc.setReference({
+      ...{ source: { kind: 'croquis', id: 'x' }, image, rect: PAGE, opacity: 1, visible: false },
+    })
+    doc.updateLayer(upper.id, { blend: 'multiply' })
+    expect(doc.mergeDown(upper.id)).toBe('would change')
+  })
+
   it('explains why a merge is not possible', () => {
     const { doc, lower, upper } = twoLayers()
     expect(doc.mergeProblem(lower.id)).toMatch(/no layer below/)
     doc.updateLayer(lower.id, { locked: true })
     expect(doc.mergeProblem(upper.id)).toMatch(/Unlock/)
-    expect(doc.mergeDown(upper.id)).toBe(false)
+    expect(doc.mergeDown(upper.id)).toBe('refused')
   })
 
   it('keeps resting layers at a quarter of the memory and restores them exactly', () => {

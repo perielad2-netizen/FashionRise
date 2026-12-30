@@ -1,7 +1,9 @@
 import type { ArtworkDocument, LabLayer } from './artworkDocument'
 import { BRUSHES } from './brushes'
 import type { BrushPainter } from './brushPainter'
-import { canFlatten, drawTiles, groupLayers, LayerCompositor } from './layerCompositor'
+import type { FabricLibrary } from './fabricLibrary'
+import { canFlatten, drawTiles, groupLayers, hasContent, LayerCompositor } from './layerCompositor'
+import { ringsBounds, traceRings, type Rings } from './shapes'
 import { MARK_STRIDE, type StrokeBuilder } from './strokeBuilder'
 import { marksBounds } from './strokeRaster'
 import {
@@ -43,10 +45,13 @@ type LiveStroke = {
 export class StudioRenderer {
   readonly canvas: HTMLCanvasElement
   view: LabView = { scale: 1, tx: 0, ty: 0, angle: 0 }
+  /** The garment being worked on. Drawn on the screen only. */
+  outline: Rings | null = null
 
   private readonly ctx: CanvasRenderingContext2D
   private readonly createCanvas: CanvasFactory
   private readonly painter: BrushPainter
+  private readonly fabrics: FabricLibrary
   private readonly compositor: LayerCompositor
   private readonly below: HTMLCanvasElement
   /** Created once there is something above the active layer. */
@@ -78,13 +83,15 @@ export class StudioRenderer {
     canvas: HTMLCanvasElement,
     doc: ArtworkDocument,
     painter: BrushPainter,
+    fabrics: FabricLibrary,
     createCanvas: CanvasFactory = createDomCanvas,
   ) {
     this.canvas = canvas
     this.doc = doc
     this.painter = painter
+    this.fabrics = fabrics
     this.createCanvas = createCanvas
-    this.compositor = new LayerCompositor(createCanvas)
+    this.compositor = new LayerCompositor(createCanvas, fabrics)
     this.ctx = context2d(canvas)
     this.below = createCanvas(1, 1)
     this.ink = createCanvas(1, 1)
@@ -206,7 +213,8 @@ export class StudioRenderer {
     this.stroke.style.display = 'none'
     this.place(this.canvas, this.placement)
     this.paintBackdrop(this.ctx, this.placement)
-    this.drawLayers(this.ctx, this.placement, this.doc.layers)
+    this.drawLayers(this.ctx, this.placement, this.doc.shownLayers)
+    this.drawOutline()
   }
 
   // --- Navigation ----------------------------------------------------------
@@ -250,7 +258,7 @@ export class StudioRenderer {
     resetContext(ctx)
     ctx.clearRect(0, 0, this.stroke.width, this.stroke.height)
     this.paintPaper(ctx, this.overviewPlacement())
-    this.drawLayers(ctx, this.overviewPlacement(), this.doc.layers)
+    this.drawLayers(ctx, this.overviewPlacement(), this.doc.shownLayers)
     this.overviewValid = true
   }
 
@@ -278,15 +286,15 @@ export class StudioRenderer {
   /** Build the below/above caches so the next stroke starts without a hitch. */
   prepareCaches(): void {
     if (this.cachesValid) return
-    const groups = groupLayers(this.doc.layers).map(({ base, clips }) => [base, ...clips])
-    const index = groups.findIndex((group) => group.includes(this.doc.activeLayer))
+    const groups = groupLayers(this.doc.shownLayers).map(({ base, clips }) => [base, ...clips])
+    const index = groups.findIndex((group) => group.includes(this.doc.focusLayer))
     this.activeGroup = groups[index]!
     const belowCtx = context2d(this.below)
     this.paintBackdrop(belowCtx, this.placement)
     this.drawLayers(belowCtx, this.placement, groups.slice(0, index).flat())
 
     const upper = groups.slice(index + 1).flat()
-    const shown = upper.some((l) => l.visible && l.tiles.size > 0)
+    const shown = upper.some((l) => l.visible && hasContent(l))
     const cacheable = canFlatten(upper)
     this.hasAbove = shown && cacheable
     this.blendedAbove = shown && !cacheable ? upper : []
@@ -400,6 +408,31 @@ export class StudioRenderer {
     if (this.blendedAbove.length > 0) {
       this.compositor.draw(ctx, this.doc, this.placement, this.blendedAbove, area)
     }
+    this.drawOutline(area)
+  }
+
+  private drawOutline(area = this.paperArea(this.placement)): void {
+    if (!this.outline || !area) return
+    const { ctx } = this
+    ctx.save()
+    clipTo(ctx, area)
+    ctx.beginPath()
+    traceRings(ctx, this.outline, this.placement)
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 3.5 * this.pixelRatio
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)'
+    ctx.stroke()
+    ctx.setLineDash([5 * this.pixelRatio, 4 * this.pixelRatio])
+    ctx.lineWidth = 1.5 * this.pixelRatio
+    ctx.strokeStyle = '#d6337f'
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  /** Repaint one garment after its colour or fabric changed. */
+  renderRegion(rings: Rings): void {
+    const bounds = ringsBounds(rings)
+    if (bounds) this.renderDocumentRect(bounds)
   }
 
   // --- Export --------------------------------------------------------------
@@ -415,7 +448,9 @@ export class StudioRenderer {
     const size = doc.tileSize * 2
     const block = this.createCanvas(size, size)
     const ctx = context2d(block)
-    const compositor = new LayerCompositor(this.createCanvas)
+    const compositor = new LayerCompositor(this.createCanvas, this.fabrics)
+    const { draft } = doc
+    doc.draft = null
     try {
       for (let y = 0; y < doc.height; y += size) {
         for (let x = 0; x < doc.width; x += size) {
@@ -435,6 +470,7 @@ export class StudioRenderer {
         }
       }
     } finally {
+      doc.draft = draft
       compositor.dispose()
       block.width = 0
       block.height = 0
@@ -448,8 +484,18 @@ export class StudioRenderer {
     ctx.fillStyle = PAPER_COLOR
     ctx.fillRect(0, 0, width, height)
     this.drawReference(ctx, at)
-    const compositor = new LayerCompositor(this.createCanvas)
-    compositor.draw(ctx, this.doc, at, this.doc.layers, { x: 0, y: 0, w: width, h: height })
+    this.drawOnto(ctx, at.scale, this.doc.layers)
+  }
+
+  /** Layers without paper or reference, as saved rather than as being shaped. */
+  drawOnto(ctx: CanvasRenderingContext2D, scale: number, layers: LabLayer[]): void {
+    const compositor = new LayerCompositor(this.createCanvas, this.fabrics)
+    const { doc } = this
+    const { draft } = doc
+    doc.draft = null
+    const area = { x: 0, y: 0, w: ctx.canvas.width, h: ctx.canvas.height }
+    compositor.draw(ctx, doc, { scale, tx: 0, ty: 0 }, layers, area)
+    doc.draft = draft
     compositor.dispose()
   }
 
