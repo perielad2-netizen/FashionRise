@@ -1,10 +1,42 @@
-# Studio Lab — Phase 0 (engineering proof of concept)
+# Studio Lab — Phase 0 and 0.5 (engineering proof of concept)
 
-**Status:** prototype complete, waiting for the owner's GO / NO-GO. Not merged, not deployed, not in any native build.
+**Status:** Phase 0.5 private preview is live at `https://fashionrise.app/studio-lab` for the owner's account only, waiting for real-device reports. Not merged, not part of the FashionRise app or any native build. Phase 1 has not started.
 
 Studio Lab is an isolated prototype of a professional 2D fashion illustration engine at `/studio-lab`. The prototype shares no code with the live drawing engine, which is unchanged. Only the benchmark page loads the live engine, to compare them.
 
-## Run it
+## Phase 0.5 — private device testing
+
+**Use it:** sign in at `https://fashionrise.app` in the phone's browser, then open `/studio-lab` in the same browser. Menu → **Test this device**, then **Next: finger and pen**, then **Copy report**.
+
+**What changed**
+
+- **Pinch zoom:** during a gesture the browser now moves the finished picture instead of redrawing it. Redrawing and re-uploading the canvas had taken 92% of the page's work.
+- **Real input:** a guided test records the user's own finger strokes, zooms and pen strokes separately from the scripted test: frame rate, release delay, touch-to-draw delay, samples per second and pen pressure range. It uses a temporary 1,000-stroke page and then brings the user's drawing back.
+- **Release delays:** median, p95 and maximum, from lifting until the finished picture is painted. Display delay is not included.
+- **Report:** plain text with one Copy button.
+
+**Before and after.** Same cloud machine without a GPU, phone profile, 1,000-stroke artwork, 3 runs. Release is the longest gap between frames around the lift, as median / p95 / maximum.
+
+| CPU | Measure | Phase 0 | Phase 0.5 |
+| --- | --- | --- | --- |
+| 4× slower | Pinch zoom, page frame rate | 28.1 FPS, 70% missed | **60 FPS, 0% missed** |
+| 4× slower | Pinch zoom, updates that reached the screen | 19 FPS | **about 53 FPS** |
+| 4× slower | Pinch zoom, release | 33 / 33 / 33 ms | 50 / 50 / 50 ms |
+| 4× slower | Drawing, release | 33 / 50 / 50 ms | 33 / 50 / 67 ms |
+| Full speed | Pinch zoom, main-thread use | 63% | 7% |
+| Full speed | Drawing, release | 17 / 17 / 17 ms | 17 / 17 / 17 ms |
+
+- The zoom pause on release grew by one frame on the slowed processor. That is the cost of sharpening only at the end.
+- "Updates that reached the screen" comes from a separate one-off check. The slowdown affects only the page's main thread, so a slow graphics chip could still give less.
+- The built-in test shows longer sharpening pauses on this machine for the 4096×5461 page: up to 186 ms on the phone profile and 330 ms on the tablet profile. Watch this line in the real-device reports.
+
+**Access.** A separate local service on the server checks every request; see [`deploy/studio-lab/README.md`](../deploy/studio-lab/README.md) for how it works, deployment and rollback. Only one account ID is accepted, and other admins are refused. Checked:
+
+- In a browser, through nginx and the real gate with a stand-in sign-in service: signed-out, forged, ordinary and other-admin visitors go to the home page; the allowed account opens the lab, also with an expired token that can be renewed.
+- On the live site: signed-out and forged visitors reach the login page, lab files return 404, and Cloudflare does not cache them.
+- **Not checked:** the owner's own sign-in on the live site. The first visit is that check.
+
+## Run it on a development machine
 
 ```bash
 cd web-ui
@@ -13,8 +45,6 @@ npm run dev:studio-lab
 ```
 
 Open `/studio-lab` on the printed address. No sign-in or backend is needed. Artwork is not saved.
-
-**On a real phone or tablet:** use the same network and the printed network address, or USB port forwarding (`adb reverse tcp:5180 tcp:5180`, then `http://localhost:5180/studio-lab`). Menu → **Test this device** takes about a minute and gives a report to copy. Browsers may withhold the extra high-rate pen and finger samples on plain `http://` network addresses; USB forwarding to `localhost` avoids that.
 
 ## Architecture decision
 
@@ -25,7 +55,7 @@ Open `/studio-lab` on the printed address. No sign-in or backend is needed. Artw
 | Input | Plain Pointer Events append samples to the live stroke. React is told once, when the stroke ends. | The current engine updates React state on every pointer event. |
 | Live stroke | One paint per animation frame, limited to the rectangle that changed. | Cost does not grow with artwork, stroke length or layer count. |
 | Layers | Cached images of everything below and above the active layer. | Drawing stays constant with many layers. |
-| Pan and zoom | Move a captured image during the gesture, repaint sharply on release. | Repainting tiles ran at 20–26 FPS with 3–4 layers. |
+| Pan and zoom | The browser moves the finished canvas during the gesture; repaint sharply on release. | Repainting tiles ran at 20–26 FPS with 3–4 layers; redrawing one captured image at 28 FPS on a slowed processor. |
 | Storage | Tiles are copied before they change, never edited in place. | Undo swaps references and keeps only the touched tiles. |
 | Vectors | Every stroke keeps its raw samples and pressure. | Tiles can always be rebuilt, so undo pixels can be dropped to save memory. Needed for resolution-independent output later. |
 | Limits | 96 MB of undo pixels and 384 MB of layer pixels. | A stroke that does not fit is refused with a message and leaves the artwork intact. |
@@ -44,7 +74,9 @@ Same 1,000 strokes on a 2048×2732 page. Values are for 1 layer / 8 layers; size
 
 The frame speed comes from the cached layers and the dirty rectangle, **not** from tiles. Tiles were chosen for undo that is about six times smaller, faster stroke finishing, and empty areas that cost nothing. The WebGL2 row ran without a GPU, so it does not rule WebGL out.
 
-## Measured results
+## Phase 0 measurements
+
+Pinch zoom figures here predate Phase 0.5.
 
 **Read this first.** These numbers come from a 4-core cloud machine with **no GPU**, using Chrome's phone and tablet emulation. They are good for comparing engines in the same run. They do **not** prove 60 FPS on a real phone or tablet; that needs the device test above.
 
@@ -65,7 +97,7 @@ The frame speed comes from the cached layers and the dirty rectangle, **not** fr
 
 - At full speed both engines hold 60 FPS while drawing. The difference is headroom: the current engine uses 51–62% of the main thread in the stroke scenarios, Studio Lab 4–5%.
 - The current airbrush is its slowest brush: 54 FPS at full speed and 16.3 FPS at 4× slower. Studio Lab has no airbrush yet, so there is no comparison.
-- **Studio Lab misses the 60 FPS target for pinch zoom at 4× slower.**
+- Studio Lab missed the 60 FPS target for pinch zoom at 4× slower. Phase 0.5 addressed this.
 
 ### Pan and zoom, undo, memory
 
@@ -134,18 +166,15 @@ Safeguards to keep: locked sources in autofill, `is_designer_confirmed_piece`, a
 
 - The route exists only in a development build started with `VITE_STUDIO_LAB_ENABLED=true`, and never when `VITE_NATIVE_SHELL=true`. `npm run dev:studio-lab` sets the flag.
 - Production and native-mode web builds contain no Studio Lab code. Checked with `npm run build` and `npm run build:native`, both with the flag deliberately set to `true`: no file in either output mentions the lab, and the existing production guards pass.
-- No database migrations, backend changes, AI calls or deployment.
+- No database migrations, backend changes or AI calls.
+- The private preview is a separate build with its own files. The FashionRise build does not include or mention it.
 
-**This is not access control.** Before any production exposure the server must decide who gets in:
-
-- Add an authenticated endpoint using the existing `require_admin` (or a named allowlist) in `backend/app/auth/admin.py`, off by default through a server setting.
-- The client loads the studio only after that endpoint says yes, and treats any error as no.
-- Every studio API (save, load, export, AI) enforces the same check itself. A hidden route or a browser flag is never sufficient.
+The build flag is not access control. The preview is locked on the server instead, as described above. If the studio ever joins the main app, every studio API (save, load, export, AI) must enforce its own server check.
 
 ## Tests and review
 
-- **Studio Lab:** 48 automated tests pass, checking real pixels for strokes, pressure, eraser, layers, undo and redo, memory limits, touch gestures and the gate.
-- **Full frontend suite:** 1,277 pass and 48 fail. All 48 also fail on `main` without this work (49 there; one of them passed this time). Vitest also cannot load `push-sw-handlers.test.mjs`, which is a Node test and passes with `node --test`.
+- **Studio Lab:** 52 automated tests pass, plus 21 for the access gate, checking real pixels for strokes, pressure, eraser, layers, undo and redo, memory limits, touch gestures and the gate.
+- **Full frontend suite:** 1,282 pass and 47 fail. All 47 also fail on `main` without this work. Vitest also cannot load `push-sw-handlers.test.mjs`, which is a Node test.
 - **Type check:** clean.
 - **In the browser:** simulated pen pressure changes line width (2 / 6 / 10 px), a finger pans instead of drawing after a pen is used, rotation keeps the artwork, and 1,000-stroke artwork exports at 2048×2732 and 4096×5461. No page errors.
 - **Independent code review:** 17 findings, all fixed except one: a separate TypeScript project for the lab, which would not isolate it because `App.tsx` imports the page.
@@ -153,14 +182,13 @@ Safeguards to keep: locked sources in autofill, `is_designer_confirmed_piece`, a
 ## Limitations
 
 - **No real-device evidence yet.** Frame rate, memory limits, pen pressure and palm handling on real hardware are unproven. Pen input was only simulated.
-- **Zoom is not fast enough on a slow processor:** about 25 FPS at 4× CPU slowdown.
 - **Input delay needs measuring on hardware.** One stroke on the 4096×5461, 1,000-stroke page showed about 50 ms from touch to drawing (p95), while the frame rate stayed at 60.
 - Nothing is saved; reloading loses the drawing.
 - One pen brush and an eraser. No fills, fabrics, textures, croquis, symmetry, selection or shapes.
 - Tiles save memory only where a layer is empty. At 4096×5461 a fully covered layer needs 88 MB, so the 384 MB limit allows about four. The limit itself is an estimate.
 - PNG export uses one full-size canvas. The largest document may be too big for Safari on iPhone and iPad.
 - Very long strokes pause on release because the whole stroke is painted into tiles at once.
-- The picture is softer while zooming in and sharpens on release.
+- The picture is softer while zooming in and sharpens on release, with a short pause on large pages.
 - WebGL and WebGPU are undecided. Without a GPU this machine cannot judge them fairly.
 
 ## Recommendation for Phase 1
@@ -171,6 +199,6 @@ Safeguards to keep: locked sources in autofill, `is_designer_confirmed_piece`, a
 2. **Documents.** A versioned save format based on vectors, autosave, and import of existing designs without changing them.
 3. **Memory.** Release tiles of hidden and off-screen layers, and paint long strokes into tiles while drawing.
 4. **Fashion tools.** Port flood fill and fabrics, then textured brushes, croquis layer, symmetry and shapes.
-5. **Access.** The server check above, before the route exists anywhere but a developer's machine.
+5. **Access.** Move the server check into the FashionRise API when the studio starts saving work.
 6. **Technical flats (separate track).** A vector flat model with measurement and annotation anchors, after the three Tech Pack safeguards are fixed.
 7. **AI Magic and Try On.** Connect through a flattened PNG export first; both already accept images.

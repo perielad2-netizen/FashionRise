@@ -9,18 +9,20 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-30 20:00 Asia/Jerusalem — Studio Lab Phase 0 prototype ready for owner GO / NO-GO (not merged, not deployed) · KISS
+**Last updated:** 2026-12-30 21:10 Asia/Jerusalem — Studio Lab Phase 0.5 private preview live for the owner's account only; #611 not merged · KISS
 
 
-## EXPERIMENT — FashionRise Pro Studio, Phase 0 (2026-12-30 Asia/Jerusalem)
+## EXPERIMENT — FashionRise Pro Studio, Phase 0.5 private preview (2026-12-30 Asia/Jerusalem)
 
-**What:** isolated prototype of a professional 2D illustration engine at `/studio-lab`, on branch `cursor/studio-lab-phase0-77c6`. Run with `cd web-ui && npm run dev:studio-lab`.
+**What:** isolated prototype of a professional 2D illustration engine, live at `https://fashionrise.app/studio-lab` for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
 
-**Result:** on a cloud machine slowed 4×, drawing on a 1,000-stroke artwork ran at 58.7 FPS against 20.8 FPS for the current engine. Pinch zoom reached only 25 FPS there. **No real phone or tablet has been tested.**
+**Deployed:** build `0afba60c` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab` on `127.0.0.1:8044`, and one marked block in the nginx site config. The live app (`cf26c46d`), API and database are unchanged. No native builds, migrations or paid AI calls.
 
-**Isolation:** off by default and absent from production and native builds. The live drawing engine, user workflows, database and backend are unchanged. No paid AI calls.
+**Result:** pinch zoom on a slowed processor went from 28 to 60 FPS (about 53 updates a second reached the screen). **No real phone or tablet has been tested.**
 
-**Next:** owner runs "Test this device" on a phone and tablet, then decides GO / NO-GO. Do not start Phase 1 before that.
+**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected. Full removal: [`deploy/studio-lab/README.md`](../deploy/studio-lab/README.md). Config backup: `/root/nginx-backups/fashionrise.app.before-studio-lab-20261230`.
+
+**Next:** owner sends device reports from a phone and tablet, then decides GO / NO-GO. Do not start Phase 1 before that.
 
 **Details:** [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
 
