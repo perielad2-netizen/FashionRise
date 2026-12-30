@@ -71,8 +71,9 @@ export function StudioLabPage() {
       keepPreferences()
       input.dispose()
       garments.dispose()
-      void session?.dispose()
-      engine.dispose()
+      // The last save still reads from the engine.
+      if (session) void session.dispose().finally(() => engine.dispose())
+      else engine.dispose()
       setStudio(null)
     }
   }, [])

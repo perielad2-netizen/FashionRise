@@ -222,7 +222,6 @@ export class ProjectSession {
     this.writeMarker({ open: visible })
     if (visible) return
     // The page may be closed without another chance to save, so the drawing goes first.
-    void this.saveNow()
     void this.saveNow(true)
   }
 
@@ -435,7 +434,7 @@ export class ProjectSession {
       if (image) this.engine.fabrics.addUpload(id, image)
       else lost = true
     }
-    if (wanted.size > 0) this.engine.refresh()
+    if (wanted.size > 0) this.engine.repaintSoon()
     if (lost) this.engine.setNotice('An uploaded fabric could not be loaded, so its garment shows a plain color.')
   }
 
@@ -658,27 +657,31 @@ export class ProjectSession {
   private async write(freshPreview: boolean): Promise<void> {
     const { project } = this
     if (!project) return
-    let changed = this.revision(project) !== project.savedRevision
+    const changed = this.revision(project) !== project.savedRevision
     const now = Date.now()
     const { preview } = project
+    const wanted = freshPreview ? changed || preview.stale : changed && now - preview.at > PREVIEW_EVERY_MS
+    if (changed && !(await this.storeProject(project, now, null))) return
     const canDraw =
       !this.engine.isDisposed &&
       !this.engine.isBusy &&
       this.engine.document === project.docs[project.side] &&
       (project.side === 'front' || preview.picture === null)
-    // The picture costs a few milliseconds, so autosave refreshes it only now and then.
-    const wanted = freshPreview ? changed || preview.stale : changed && now - preview.at > PREVIEW_EVERY_MS
-    const drawsPreview = canDraw && wanted
-    if (!changed && !drawsPreview) return this.settle(project, 'saved')
-    this.publish({ save: 'saving' })
-    const picture = drawsPreview ? await this.drawPreview() : null
-    // Drawing may have gone on while the picture was made.
-    const revision = this.revision(project)
-    changed = revision !== project.savedRevision
-    const startedAt = performance.now()
+    // It takes a moment and may wait for a fabric, so the drawing itself is already safe.
+    const picture = wanted && canDraw ? await this.drawPreview() : null
+    // A stroke started meanwhile comes first. The picture stays marked as old and is made again.
+    if (picture && !this.engine.isBusy && !(await this.storeProject(project, now, picture))) return
+    this.settle(project, 'saved')
+  }
 
+  /** One transaction with everything that changed. False if it failed. */
+  private async storeProject(project: Project, now: number, picture: string | null): Promise<boolean> {
+    this.publish({ save: 'saving' })
+    const revision = this.revision(project)
+    const startedAt = performance.now()
+    const { preview } = project
     const { id, name, createdAt, size, side, docs } = project
-    if (changed) project.updatedAt = now
+    if (revision !== project.savedRevision) project.updatedAt = now
     const sides = {
       front: saveSide(docs.front, project.stored.sides?.front),
       back: saveSide(docs.back, project.stored.sides?.back),
@@ -716,14 +719,14 @@ export class ProjectSession {
         ? 'This device has no space left for the drawing.'
         : `The drawing could not be saved. ${messageOf(error)}`
       this.settle(project, 'failed', problem)
-      return
+      return false
     }
     project.stored = manifest
     project.backupSaved = true
     project.savedStrokes = new Set([...project.savedStrokes, ...strokes.keys()].filter((s) => strokeIds.has(s)))
     project.savedAssets = assetIds
     project.savedRevision = revision
-    this.settle(project, 'saved')
+    return true
   }
 
   private settle(project: Project, save: SaveStatus, problem: string | null = null): void {
