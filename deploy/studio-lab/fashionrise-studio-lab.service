@@ -1,0 +1,30 @@
+[Unit]
+Description=FashionRise Studio Lab private preview
+After=network.target
+
+[Service]
+# LAB_ALLOWED_USER_ID lives here, outside the repository.
+EnvironmentFile=/etc/fashionrise/studio-lab.env
+Environment=LAB_ROOT=/opt/fashionrise-studio-lab/current/web
+ExecStart=/usr/bin/python3 -I -B /opt/fashionrise-studio-lab/current/gate.py
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/fashionrise -/var/lib/fashionrise
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
