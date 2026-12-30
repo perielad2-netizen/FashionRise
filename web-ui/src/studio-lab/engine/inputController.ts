@@ -1,18 +1,26 @@
+import { BRUSHES } from './brushes'
+import { FingerDynamics } from './fingerDynamics'
 import type { InputSource, StudioEngine } from './studioEngine'
-import type { Point } from './viewport'
+import { twist, type Point } from './viewport'
 
 type Touch = { id: number; at: Point }
 
-/** Constant width for inputs without real pressure. */
-const NEUTRAL_PRESSURE = 0.5
+const DEGREES = 180 / Math.PI
+/** Leaning less than this is how a pen is normally held. */
+const UPRIGHT_TILT = 40
+const FLAT_TILT = 72
+/** Fingers turn a little while zooming, so the page only turns once it is clearly meant. */
+const TURN_THRESHOLD = 12 / DEGREES
 
-/**
- * Only a pen reports usable pressure. Finger "pressure" is either constant or a
- * contact-area guess, and a mouse always reports 0.5.
- */
-export function pressureOf(event: Pick<PointerEvent, 'pointerType' | 'pressure'>): number {
-  if (event.pointerType !== 'pen' || !(event.pressure > 0)) return NEUTRAL_PRESSURE
-  return Math.min(1, event.pressure)
+type Pen = Pick<PointerEvent, 'tiltX' | 'tiltY'> & { altitudeAngle?: number }
+
+/** 0 for a normally held pen, 1 for one lying almost flat. */
+export function tiltOf({ altitudeAngle, tiltX = 0, tiltY = 0 }: Pen): number {
+  const lean =
+    altitudeAngle !== undefined && (altitudeAngle > 0 || (tiltX === 0 && tiltY === 0))
+      ? 90 - altitudeAngle * DEGREES
+      : Math.atan(Math.hypot(Math.tan(tiltX / DEGREES), Math.tan(tiltY / DEGREES))) * DEGREES
+  return Math.min(1, Math.max(0, (lean - UPRIGHT_TILT) / (FLAT_TILT - UPRIGHT_TILT)))
 }
 
 function sourceOf(event: PointerEvent): InputSource {
@@ -21,7 +29,7 @@ function sourceOf(event: PointerEvent): InputSource {
 
 /**
  * Listens on the element around the canvas, because the canvas itself moves during
- * a gesture. One pointer draws and two fingers navigate. A second finger cancels the stroke
+ * a gesture. One pointer draws and two fingers move, zoom and turn the page. A second finger cancels the stroke
  * the first one started. Once a pen has been used, fingers only navigate, so a
  * resting palm cannot draw.
  */
@@ -37,6 +45,8 @@ export class InputController {
   private panning: { id: number; at: Point } | null = null
   /** After navigating, remaining fingers are ignored until all have lifted. */
   private waitForLift = false
+  private readonly dynamics = new FingerDynamics()
+  private twisted = 0
 
   constructor(element: HTMLElement, engine: StudioEngine) {
     this.element = element
@@ -101,6 +111,7 @@ export class InputController {
         this.drawingPointer = null
         this.panning = null
         this.waitForLift = true
+        this.twisted = 0
         this.engine.setNavigating(true, 'touch')
       } else if (this.penSeen) {
         this.startPan(event)
@@ -114,8 +125,14 @@ export class InputController {
 
   private startStroke(event: PointerEvent): void {
     if (this.drawingPointer !== null) return
-    const point = this.engine.cssToDocument(this.local(event))
-    if (this.engine.beginStroke(point, pressureOf(event), event.timeStamp, sourceOf(event))) {
+    const at = this.local(event)
+    const point = this.engine.cssToDocument(at)
+    const response = BRUSHES[this.engine.brush].speedResponse
+    const [pressure, tilt] =
+      event.pointerType === 'pen'
+        ? [event.pressure, tiltOf(event)]
+        : [this.dynamics.start(at, event.timeStamp, response), 0]
+    if (this.engine.beginStroke(point, pressure, event.timeStamp, sourceOf(event), tilt)) {
       this.drawingPointer = event.pointerId
       this.drawingType = event.pointerType
     }
@@ -136,13 +153,18 @@ export class InputController {
       // The browser merges fast input into one event per frame; the merged samples
       // are what keep quick curves round. Unavailable outside secure contexts.
       const merged = event.getCoalescedEvents?.() ?? []
+      const startedAt = performance.now()
+      const response = BRUSHES[this.engine.brush].speedResponse
       for (const sample of merged.length > 0 ? merged : [event]) {
-        this.engine.addSample(
-          this.engine.cssToDocument(this.local(sample)),
-          pressureOf(sample),
-          sample.timeStamp || event.timeStamp,
-        )
+        const at = this.local(sample)
+        const time = sample.timeStamp || event.timeStamp
+        const [pressure, tilt] =
+          event.pointerType === 'pen'
+            ? [sample.pressure, tiltOf(sample)]
+            : [this.dynamics.move(at, time, response), 0]
+        this.engine.addSample(this.engine.cssToDocument(at), pressure, time, tilt)
       }
+      this.engine.countInputTime(performance.now() - startedAt)
       return
     }
 
@@ -160,7 +182,9 @@ export class InputController {
     const at = this.local(event)
     if (index < 2 && this.touches.length >= 2) {
       const [a, b] = [this.touches[0]!.at, this.touches[1]!.at]
-      this.engine.pinch([a, b], index === 0 ? [at, b] : [a, at])
+      const next: [Point, Point] = index === 0 ? [at, b] : [a, at]
+      this.twisted += twist([a, b], next)
+      this.engine.pinch([a, b], next, this.engine.isTurning || Math.abs(this.twisted) > TURN_THRESHOLD)
     }
     this.touches[index]!.at = at
   }

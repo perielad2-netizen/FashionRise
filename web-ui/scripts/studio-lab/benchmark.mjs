@@ -20,7 +20,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-lab-bench-'))
 const report = process.argv[2] || path.join(out, 'results.json')
 const RATE = 240
 const REPEATS = Number(process.env.REPEATS || 3)
-/** Run one scenario by id, or 'renderers' for the renderer comparison alone. */
+/** Run one scenario by id. */
 const ONLY = process.env.ONLY
 
 const config = {
@@ -38,6 +38,7 @@ const SCENARIOS = [
   { id: 'art300', label: '300-stroke artwork', existing: 300, strokes: 4, ms: 700 },
   { id: 'art1000', label: '1,000-stroke artwork', existing: 1000, strokes: 10, ms: 700 },
   { id: 'long', label: 'One 8-second stroke', existing: 0, strokes: 1, ms: 8000 },
+  { id: 'brushes', label: 'Every brush, 1,000-stroke artwork', existing: 1000, strokes: 4, ms: 700 },
   { id: 'pinch', label: 'Pinch zoom, 1,000-stroke artwork', existing: 1000, strokes: 0, ms: 2500 },
 ]
 const ENGINES = [
@@ -45,6 +46,9 @@ const ENGINES = [
   { id: 'current-airbrush', label: 'Current engine, airbrush', query: 'engine=current&brush=airbrush' },
   { id: 'lab', label: 'Studio Lab', query: 'engine=lab' },
 ]
+const BRUSHES = ['pencil', 'fineliner', 'ink', 'marker', 'charcoal', 'airbrush', 'eraser']
+  .map((id) => ({ id: `lab-${id}`, label: `Studio Lab, ${id}`, query: `engine=lab&labBrush=${id}` }))
+  .concat({ id: 'lab-soft-eraser', label: 'Studio Lab, soft eraser', query: 'engine=lab&labBrush=eraser&hardness=0.3' })
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
@@ -179,7 +183,6 @@ const results = {
     repeats: REPEATS,
   },
   engines: [],
-  renderers: [],
 }
 try {
   const probe = await browser.newPage()
@@ -191,7 +194,14 @@ try {
   await probe.close()
   for (const throttle of [1, 4]) {
     for (const scenario of SCENARIOS.filter((s) => !ONLY || s.id === ONLY)) {
-      const engines = ENGINES.filter((e) => e.id !== 'current-airbrush' || scenario.id === 'rapid')
+      const engines =
+        scenario.id === 'brushes'
+          ? BRUSHES
+          : ENGINES.filter(
+              (e) =>
+                (e.id !== 'current-airbrush' || scenario.id === 'rapid') &&
+                (!process.env.LAB_ONLY || e.id === 'lab'),
+            )
       const runsOf = new Map(engines.map((e) => [e, []]))
       // Interleaved, so slow drift of the machine affects every engine alike.
       for (let i = 0; i < REPEATS; i += 1) {
@@ -217,26 +227,6 @@ try {
         console.log(JSON.stringify(row))
       }
     }
-  }
-  for (const [strokes, layers] of [
-    [100, 1],
-    [1000, 1],
-    [1000, 8],
-  ].filter(() => !ONLY || ONLY === 'renderers')) {
-    const page = await browser.newPage()
-    await page.goto('http://127.0.0.1:5199/?engine=lab')
-    await page.waitForFunction(() => window.studioLabBench?.ready)
-    const rows = await page.evaluate(
-      ([s, l]) => window.studioLabBench.compareRenderers(s, l),
-      [strokes, layers],
-    )
-    for (const row of rows) {
-      results.renderers.push({ strokes, layers, ...row })
-      console.log(
-        `${strokes} strokes, ${layers} layers | ${row.name}: p50 ${row.frame.p50.toFixed(1)} p95 ${row.frame.p95.toFixed(1)} first ${row.firstFrameMs.toFixed(0)} finish ${row.finishMs.toFixed(0)} ms | artwork ${row.artworkMb} buffers ${row.buffersMb} undo ${row.undoStepMb} MB`,
-      )
-    }
-    await page.close()
   }
   fs.mkdirSync(path.dirname(path.resolve(report)), { recursive: true })
   fs.writeFileSync(report, `${JSON.stringify(results, null, 2)}\n`)

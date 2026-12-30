@@ -1,6 +1,8 @@
+import { BRUSHES } from './brushes'
 import type { Distribution, PerfSnapshot } from './perfMonitor'
 import { fillWithStress, seededRandom, wanderingPath } from './stressScene'
 import type { StudioEngine } from './studioEngine'
+import type { BrushId } from './types'
 import type { Point, Size } from './viewport'
 
 export type DeviceTestScene = {
@@ -44,6 +46,13 @@ export const DEVICE_TEST_SCENES: DeviceTestScene[] = [
   },
 ]
 
+export type BrushTestResult = { brush: BrushId; draw: PerfSnapshot }
+
+export type DeviceTest = {
+  scenes: (DeviceTestResult | DeviceTestFailure)[]
+  brushes: BrushTestResult[]
+}
+
 export type DeviceTestFailure = { scene: DeviceTestScene; error: string }
 
 export type DeviceTestResult = {
@@ -75,15 +84,15 @@ async function drawScriptedStroke(
   durationMs: number,
   liftAfterMs: number,
 ): Promise<void> {
-  const total = path.length / 3
+  const total = path.length / 4
   const startedAt = performance.now()
   let sent = 0
   while (sent < total) {
     const now = performance.now()
     const due = Math.min(total, Math.floor(((now - startedAt) / durationMs) * total) + 1)
     for (; sent < due; sent += 1) {
-      const point = { x: path[sent * 3]!, y: path[sent * 3 + 1]! }
-      const pressure = path[sent * 3 + 2]!
+      const point = { x: path[sent * 4]!, y: path[sent * 4 + 1]! }
+      const pressure = path[sent * 4 + 2]!
       // Stamp each sample with when a real digitizer would have produced it.
       const sampledAt = startedAt + (sent / total) * durationMs
       if (sent === 0) engine.beginStroke(point, pressure, sampledAt)
@@ -153,7 +162,7 @@ export async function runScene(
     const unit = scene.document.width / 2048
     engine.perf.reset()
     for (let i = 0; i < scene.drawnStrokes; i += 1) {
-      engine.setStyle({ tool: i % 5 === 4 ? 'eraser' : 'pen', size: 14 * unit })
+      engine.setStyle({ brush: i % 5 === 4 ? 'eraser' : 'ink', size: 14 * unit })
       const samples = Math.round((scene.strokeMs / 1000) * SAMPLES_PER_SECOND)
       const path = wanderingPath(random, scene.document, samples, 14 * unit)
       await drawScriptedStroke(engine, path, scene.strokeMs, (i * 5) % 16)
@@ -191,28 +200,66 @@ export async function runScene(
   }
 }
 
-/** Runs every scene on temporary documents, then restores the user's drawing and brush. */
+const BRUSH_PAGE: Size = { width: 2048, height: 2732 }
+const BRUSH_STROKES = 3
+const BRUSH_STROKE_MS = 700
+
+/** Every brush at its normal size, on artwork of 1,000 strokes. */
+export async function runBrushScene(engine: StudioEngine): Promise<BrushTestResult[]> {
+  const doc = engine.createDocument(BRUSH_PAGE)
+  await fillWithStress(doc, 1000, 4)
+  const previous = engine.openDocument(doc)
+  const results: BrushTestResult[] = []
+  try {
+    engine.selectLayer(doc.layers[1]!.id)
+    for (const { id, defaults } of Object.values(BRUSHES)) {
+      const random = seededRandom(41)
+      engine.setStyle({ brush: id, ...defaults, ...(id === 'eraser' ? { hardness: 0.3 } : {}) })
+      await nextFrame(engine)
+      await nextFrame(engine)
+      engine.perf.reset()
+      for (let i = 0; i < BRUSH_STROKES; i += 1) {
+        const samples = Math.round((BRUSH_STROKE_MS / 1000) * SAMPLES_PER_SECOND)
+        const path = wanderingPath(random, BRUSH_PAGE, samples, 14)
+        await drawScriptedStroke(engine, path, BRUSH_STROKE_MS, (i * 5) % 16)
+      }
+      await nextFrame(engine)
+      await nextFrame(engine)
+      results.push({ brush: id, draw: engine.perf.snapshot() })
+    }
+    return results
+  } finally {
+    engine.openDocument(previous).dispose()
+  }
+}
+
+/** Runs everything on temporary documents, then restores the user's brush. */
 export async function runDeviceTest(
   engine: StudioEngine,
   center: Point,
   onProgress: (label: string) => void,
-): Promise<(DeviceTestResult | DeviceTestFailure)[]> {
-  const style = engine.style
-  const results: (DeviceTestResult | DeviceTestFailure)[] = []
+): Promise<DeviceTest> {
+  const { brush, color, settings } = engine.getState()
+  const test: DeviceTest = { scenes: [], brushes: [] }
   try {
     for (const scene of DEVICE_TEST_SCENES) {
       onProgress(scene.label)
       try {
-        results.push(await runScene(engine, scene, center))
+        test.scenes.push(await runScene(engine, scene, center))
       } catch (error) {
         if (engine.isDisposed) throw error
         // Not fitting on this device is a result too; keep the scenes that did.
-        results.push({ scene, error: error instanceof Error ? error.message : 'Failed' })
+        test.scenes.push({ scene, error: error instanceof Error ? error.message : 'Failed' })
       }
     }
+    onProgress('Brushes')
+    test.brushes = await runBrushScene(engine)
+    return test
   } finally {
-    engine.setStyle(style)
+    for (const id of Object.values(BRUSHES).map((b) => b.id)) {
+      engine.setStyle({ brush: id, ...settings[id] })
+    }
+    engine.setStyle({ brush, color })
     engine.perf.reset()
   }
-  return results
 }

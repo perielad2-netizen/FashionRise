@@ -1,25 +1,60 @@
-export type LabTool = 'pen' | 'eraser'
+export type BrushId =
+  | 'pencil'
+  | 'fineliner'
+  | 'ink'
+  | 'marker'
+  | 'charcoal'
+  | 'airbrush'
+  | 'eraser'
 
 export type StrokeStyle = {
-  tool: LabTool
+  brush: BrushId
+  /** #rrggbb */
   color: string
-  /** Nominal diameter in document pixels at pressure 0.5. */
+  /** Nominal diameter in document pixels. */
   size: number
-  /** 0–1. For the eraser this is the erase strength. */
+  /** 0–1. Caps the whole stroke; for the eraser this is the erase strength. */
   opacity: number
+  /** 0–1. Edge sharpness of the airbrush and eraser. */
+  hardness: number
+  /** 0–1. How much each dab lays down before it builds up. */
+  flow: number
+  /** 0–1. Rounds off hand jitter. */
+  smoothing: number
+  /** Length in document pixels of the string the brush is pulled on; 0 is off. */
+  string: number
 }
 
-/** Vector source of truth for one stroke; tiles can always be rebuilt from it. */
+/** Vector source of truth for one stroke; tiles can always be rebuilt from it. Never mutated. */
 export type StrokeRecord = StrokeStyle & {
+  kind: 'stroke'
   id: string
-  /** Raw input samples in document space: x, y, pressure, … */
+  /** Raw input samples in document space: x, y, pressure, tilt, … */
   points: Float32Array
 }
 
+export type BlendMode = 'normal' | 'multiply' | 'screen'
+
+/** A merged layer. Keeping its strokes means merging loses no editable data. */
+export type GroupRecord = {
+  kind: 'group'
+  id: string
+  items: LayerItem[]
+  opacity: number
+  blend: BlendMode
+  /** Shown only where the items before it in the same list have pixels. */
+  clipped: boolean
+}
+
+export type LayerItem = StrokeRecord | GroupRecord
+
 export type Rect = { x: number; y: number; w: number; h: number }
 
-/** Maps document pixels to device pixels: device = doc * scale + t. */
-export type LabView = { scale: number; tx: number; ty: number }
+/** Axis-aligned mapping from document pixels to canvas pixels: canvas = doc * scale + t. */
+export type Placement = { scale: number; tx: number; ty: number }
+
+/** What the user sees: screen = rotate(angle) * doc * scale + t, in device pixels. */
+export type LabView = Placement & { angle: number }
 
 export type CanvasFactory = (width: number, height: number) => HTMLCanvasElement
 
@@ -34,6 +69,24 @@ export function context2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas 2D is unavailable')
   return ctx
+}
+
+export function resetContext(ctx: CanvasRenderingContext2D): void {
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.globalAlpha = 1
+  ctx.globalCompositeOperation = 'source-over'
+}
+
+export function clipTo(ctx: CanvasRenderingContext2D, rect: Rect): void {
+  ctx.beginPath()
+  ctx.rect(rect.x, rect.y, rect.w, rect.h)
+  ctx.clip()
+}
+
+/** Zero size frees the backing store now; iOS Safari caps total canvas memory. */
+export function freeCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0
+  canvas.height = 0
 }
 
 export function unionRect(a: Rect | null, b: Rect | null): Rect | null {
@@ -55,4 +108,13 @@ export function intersectRect(a: Rect, b: Rect): Rect | null {
   const w = Math.min(a.x + a.w, b.x + b.w) - x
   const h = Math.min(a.y + a.h, b.y + b.h) - y
   return w > 0 && h > 0 ? { x, y, w, h } : null
+}
+
+let nextId = 0
+const session = Math.random().toString(36).slice(2, 8)
+
+/** Unique across sessions, because ids are saved with the artwork. */
+export function createId(prefix: string): string {
+  nextId += 1
+  return `${prefix}-${Date.now().toString(36)}-${session}-${nextId.toString(36)}`
 }

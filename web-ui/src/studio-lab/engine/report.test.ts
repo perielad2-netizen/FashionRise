@@ -7,7 +7,7 @@ const device: DeviceInfo = {
   date: '2026-12-30 18:00 UTC',
   userAgent: 'Phone',
   screen: '390x844 @3',
-  refreshHz: 60,
+  idleHz: 60,
   gpu: 'GPU',
   mergedSamples: true,
 }
@@ -15,7 +15,7 @@ const device: DeviceInfo = {
 function recorded(frameMs: number, releases: number[]) {
   const perf = new PerfMonitor()
   for (let i = 0; i < 100; i += 1) perf.frame(i * frameMs, 1, 1, null)
-  for (const ms of releases) perf.strokeRelease(ms)
+  for (const ms of releases) perf.strokeRelease(0, ms, 0)
   perf.strokeInput(120, { min: 0.1, max: 0.9 })
   return perf.snapshot()
 }
@@ -30,9 +30,9 @@ describe('buildReport', () => {
       mouse: none,
       zoom: none,
     })
-    expect(text).toContain('Finger (20 strokes)\n  Drawing: 60 FPS, 0.0% missed - on target')
+    expect(text).toContain('Drawing: 60 FPS on 60 Hz display, 0.0% over 20 ms, 0.0% late - on target')
     expect(text).toContain('Stroke release: median 10, p95 19, max 20 ms')
-    expect(text).toContain('Drawing: 25 FPS, 100.0% missed - BELOW TARGET')
+    expect(text).toContain('Drawing: 25 FPS on display rate unclear, 100.0% over 20 ms')
     expect(text).toContain('Pressure range: 0.10 to 0.90')
     expect(text).toContain('Two-finger zoom: not tested')
     expect(text).not.toContain('Mouse')
@@ -40,5 +40,45 @@ describe('buildReport', () => {
 
   it('says plainly what was not tested', () => {
     expect(buildReport(device, null, null).match(/Not tested yet/g)).toHaveLength(2)
+  })
+})
+
+describe('PerfMonitor', () => {
+  const run = (gaps: number[], busy: number[] = []) => {
+    const perf = new PerfMonitor()
+    let at = 1000
+    perf.frame(at, 0, 0, null)
+    gaps.forEach((gap, i) => {
+      perf.busy(busy[i] ?? 0)
+      perf.frame((at += gap), 0, 0, null)
+    })
+    return perf.snapshot()
+  }
+  const repeat = (gap: number, count: number) => Array.from({ length: count }, () => gap)
+
+  it('finds the real display rate even when most frames are missed', () => {
+    expect(run(repeat(8.33, 50)).displayHz).toBe(120)
+    expect(run(repeat(16.7, 50)).displayHz).toBe(60)
+    expect(run([...repeat(16.7, 40), ...repeat(8.4, 8)]).displayHz).toBe(120)
+  })
+
+  it('counts a frame as late by the display it was drawn on', () => {
+    const fast = run([...repeat(8.33, 90), ...repeat(16.7, 10)])
+    expect(fast.lateFramePercent).toBe(10)
+    expect(fast.missedFramePercent).toBe(0)
+    expect(run(repeat(16.7, 100)).lateFramePercent).toBe(0)
+  })
+
+  it('tells engine pauses from browser pauses', () => {
+    const { pauses } = run([16.7, 300, 16.7, 400], [0, 280, 0, 5])
+    expect(pauses.map((p) => p.cause)).toEqual(['engine', 'browser'])
+  })
+
+  it('gives every run its own id', () => {
+    const perf = new PerfMonitor()
+    const first = perf.snapshot().run.id
+    expect(perf.snapshot().run.id).toBe(first)
+    perf.reset()
+    expect(perf.snapshot().run.id).not.toBe(first)
   })
 })

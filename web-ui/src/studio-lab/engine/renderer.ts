@@ -1,26 +1,31 @@
 import type { ArtworkDocument, LabLayer } from './artworkDocument'
-import type { StrokeBuilder } from './strokeBuilder'
-import { fillPolyline, polylineBounds, tileKey } from './strokeRaster'
+import { BRUSHES } from './brushes'
+import type { BrushPainter } from './brushPainter'
+import { canFlatten, drawTiles, groupLayers, LayerCompositor } from './layerCompositor'
+import { MARK_STRIDE, type StrokeBuilder } from './strokeBuilder'
+import { marksBounds } from './strokeRaster'
 import {
+  clipTo,
   context2d,
   createDomCanvas,
   intersectRect,
+  resetContext,
   unionRect,
   type CanvasFactory,
   type LabView,
+  type Placement,
   type Rect,
   type StrokeStyle,
 } from './types'
+import { rotate, type Size } from './viewport'
 
-const WORKSPACE_COLOR = '#0c1220'
+const WORKSPACE_COLOR = '#171b2b'
 export const PAPER_COLOR = '#ffffff'
-/** Below half size, plain bilinear sampling skips source pixels and thin lines shimmer. */
-const MIPMAP_BELOW_SCALE = 0.5
 
 type LiveStroke = {
   builder: StrokeBuilder
   style: StrokeStyle
-  /** Polyline points already painted into `ink`. */
+  /** Marks already painted into `ink`. */
   painted: number
   /** Where last frame's provisional tail was drawn, so it can be repainted. */
   tailRect: Rect | null
@@ -28,18 +33,25 @@ type LiveStroke = {
 
 /**
  * Screen compositor. While drawing, only the changed rectangle is repainted from
- * three sources: a cached composite of the layers below, the active layer's tiles
- * plus the live stroke, and a cached composite of the layers above. Cost per frame
- * therefore does not depend on how many strokes or layers the document has.
+ * three sources: a cached composite of the layers below, the active layer's group
+ * with the live stroke, and the layers above. Cost per frame therefore does not
+ * depend on how many strokes the document has.
+ *
+ * The canvas itself is never rotated: it covers the turned screen, and the browser
+ * rotates the finished picture. Tiles then always meet on whole pixels.
  */
 export class StudioRenderer {
   readonly canvas: HTMLCanvasElement
-  view: LabView = { scale: 1, tx: 0, ty: 0 }
+  view: LabView = { scale: 1, tx: 0, ty: 0, angle: 0 }
 
   private readonly ctx: CanvasRenderingContext2D
+  private readonly createCanvas: CanvasFactory
+  private readonly painter: BrushPainter
+  private readonly compositor: LayerCompositor
   private readonly below: HTMLCanvasElement
-  private readonly above: HTMLCanvasElement
-  /** The live stroke's settled part at full opacity, in screen space. */
+  /** Created once there is something above the active layer. */
+  private above: HTMLCanvasElement | null = null
+  /** The live stroke's settled part at full opacity, in canvas space. */
   private readonly ink: HTMLCanvasElement
   /** Ink plus its provisional tail, before stroke opacity is applied. */
   private readonly stroke: HTMLCanvasElement
@@ -47,44 +59,54 @@ export class StudioRenderer {
   private doc: ArtworkDocument
   private live: LiveStroke | null = null
   private cachesValid = false
+  private activeGroup: LabLayer[] = []
+  /** Layers above that blend with the page, so they cannot be cached as one picture. */
+  private blendedAbove: LabLayer[] = []
   private hasAbove = false
   private inkDirty: Rect | null = null
-  /** View the canvas was painted with when a gesture began; null when it must be repainted. */
-  private capturedView: LabView | null = null
+  /** How the canvas was painted when a gesture began; null when it must be repainted. */
+  private captured: Placement | null = null
   private showOverview = false
   /** Whether `stroke` still holds a whole-page image from an earlier gesture. */
   private overviewValid = false
+  private screen: Size = { width: 0, height: 0 }
   private pixelRatio = 1
+  private maxPixels = Infinity
+  private placement: Placement = { scale: 1, tx: 0, ty: 0 }
 
   constructor(
     canvas: HTMLCanvasElement,
     doc: ArtworkDocument,
+    painter: BrushPainter,
     createCanvas: CanvasFactory = createDomCanvas,
   ) {
     this.canvas = canvas
     this.doc = doc
+    this.painter = painter
+    this.createCanvas = createCanvas
+    this.compositor = new LayerCompositor(createCanvas)
     this.ctx = context2d(canvas)
     this.below = createCanvas(1, 1)
-    this.above = createCanvas(1, 1)
     this.ink = createCanvas(1, 1)
     this.stroke = createCanvas(1, 1)
     this.active = createCanvas(1, 1)
-    Object.assign(canvas.style, { position: 'relative', transformOrigin: '0 0', willChange: 'transform' })
-    Object.assign(this.stroke.style, {
-      position: 'absolute',
-      inset: '0',
-      width: '100%',
-      height: '100%',
-      transformOrigin: '0 0',
-      pointerEvents: 'none',
-      display: 'none',
-    })
+    for (const layer of [this.stroke, canvas]) {
+      Object.assign(layer.style, {
+        position: 'absolute',
+        left: '0',
+        top: '0',
+        transformOrigin: '0 0',
+        willChange: 'transform',
+      })
+    }
+    Object.assign(this.stroke.style, { pointerEvents: 'none', display: 'none' })
     canvas.before(this.stroke)
   }
 
   dispose(): void {
     this.stroke.remove()
-    this.resize(0, 0)
+    this.resizeBuffers(0, 0)
+    this.compositor.dispose()
   }
 
   setDocument(doc: ArtworkDocument): void {
@@ -93,19 +115,43 @@ export class StudioRenderer {
     this.invalidateLayers()
   }
 
-  resize(width: number, height: number, pixelRatio = 1): void {
+  /** `maxPixels` limits the canvas, which has to be larger than the screen when turned. */
+  resize(width: number, height: number, pixelRatio = 1, maxPixels = Infinity): void {
+    this.screen = { width, height }
     this.pixelRatio = pixelRatio
-    for (const c of [this.canvas, this.below, this.above, this.ink, this.stroke, this.active]) {
-      c.width = width
-      c.height = height
-    }
+    this.maxPixels = maxPixels
+    this.resizeBuffers(0, 0)
+    this.updatePlacement()
     this.invalidateLayers()
+  }
+
+  private resizeBuffers(width: number, height: number): void {
+    for (const canvas of [this.canvas, this.below, this.ink, this.stroke, this.active]) {
+      canvas.width = width
+      canvas.height = height
+    }
+    for (const canvas of [this.canvas, this.stroke]) {
+      canvas.style.width = `${width / this.pixelRatio}px`
+      canvas.style.height = `${height / this.pixelRatio}px`
+    }
+    if (this.above) {
+      this.above.width = 0
+      this.above.height = 0
+      this.above = null
+    }
     this.inkDirty = null
+    this.overviewValid = false
+  }
+
+  byteSize(): number {
+    const buffers = [this.canvas, this.below, this.ink, this.stroke, this.active, this.above]
+    const bytes = buffers.reduce((sum, c) => sum + (c ? c.width * c.height * 4 : 0), 0)
+    return bytes + this.compositor.byteSize()
   }
 
   invalidateLayers(): void {
     this.cachesValid = false
-    this.capturedView = null
+    this.captured = null
     this.overviewValid = false
   }
 
@@ -114,13 +160,53 @@ export class StudioRenderer {
     this.cachesValid = false
   }
 
+  /** The part of the page on screen, in document pixels. */
+  visibleRect(): Rect {
+    const { scale, tx, ty } = this.placement
+    return {
+      x: -tx / scale,
+      y: -ty / scale,
+      w: this.canvas.width / scale,
+      h: this.canvas.height / scale,
+    }
+  }
+
+  /** Canvas pixels per document pixel at rest. */
+  get paintScale(): number {
+    return this.placement.scale
+  }
+
+  /** Fit the canvas around the turned screen and work out where the page lands on it. */
+  private updatePlacement(): void {
+    const { width, height } = this.screen
+    const { angle, scale, tx, ty } = this.view
+    const cos = Math.abs(Math.cos(angle))
+    const sin = Math.abs(Math.sin(angle))
+    // Subtract rounding noise, so right angles do not gain a pixel.
+    const fullWidth = Math.ceil(width * cos + height * sin - 1e-6)
+    const fullHeight = Math.ceil(width * sin + height * cos - 1e-6)
+    const quality = Math.min(1, Math.sqrt(this.maxPixels / Math.max(1, fullWidth * fullHeight)))
+    const w = Math.floor(fullWidth * quality)
+    const h = Math.floor(fullHeight * quality)
+    if (this.canvas.width !== w || this.canvas.height !== h) this.resizeBuffers(w, h)
+    const center = { x: width / 2, y: height / 2 }
+    const held = rotate({ x: center.x - tx, y: center.y - ty }, -angle)
+    this.placement = {
+      scale: scale * quality,
+      tx: w / 2 - held.x * quality,
+      ty: h / 2 - held.y * quality,
+    }
+  }
+
   // --- Full repaint --------------------------------------------------------
 
   /** Repaint everything from tiles. Used for navigation and structural changes. */
   renderAll(): void {
-    this.resetPlacement()
-    this.paintBackdrop(this.ctx)
-    this.drawLayers(this.ctx, this.doc.layers)
+    this.updatePlacement()
+    this.stroke.style.display = 'none'
+    this.place(this.canvas, this.placement)
+    this.paintBackdrop(this.ctx, this.placement)
+    this.drawLayers(this.ctx, this.placement, this.doc.layers)
   }
 
   // --- Navigation ----------------------------------------------------------
@@ -131,8 +217,8 @@ export class StudioRenderer {
    * image sits underneath when part of the page is off screen and could appear.
    */
   beginNavigation(): void {
-    this.capturedView = this.view
-    const paper = this.paperRect()
+    this.captured = this.placement
+    const paper = this.paperRect(this.placement)
     const { width, height } = this.canvas
     this.showOverview =
       paper.x < 0 || paper.y < 0 || paper.x + paper.w > width || paper.y + paper.h > height
@@ -141,44 +227,48 @@ export class StudioRenderer {
   }
 
   endNavigation(): void {
-    this.capturedView = null
+    this.captured = null
   }
 
   /** Softer than a full repaint while zooming in; the caller repaints when it ends. */
   renderNavigation(): void {
-    const from = this.capturedView
-    if (!from) return this.renderAll()
-    const { scale, tx, ty } = this.view
-    const zoom = scale / from.scale
-    this.place(this.canvas, zoom, tx - from.tx * zoom, ty - from.ty * zoom)
+    if (!this.captured) return this.renderAll()
+    this.place(this.canvas, this.captured)
     if (!this.showOverview) return
     this.stroke.style.display = 'block'
-    this.place(this.stroke, scale / this.overviewScale(), tx, ty)
+    this.place(this.stroke, this.overviewPlacement())
   }
 
-  private overviewScale(): number {
-    return Math.min(this.canvas.width / this.doc.width, this.canvas.height / this.doc.height)
+  private overviewPlacement(): Placement {
+    const { width, height } = this.canvas
+    return { scale: Math.min(width / this.doc.width, height / this.doc.height), tx: 0, ty: 0 }
   }
 
   /** Borrows the live-stroke buffer, which is idle while navigating. */
   private paintOverview(): void {
-    const current = this.view
-    this.view = { scale: this.overviewScale(), tx: 0, ty: 0 }
     const ctx = context2d(this.stroke)
-    this.paintBackdrop(ctx)
-    this.drawLayers(ctx, this.doc.layers)
-    this.view = current
+    resetContext(ctx)
+    ctx.clearRect(0, 0, this.stroke.width, this.stroke.height)
+    this.paintPaper(ctx, this.overviewPlacement())
+    this.drawLayers(ctx, this.overviewPlacement(), this.doc.layers)
     this.overviewValid = true
   }
 
-  /** Offsets are in device pixels; CSS wants layout pixels. */
-  private place(canvas: HTMLCanvasElement, zoom: number, x: number, y: number): void {
-    canvas.style.transform = `matrix(${zoom}, 0, 0, ${zoom}, ${x / this.pixelRatio}, ${y / this.pixelRatio})`
-  }
-
-  private resetPlacement(): void {
-    this.canvas.style.transform = ''
-    this.stroke.style.display = 'none'
+  /** Move a canvas painted at `at` to where the current view wants that part of the page. */
+  private place(canvas: HTMLCanvasElement, at: Placement): void {
+    const { scale, angle, tx, ty } = this.view
+    const zoom = scale / at.scale
+    const origin = rotate({ x: at.tx * zoom, y: at.ty * zoom }, angle)
+    // Rounding noise would make the browser resample a picture that already fits exactly.
+    const exact = (value: number) => {
+      const whole = Math.round(value)
+      return Math.abs(value - whole) < 1e-6 ? whole : value
+    }
+    const a = exact(Math.cos(angle) * zoom)
+    const b = exact(Math.sin(angle) * zoom)
+    const e = exact(tx - origin.x) / this.pixelRatio
+    const f = exact(ty - origin.y) / this.pixelRatio
+    canvas.style.transform = `matrix(${a}, ${b}, ${-b}, ${a}, ${e}, ${f})`
   }
 
   get cachesReady(): boolean {
@@ -188,17 +278,24 @@ export class StudioRenderer {
   /** Build the below/above caches so the next stroke starts without a hitch. */
   prepareCaches(): void {
     if (this.cachesValid) return
-    const activeIndex = this.doc.layers.indexOf(this.doc.activeLayer)
+    const groups = groupLayers(this.doc.layers).map(({ base, clips }) => [base, ...clips])
+    const index = groups.findIndex((group) => group.includes(this.doc.activeLayer))
+    this.activeGroup = groups[index]!
     const belowCtx = context2d(this.below)
-    this.paintBackdrop(belowCtx)
-    this.drawLayers(belowCtx, this.doc.layers.slice(0, activeIndex))
-    const upper = this.doc.layers.slice(activeIndex + 1).filter((l) => l.visible && l.tiles.size > 0)
-    this.hasAbove = upper.length > 0
+    this.paintBackdrop(belowCtx, this.placement)
+    this.drawLayers(belowCtx, this.placement, groups.slice(0, index).flat())
+
+    const upper = groups.slice(index + 1).flat()
+    const shown = upper.some((l) => l.visible && l.tiles.size > 0)
+    const cacheable = canFlatten(upper)
+    this.hasAbove = shown && cacheable
+    this.blendedAbove = shown && !cacheable ? upper : []
     if (this.hasAbove) {
+      this.above ??= this.createCanvas(this.canvas.width, this.canvas.height)
       const aboveCtx = context2d(this.above)
       resetContext(aboveCtx)
       aboveCtx.clearRect(0, 0, this.above.width, this.above.height)
-      this.drawLayers(aboveCtx, upper)
+      this.drawLayers(aboveCtx, this.placement, upper)
     }
     this.cachesValid = true
   }
@@ -216,17 +313,16 @@ export class StudioRenderer {
   renderLive(): void {
     const live = this.live
     if (!live) return
-    const { builder, painted } = live
+    const { builder, painted, style } = live
     const tail = builder.tail()
-    const added = this.toScreen(polylineBounds(builder.poly, painted))
-    const tailRect = this.toScreen(polylineBounds(tail))
+    const added = this.toCanvas(marksBounds(style, builder.marks, painted))
+    const tailRect = this.toCanvas(marksBounds(style, tail))
 
-    if (builder.poly.length / 3 > painted) {
+    if (added) {
       const inkCtx = context2d(this.ink)
-      this.applyView(inkCtx)
-      inkCtx.fillStyle = live.style.tool === 'eraser' ? '#000' : live.style.color
-      fillPolyline(inkCtx, builder.poly, painted)
-      live.painted = builder.poly.length / 3
+      resetContext(inkCtx)
+      this.painter.paint(inkCtx, this.placement, style, builder.marks, this.unit, { from: painted })
+      live.painted = builder.marks.length / MARK_STRIDE
       this.inkDirty = unionRect(this.inkDirty, added)
     }
 
@@ -250,16 +346,15 @@ export class StudioRenderer {
   }
 
   /** Repaint a document-space rectangle of the active layer. */
-  renderDocumentRect(rect: Rect, screenExtra: Rect | null = null): void {
+  renderDocumentRect(rect: Rect | null, canvasExtra: Rect | null = null): void {
     this.prepareCaches()
     this.overviewValid = false
-    const area = unionRect(this.toScreen(rect), screenExtra)
+    const area = unionRect(this.toCanvas(rect), canvasExtra)
     if (area) this.composite(area)
   }
 
   private composite(rect: Rect, tail: number[] = []): void {
-    const visiblePaper = intersectRect(this.paperRect(), this.screenRect())
-    const area = visiblePaper && intersectRect(rect, visiblePaper)
+    const area = this.paperArea(this.placement, rect)
     if (!area) return
     const { x, y, w, h } = area
     const ctx = this.ctx
@@ -269,23 +364,17 @@ export class StudioRenderer {
     ctx.drawImage(this.below, x, y, w, h, x, y, w, h)
 
     const live = this.live
-    if (!live) {
-      ctx.save()
-      clipTo(ctx, area)
-      this.drawLayer(ctx, layer, area)
-      ctx.restore()
-    } else if (layer.visible) {
+    if (live && layer.visible) {
+      const { style } = live
       const strokeCtx = context2d(this.stroke)
       resetContext(strokeCtx)
       strokeCtx.save()
       clipTo(strokeCtx, area)
       strokeCtx.clearRect(x, y, w, h)
       strokeCtx.drawImage(this.ink, x, y, w, h, x, y, w, h)
-      if (tail.length > 0) {
-        this.applyView(strokeCtx)
-        strokeCtx.fillStyle = live.style.tool === 'eraser' ? '#000' : live.style.color
-        fillPolyline(strokeCtx, tail)
-      }
+      const offset = live.builder.marks.length / MARK_STRIDE
+      this.painter.paint(strokeCtx, this.placement, style, tail, this.unit, { offset })
+      this.painter.finish(strokeCtx, this.placement, style, this.unit, area)
       strokeCtx.restore()
 
       const activeCtx = context2d(this.active)
@@ -293,29 +382,80 @@ export class StudioRenderer {
       activeCtx.save()
       clipTo(activeCtx, area)
       activeCtx.clearRect(x, y, w, h)
-      this.drawTiles(activeCtx, layer, area)
-      activeCtx.globalCompositeOperation =
-        live.style.tool === 'eraser' ? 'destination-out' : 'source-over'
-      activeCtx.globalAlpha = live.style.opacity
+      drawTiles(activeCtx, this.doc, this.placement, layer, area)
+      activeCtx.globalCompositeOperation = BRUSHES[style.brush].operation
+      activeCtx.globalAlpha = style.opacity
       activeCtx.drawImage(this.stroke, x, y, w, h, x, y, w, h)
       activeCtx.restore()
-
-      ctx.globalAlpha = layer.opacity
-      ctx.drawImage(this.active, x, y, w, h, x, y, w, h)
-      ctx.globalAlpha = 1
     }
+    this.compositor.draw(
+      ctx,
+      this.doc,
+      this.placement,
+      this.activeGroup,
+      area,
+      live ? { layer, canvas: this.active } : undefined,
+    )
+    if (this.hasAbove) ctx.drawImage(this.above!, x, y, w, h, x, y, w, h)
+    if (this.blendedAbove.length > 0) {
+      this.compositor.draw(ctx, this.doc, this.placement, this.blendedAbove, area)
+    }
+  }
 
-    if (this.hasAbove) ctx.drawImage(this.above, x, y, w, h, x, y, w, h)
+  // --- Export --------------------------------------------------------------
+
+  /** Draw the page at full size, block by block, so blending needs only small buffers. */
+  flatten(
+    target: CanvasRenderingContext2D,
+    options: { paper: boolean; reference: boolean },
+  ): void {
+    const { doc } = this
+    const size = doc.tileSize * 2
+    const block = this.createCanvas(size, size)
+    const ctx = context2d(block)
+    const compositor = new LayerCompositor(this.createCanvas)
+    try {
+      for (let y = 0; y < doc.height; y += size) {
+        for (let x = 0; x < doc.width; x += size) {
+          const at = { scale: 1, tx: -x, ty: -y }
+          const area = { x: 0, y: 0, w: Math.min(size, doc.width - x), h: Math.min(size, doc.height - y) }
+          resetContext(ctx)
+          ctx.clearRect(0, 0, size, size)
+          if (options.paper) {
+            ctx.fillStyle = PAPER_COLOR
+            ctx.fillRect(0, 0, size, size)
+          }
+          if (options.reference) this.drawReference(ctx, at)
+          compositor.draw(ctx, doc, at, doc.layers, area)
+          target.drawImage(block, 0, 0, area.w, area.h, x, y, area.w, area.h)
+        }
+      }
+    } finally {
+      compositor.dispose()
+      block.width = 0
+      block.height = 0
+    }
+  }
+
+  /** The whole page, reference included, for previews. */
+  drawPage(ctx: CanvasRenderingContext2D, scale: number): void {
+    const { width, height } = ctx.canvas
+    const at = { scale, tx: 0, ty: 0 }
+    ctx.fillStyle = PAPER_COLOR
+    ctx.fillRect(0, 0, width, height)
+    this.drawReference(ctx, at)
+    const compositor = new LayerCompositor(this.createCanvas)
+    compositor.draw(ctx, this.doc, at, this.doc.layers, { x: 0, y: 0, w: width, h: height })
+    compositor.dispose()
   }
 
   // --- Drawing helpers -----------------------------------------------------
 
-  private screenRect(): Rect {
-    return { x: 0, y: 0, w: this.canvas.width, h: this.canvas.height }
+  private get unit(): number {
+    return this.doc.width / 2048
   }
 
-  private paperRect(view = this.view): Rect {
-    const { scale, tx, ty } = view
+  private paperRect({ scale, tx, ty }: Placement): Rect {
     const x = Math.round(tx)
     const y = Math.round(ty)
     return {
@@ -326,13 +466,16 @@ export class StudioRenderer {
     }
   }
 
-  private applyView(ctx: CanvasRenderingContext2D): void {
-    ctx.setTransform(this.view.scale, 0, 0, this.view.scale, this.view.tx, this.view.ty)
+  /** The visible part of the page, optionally limited to `rect`. */
+  private paperArea(at: Placement, rect?: Rect): Rect | null {
+    const canvas = { x: 0, y: 0, w: this.canvas.width, h: this.canvas.height }
+    const visible = intersectRect(this.paperRect(at), canvas)
+    return visible && rect ? intersectRect(rect, visible) : visible
   }
 
-  private toScreen(rect: Rect | null): Rect | null {
+  private toCanvas(rect: Rect | null): Rect | null {
     if (!rect) return null
-    const { scale, tx, ty } = this.view
+    const { scale, tx, ty } = this.placement
     const margin = 2
     const x = Math.floor(rect.x * scale + tx) - margin
     const y = Math.floor(rect.y * scale + ty) - margin
@@ -344,59 +487,39 @@ export class StudioRenderer {
     }
   }
 
-  private paintBackdrop(ctx: CanvasRenderingContext2D): void {
+  private paintBackdrop(ctx: CanvasRenderingContext2D, at: Placement): void {
     resetContext(ctx)
     ctx.fillStyle = WORKSPACE_COLOR
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height)
-    const paper = this.paperRect()
-    ctx.fillStyle = PAPER_COLOR
-    ctx.fillRect(paper.x, paper.y, paper.w, paper.h)
+    this.paintPaper(ctx, at)
   }
 
-  /** Edge tiles can extend past the document, so full repaints clip to the paper. */
-  private drawLayers(ctx: CanvasRenderingContext2D, layers: LabLayer[]): void {
-    const area = intersectRect(this.paperRect(), this.screenRect())
+  private paintPaper(ctx: CanvasRenderingContext2D, at: Placement): void {
+    const area = this.paperArea(at)
     if (!area) return
+    ctx.fillStyle = PAPER_COLOR
+    ctx.fillRect(area.x, area.y, area.w, area.h)
     ctx.save()
     clipTo(ctx, area)
-    for (const layer of layers) this.drawLayer(ctx, layer, area)
+    this.drawReference(ctx, at)
     ctx.restore()
   }
 
-  private drawLayer(ctx: CanvasRenderingContext2D, layer: LabLayer, area: Rect): void {
-    if (!layer.visible) return
-    ctx.globalAlpha = layer.opacity
-    this.drawTiles(ctx, layer, area)
+  private drawReference(ctx: CanvasRenderingContext2D, { scale, tx, ty }: Placement): void {
+    const { reference } = this.doc
+    if (!reference?.visible) return
+    const { image, rect, opacity } = reference
+    ctx.globalAlpha = opacity
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(image, rect.x * scale + tx, rect.y * scale + ty, rect.w * scale, rect.h * scale)
     ctx.globalAlpha = 1
   }
 
-  /**
-   * Tile edges are rounded to whole device pixels. Neighbours then share an exact
-   * edge, which avoids hairline seams at fractional zoom levels.
-   */
-  private drawTiles(ctx: CanvasRenderingContext2D, layer: LabLayer, area: Rect): void {
-    if (layer.tiles.size === 0) return
-    const { scale, tx, ty } = this.view
-    const size = this.doc.tileSize
-    const range = this.doc.tileRangeIn({
-      x: (area.x - tx) / scale - 1,
-      y: (area.y - ty) / scale - 1,
-      w: area.w / scale + 2,
-      h: area.h / scale + 2,
-    })
-    ctx.imageSmoothingEnabled = true
-    ctx.imageSmoothingQuality = scale < MIPMAP_BELOW_SCALE ? 'medium' : 'low'
-    for (let row = range.r0; row <= range.r1; row += 1) {
-      const y0 = Math.round(row * size * scale + ty)
-      const y1 = Math.round((row + 1) * size * scale + ty)
-      for (let col = range.c0; col <= range.c1; col += 1) {
-        const tile = layer.tiles.get(tileKey(col, row))
-        if (!tile) continue
-        const x0 = Math.round(col * size * scale + tx)
-        const x1 = Math.round((col + 1) * size * scale + tx)
-        ctx.drawImage(tile, x0, y0, x1 - x0, y1 - y0)
-      }
-    }
+  /** Edge tiles can extend past the page, so everything is limited to the paper. */
+  private drawLayers(ctx: CanvasRenderingContext2D, at: Placement, layers: LabLayer[]): void {
+    const area = this.paperArea(at)
+    if (area) this.compositor.draw(ctx, this.doc, at, layers, area)
   }
 
   private clearInk(): void {
@@ -407,16 +530,4 @@ export class StudioRenderer {
     ctx.clearRect(x, y, w, h)
     this.inkDirty = null
   }
-}
-
-function resetContext(ctx: CanvasRenderingContext2D): void {
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.globalAlpha = 1
-  ctx.globalCompositeOperation = 'source-over'
-}
-
-function clipTo(ctx: CanvasRenderingContext2D, rect: Rect): void {
-  ctx.beginPath()
-  ctx.rect(rect.x, rect.y, rect.w, rect.h)
-  ctx.clip()
 }

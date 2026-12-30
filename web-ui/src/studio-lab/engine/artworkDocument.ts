@@ -1,39 +1,62 @@
-import { polylineForRecord } from './strokeBuilder'
-import { bucketSegments, polylineBounds, tileCol, tileRow, traceSegment } from './strokeRaster'
+import { BrushPainter } from './brushPainter'
+import { marksForRecord } from './strokeBuilder'
+import { marksBounds, tileCol, tileRow, type Marks } from './strokeRaster'
+import { countStrokes, runToEnd, runFor, TilePainter, tilesIn, type TileMap } from './tilePainter'
 import {
-  context2d,
   createDomCanvas,
+  createId,
+  freeCanvas,
+  type BlendMode,
   type CanvasFactory,
+  type LayerItem,
   type Rect,
   type StrokeRecord,
   type StrokeStyle,
 } from './types'
 
+export type { TileMap } from './tilePainter'
+
 export const DEFAULT_TILE_SIZE = 256
 export const MAX_LAYERS = 24
-/** Bigger documents need a tiled exporter and stroke limits that Phase 0 does not have. */
 export const MAX_DOCUMENT_EDGE = 8192
-const DEFAULT_HISTORY_BYTES = 96 * 1024 * 1024
+const DEFAULT_HISTORY_BYTES = 64 * 1024 * 1024
 /**
  * Past this, phones start failing canvas allocations, sometimes without an error.
  * The real ceiling differs per device and has to be confirmed on hardware.
  */
 const DEFAULT_LAYER_BYTES = 384 * 1024 * 1024
+/** Above this, layers that are not being drawn on keep half-size tiles where that is not visible. */
+export const COMFORTABLE_LAYER_BYTES = 120 * 1024 * 1024
 const MAX_HISTORY_STEPS = 200
-const MAX_POOLED_TILES = 48
+/** A slider drag is one undo step. */
+const DRAG_PAUSE_MS = 900
 
-/** Published tiles are never painted again; edits replace them with a painted copy. */
-export type TileMap = Map<number, HTMLCanvasElement>
-
-export type LabLayer = {
-  readonly id: string
+export type LayerProperties = {
   name: string
   visible: boolean
+  locked: boolean
   opacity: number
-  strokes: StrokeRecord[]
+  blend: BlendMode
+  /** Shown only where the nearest unclipped layer below has pixels. */
+  clipped: boolean
+}
+
+export type LabLayer = LayerProperties & {
+  readonly id: string
+  items: LayerItem[]
   tiles: TileMap
-  /** Pixels were dropped to save memory; rebuild from strokes before showing. */
+  /** Pixels were dropped to save memory; rebuild from items before showing. */
   stale: boolean
+}
+
+/** A picture behind the artwork. It never becomes part of a layer. */
+export type Reference = {
+  source: { kind: 'croquis'; id: string } | { kind: 'import'; assetId: string; name: string }
+  image: CanvasImageSource
+  /** Where it lies on the page. */
+  rect: Rect
+  opacity: number
+  visible: boolean
 }
 
 type TileSnapshot = Map<number, HTMLCanvasElement | undefined>
@@ -48,22 +71,31 @@ type StrokeEntry = {
   after: TileSnapshot | null
 }
 
+type ClearEntry = {
+  kind: 'clear'
+  layer: LabLayer
+  items: LayerItem[]
+  tiles: TileMap | null
+}
+
+type PropertyEntry = {
+  kind: 'properties'
+  layer: LabLayer
+  before: Partial<LayerProperties>
+  after: Partial<LayerProperties>
+  at: number
+}
+
 type LayersEntry = {
   kind: 'layers'
+  layer: null
   before: LabLayer[]
   after: LabLayer[]
   activeBefore: string
   activeAfter: string
 }
 
-type ClearEntry = {
-  kind: 'clear'
-  layer: LabLayer
-  strokes: StrokeRecord[]
-  tiles: TileMap | null
-}
-
-type HistoryEntry = StrokeEntry | LayersEntry | ClearEntry
+type HistoryEntry = StrokeEntry | ClearEntry | PropertyEntry | LayersEntry
 
 export type DocumentOptions = {
   width: number
@@ -72,17 +104,24 @@ export type DocumentOptions = {
   historyBytes?: number
   layerBytes?: number
   createCanvas?: CanvasFactory
+  /** Shared by documents of one session, so brush textures are built once. */
+  painter?: BrushPainter
 }
 
 /** What the renderer must repaint after a document change. */
 export type DocumentChange = { rect: Rect | null; structural: boolean }
 
-let nextId = 0
-function createId(prefix: string): string {
-  nextId += 1
-  return `${prefix}-${nextId}`
+export type LayerData = LayerProperties & { id: string; items: LayerItem[] }
+
+const NEW_LAYER: Omit<LayerProperties, 'name'> = {
+  visible: true,
+  locked: false,
+  opacity: 1,
+  blend: 'normal',
+  clipped: false,
 }
 
+/** One drawing: a stack of layers with their history. */
 export class ArtworkDocument {
   readonly width: number
   readonly height: number
@@ -91,13 +130,16 @@ export class ArtworkDocument {
   readonly rows: number
   layers: LabLayer[]
   activeLayerId: string
+  reference: Reference | null = null
+  /** Grows with every change that would have to be saved. */
+  revision = 0
 
-  private readonly createCanvas: CanvasFactory
   private readonly historyBytes: number
   private readonly layerBytes: number
+  private readonly tiles: TilePainter
+  private readonly ownPainter: BrushPainter | null
   private done: HistoryEntry[] = []
   private undone: HistoryEntry[] = []
-  private pool: HTMLCanvasElement[] = []
 
   constructor(options: DocumentOptions) {
     const { width, height } = options
@@ -115,16 +157,22 @@ export class ArtworkDocument {
     this.tileSize = options.tileSize ?? DEFAULT_TILE_SIZE
     this.cols = Math.ceil(width / this.tileSize)
     this.rows = Math.ceil(height / this.tileSize)
-    this.createCanvas = options.createCanvas ?? createDomCanvas
     this.historyBytes = options.historyBytes ?? DEFAULT_HISTORY_BYTES
     this.layerBytes = options.layerBytes ?? DEFAULT_LAYER_BYTES
-    const first = this.newLayer('Layer 1')
+    const createCanvas = options.createCanvas ?? createDomCanvas
+    this.ownPainter = options.painter ? null : new BrushPainter(createCanvas)
+    this.tiles = new TilePainter(this, options.painter ?? this.ownPainter!, createCanvas)
+    const first = newLayer('Layer 1')
     this.layers = [first]
     this.activeLayerId = first.id
   }
 
   get activeLayer(): LabLayer {
     return this.layers.find((l) => l.id === this.activeLayerId) ?? this.layers[0]!
+  }
+
+  layer(id: string): LabLayer | undefined {
+    return this.layers.find((l) => l.id === id)
   }
 
   get canUndo(): boolean {
@@ -135,128 +183,231 @@ export class ArtworkDocument {
     return this.undone.length > 0
   }
 
+  get canUndoLayer(): boolean {
+    return this.done.some((e) => e.layer === this.activeLayer)
+  }
+
+  get canRedoLayer(): boolean {
+    return this.undone.some((e) => e.layer === this.activeLayer)
+  }
+
   get strokeCount(): number {
-    return this.layers.reduce((sum, l) => sum + l.strokes.length, 0)
+    return this.layers.reduce((sum, l) => sum + countStrokes(l.items), 0)
   }
 
   // --- Strokes -------------------------------------------------------------
 
-  commitStroke(style: StrokeStyle, samples: number[], poly: number[]): DocumentChange {
+  commitStroke(style: StrokeStyle, samples: number[], marks: Marks): DocumentChange {
     const layer = this.activeLayer
+    const { brush, color, size, opacity, hardness, flow, smoothing, string } = style
     const record: StrokeRecord = {
-      id: createId('stroke'),
-      tool: style.tool,
-      color: style.color,
-      size: style.size,
-      opacity: style.opacity,
+      kind: 'stroke',
+      id: createId('s'),
+      ...{ brush, color, size, opacity, hardness, flow, smoothing, string },
       points: Float32Array.from(samples),
     }
-    const { before, after, keys } = this.paintStroke(layer, record, poly)
+    // Same precision as a rebuild from the record, so both give identical pixels.
+    const { before, after, keys } = this.paintStroke(layer, record, Float32Array.from(marks))
     if (keys.length === 0) return { rect: null, structural: false }
-    layer.strokes.push(record)
+    layer.items.push(record)
     this.record({ kind: 'stroke', layer, record, keys, before, after })
-    return { rect: polylineBounds(poly), structural: false }
+    return { rect: marksBounds(style, marks), structural: false }
   }
 
   /** Bulk-load strokes with no undo steps. Only valid before any edit is recorded. */
   loadStrokes(layer: LabLayer, records: StrokeRecord[]): void {
     if (this.canUndo || this.canRedo) throw new Error('loadStrokes requires an empty history')
     for (const record of records) {
-      const { before } = this.paintStroke(layer, record, polylineForRecord(record))
-      for (const old of before.values()) if (old) this.recycle(old)
-      layer.strokes.push(record)
+      const { before } = this.paintStroke(layer, record, marksForRecord(record))
+      for (const old of before.values()) if (old) this.tiles.recycle(old)
+      layer.items.push(record)
     }
+    this.revision += 1
   }
 
   /** All or nothing: if memory runs out, the layer keeps exactly what it had. */
   private paintStroke(
     layer: LabLayer,
     record: StrokeRecord,
-    poly: number[],
+    marks: Marks,
   ): { before: TileSnapshot; after: TileSnapshot; keys: number[] } {
+    const buckets = this.tiles.buckets(record, marks)
+    this.sharpen(layer, [...buckets.keys()])
     const before: TileSnapshot = new Map()
     const after: TileSnapshot = new Map()
-    let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tileByteSize)
+    let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tiles.tileBytes)
     try {
-      for (const [key, segments] of bucketSegments(poly, this.tileSize, this.cols, this.rows)) {
+      for (const [key, indexes] of buckets) {
         const old = layer.tiles.get(key)
-        if (!old && record.tool === 'eraser') continue
+        if (!old && record.brush === 'eraser') continue
         if (!old && (available -= 1) < 0) {
           throw new Error('This artwork has reached the memory limit. Delete a layer to continue.')
         }
-        const tile = this.acquireTile(old)
+        const tile = this.tiles.acquire(old)
         after.set(key, tile)
         before.set(key, old)
-        this.paintSegments(context2d(tile), key, record, poly, segments)
+        this.tiles.paintStroke(tile, key, record, marks, indexes)
       }
     } catch (error) {
-      for (const tile of after.values()) if (tile) this.recycle(tile)
+      for (const tile of after.values()) if (tile) this.tiles.recycle(tile)
       throw error
     }
     restoreTiles(layer, after)
     return { before, after, keys: [...after.keys()] }
   }
 
-  private paintSegments(
-    ctx: CanvasRenderingContext2D,
-    key: number,
-    record: StrokeRecord,
-    poly: number[],
-    segments: number[],
-  ): void {
-    ctx.setTransform(1, 0, 0, 1, -tileCol(key) * this.tileSize, -tileRow(key) * this.tileSize)
-    ctx.globalCompositeOperation = record.tool === 'eraser' ? 'destination-out' : 'source-over'
-    ctx.globalAlpha = record.opacity
-    ctx.fillStyle = record.tool === 'eraser' ? '#000' : record.color
-    ctx.beginPath()
-    for (const index of segments) traceSegment(ctx, poly, index)
-    ctx.fill()
+  // --- Rebuilding and detail -----------------------------------------------
+
+  private rebuildLayer(layer: LabLayer): void {
+    layer.tiles = runToEnd(this.tiles.rebuild(layer.items))
+    layer.stale = false
   }
 
-  /** Re-rasterize tiles from vectors. `keys` omitted means the whole layer. */
-  private rebuildTiles(layer: LabLayer, keys?: number[]): void {
-    const only = keys ? new Set(keys) : undefined
-    const fresh: TileMap = new Map()
-    for (const record of layer.strokes) {
-      const poly = polylineForRecord(record)
-      const buckets = bucketSegments(poly, this.tileSize, this.cols, this.rows, only)
-      for (const [key, segments] of buckets) {
-        let tile = fresh.get(key)
-        if (!tile) {
-          if (record.tool === 'eraser') continue
-          tile = this.acquireTile(undefined)
-          fresh.set(key, tile)
-        }
-        this.paintSegments(context2d(tile), key, record, poly, segments)
+  private rebuildTiles(layer: LabLayer, keys: number[]): void {
+    const only = new Set(keys)
+    const fresh = runToEnd(this.tiles.rebuild(layer.items, only))
+    restoreTiles(layer, new Map(keys.map((key) => [key, fresh.get(key)])))
+  }
+
+  private isReduced(tile: HTMLCanvasElement | undefined): boolean {
+    return tile !== undefined && tile.width < this.tileSize
+  }
+
+  /** Give the listed tiles full detail now, because they are about to be painted on. */
+  private sharpen(layer: LabLayer, keys: Iterable<number> = layer.tiles.keys()): void {
+    if (layer.stale) this.rebuildLayer(layer)
+    const reduced = [...keys].filter((key) => this.isReduced(layer.tiles.get(key)))
+    if (reduced.length === 0) return
+    const old = reduced.map((key) => layer.tiles.get(key)!)
+    this.rebuildTiles(layer, reduced)
+    this.releaseTiles(old)
+  }
+
+  /** Full detail everywhere, for export. */
+  sharpenAll(): void {
+    for (const layer of this.layers) if (layer.visible) this.sharpen(layer)
+  }
+
+  /**
+   * Save memory on layers that are not being drawn on. Tiles inside `sharp` keep
+   * full detail because their loss would show. Returns whether anything changed.
+   */
+  reduceDetail(sharp: Rect | null, limit: number, maxTiles: number): boolean {
+    let bytes = this.layerByteSize()
+    const keep = new Set(sharp ? tilesIn(this, sharp) : [])
+    let count = 0
+    for (const layer of this.layers) {
+      if (layer === this.activeLayer) continue
+      for (const [key, tile] of layer.tiles) {
+        if (bytes <= limit || count >= maxTiles) return count > 0
+        if (this.isReduced(tile) || (layer.visible && keep.has(key))) continue
+        // Shared with the active layer, which keeps the full tile anyway.
+        if (this.activeLayer.tiles.get(key) === tile) continue
+        layer.tiles.set(key, this.tiles.halved(tile))
+        this.releaseTiles([tile])
+        bytes = this.layerByteSize()
+        count += 1
       }
     }
-    if (only) restoreTiles(layer, new Map([...only].map((key) => [key, fresh.get(key)])))
-    else {
-      layer.tiles = fresh
+    return count > 0
+  }
+
+  /** Tiles that need full detail back: everything being drawn on, and what is seen close up. */
+  private missingDetail(sharp: Rect | null): { layer: LabLayer; keys: number[] } | null {
+    const seen = sharp ? tilesIn(this, sharp) : []
+    for (const layer of [this.activeLayer, ...this.layers]) {
+      if (layer.stale) continue
+      const wanted = layer === this.activeLayer ? layer.tiles.keys() : layer.visible ? seen : []
+      const keys = [...wanted].filter((key) => this.isReduced(layer.tiles.get(key)))
+      if (keys.length > 0) return { layer, keys }
+    }
+    return null
+  }
+
+  /** Restores missing detail a little at a time. The final value says whether tiles changed. */
+  *restoreDetail(sharp: Rect | null): Generator<void, boolean> {
+    const missing = this.missingDetail(sharp)
+    if (!missing) return false
+    const { layer, keys } = missing
+    const { items } = layer
+    const count = items.length
+    const fresh = yield* this.tiles.rebuild(items, new Set(keys))
+    if (layer.items !== items || items.length !== count) {
+      // The layer was edited meanwhile, so these pixels are out of date.
+      for (const tile of fresh.values()) this.tiles.recycle(tile)
+      return false
+    }
+    for (const [key, tile] of fresh) {
+      const old = layer.tiles.get(key)
+      if (this.isReduced(old)) {
+        layer.tiles.set(key, tile)
+        this.releaseTiles([old!])
+      } else this.tiles.recycle(tile)
+    }
+    return true
+  }
+
+  /** Free every pixel; `restorePixels` brings them back from vectors. */
+  dropPixels(): void {
+    this.dropHistoryPixels()
+    const old = this.layers.flatMap((l) => [...l.tiles.values()])
+    for (const layer of this.layers) {
+      layer.tiles = new Map()
+      layer.stale = true
+    }
+    this.releaseTiles(old)
+    this.tiles.dispose()
+  }
+
+  /** Rebuild dropped layers in slices, so the page stays responsive. */
+  async restorePixels(sliceMs = 24): Promise<void> {
+    for (const layer of this.layers) {
+      if (!layer.stale) continue
+      const steps = this.tiles.rebuild(layer.items)
+      let result = runFor(steps, sliceMs)
+      while (!result) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        result = runFor(steps, sliceMs)
+      }
+      layer.tiles = result.value
       layer.stale = false
+      if (layer !== this.activeLayer) this.reduceDetail(null, COMFORTABLE_LAYER_BYTES, Infinity)
     }
   }
 
   // --- Layers --------------------------------------------------------------
 
-  private newLayer(name: string): LabLayer {
-    return {
-      id: createId('layer'),
-      name,
-      visible: true,
-      opacity: 1,
-      strokes: [],
-      tiles: new Map(),
-      stale: false,
-    }
+  addLayer(name = this.nextLayerName()): LabLayer | null {
+    if (this.layers.length >= MAX_LAYERS) return null
+    const layer = newLayer(name)
+    this.insertAbove(this.activeLayer, layer)
+    return layer
   }
 
-  addLayer(name = `Layer ${this.layers.length + 1}`): LabLayer | null {
-    if (this.layers.length >= MAX_LAYERS) return null
-    const layer = this.newLayer(name)
-    const at = this.layers.indexOf(this.activeLayer) + 1
+  /** The copy shares strokes and pixels with the original until either is edited. */
+  duplicateLayer(id: string): LabLayer | null {
+    const source = this.layer(id)
+    if (!source || this.layers.length >= MAX_LAYERS) return null
+    const copy: LabLayer = {
+      ...source,
+      id: createId('layer'),
+      name: `${source.name} copy`,
+      locked: false,
+      items: [...source.items],
+      tiles: new Map(source.tiles),
+    }
+    this.insertAbove(source, copy)
+    return copy
+  }
+
+  private insertAbove(below: LabLayer, layer: LabLayer): void {
+    const at = this.layers.indexOf(below) + 1
     this.applyLayers([...this.layers.slice(0, at), layer, ...this.layers.slice(at)], layer.id)
-    return layer
+  }
+
+  private nextLayerName(): string {
+    const used = this.layers.map((l) => Number(/^Layer (\d+)$/.exec(l.name)?.[1] ?? 0))
+    return `Layer ${Math.max(0, ...used) + 1}`
   }
 
   deleteLayer(id: string): boolean {
@@ -281,18 +432,112 @@ export class ArtworkDocument {
     return true
   }
 
+  /** Why the layer cannot be merged down, or null if it can. */
+  mergeProblem(id: string): string | null {
+    const index = this.layers.findIndex((l) => l.id === id)
+    const upper = this.layers[index]
+    const lower = this.layers[index - 1]
+    if (!upper || !lower) return 'There is no layer below to merge into.'
+    if (!upper.visible || !lower.visible) return 'Show both layers before merging them.'
+    if (upper.locked || lower.locked) return 'Unlock both layers before merging them.'
+    if (lower.clipped && !upper.clipped) return 'The layer below is clipped. Release it before merging.'
+    return null
+  }
+
+  /** The upper layer becomes a group inside the lower one, so every stroke stays editable. */
+  mergeDown(id: string): boolean {
+    if (this.mergeProblem(id)) return false
+    const index = this.layers.findIndex((l) => l.id === id)
+    const upper = this.layers[index]!
+    const lower = this.layers[index - 1]!
+    this.sharpen(upper)
+    this.sharpen(lower)
+    const group = {
+      kind: 'group' as const,
+      id: createId('g'),
+      items: [...upper.items],
+      opacity: upper.opacity,
+      blend: upper.blend,
+      // Two layers clipped to the same base simply stack on each other.
+      clipped: upper.clipped && !lower.clipped,
+    }
+    const merged: LabLayer = { ...lower, id: createId('layer'), items: [], tiles: new Map() }
+    if (lower.opacity === 1) {
+      merged.items = [...lower.items]
+      for (const [key, tile] of lower.tiles) merged.tiles.set(key, this.tiles.acquire(tile))
+    } else {
+      const base = {
+        kind: 'group' as const,
+        id: createId('g'),
+        items: [...lower.items],
+        opacity: lower.opacity,
+        blend: 'normal' as const,
+        clipped: false,
+      }
+      merged.items = [base]
+      merged.opacity = 1
+      for (const [key, tile] of lower.tiles) {
+        const target = this.tiles.acquire()
+        this.tiles.composeGroup(target, tile, base)
+        merged.tiles.set(key, target)
+      }
+    }
+    if (group.items.length > 0) merged.items.push(group)
+    for (const [key, tile] of upper.tiles) {
+      let target = merged.tiles.get(key)
+      if (!target && !group.clipped) merged.tiles.set(key, (target = this.tiles.acquire()))
+      if (target) this.tiles.composeGroup(target, tile, group)
+    }
+    const next = [...this.layers]
+    next.splice(index - 1, 2, merged)
+    const active = [upper.id, lower.id].includes(this.activeLayerId) ? merged.id : this.activeLayerId
+    this.applyLayers(next, active)
+    return true
+  }
+
   clearLayer(id: string): boolean {
-    const layer = this.layers.find((l) => l.id === id)
-    if (!layer || layer.strokes.length === 0) return false
-    this.record({ kind: 'clear', layer, strokes: layer.strokes, tiles: layer.tiles })
-    layer.strokes = []
+    const layer = this.layer(id)
+    if (!layer || layer.items.length === 0) return false
+    this.record({ kind: 'clear', layer, items: layer.items, tiles: layer.stale ? null : layer.tiles })
+    layer.items = []
     layer.tiles = new Map()
+    layer.stale = false
+    return true
+  }
+
+  /** Showing, hiding and locking are viewing aids, so they add no undo step. */
+  updateLayer(id: string, patch: Partial<LayerProperties>): boolean {
+    const layer = this.layer(id)
+    if (!layer) return false
+    const keys = (Object.keys(patch) as (keyof LayerProperties)[]).filter((k) => patch[k] !== layer[k])
+    if (keys.length === 0) return false
+    const before = Object.fromEntries(keys.map((k) => [k, layer[k]])) as Partial<LayerProperties>
+    const after = Object.fromEntries(keys.map((k) => [k, patch[k]])) as Partial<LayerProperties>
+    Object.assign(layer, after)
+    this.revision += 1
+    if (keys.every((k) => k === 'visible' || k === 'locked')) return true
+
+    const at = performance.now()
+    const last = this.done.at(-1)
+    if (
+      last?.kind === 'properties' &&
+      last.layer === layer &&
+      keys.join() === 'opacity' &&
+      Object.keys(last.after).join() === 'opacity' &&
+      at - last.at < DRAG_PAUSE_MS
+    ) {
+      last.after = after
+      last.at = at
+      return true
+    }
+    this.record({ kind: 'properties', layer, before, after, at })
     return true
   }
 
   private applyLayers(next: LabLayer[], activeAfter: string): void {
     this.record({
       kind: 'layers',
+      layer: null,
       before: this.layers,
       after: next,
       activeBefore: this.activeLayerId,
@@ -300,93 +545,130 @@ export class ArtworkDocument {
     })
     this.layers = next
     this.activeLayerId = activeAfter
+    this.enforceHistoryBudget()
   }
 
   // --- History -------------------------------------------------------------
 
   undo(): DocumentChange | null {
-    const entry = this.done.pop()
-    if (!entry) return null
-    this.undone.push(entry)
-    return this.releasingReplaced(entry, () => this.revert(entry))
-  }
-
-  private revert(entry: HistoryEntry): DocumentChange {
-    if (entry.kind === 'layers') {
-      this.layers = entry.before
-      this.activeLayerId = entry.activeBefore
-      this.restoreStaleLayers()
-      return { rect: null, structural: true }
-    }
-    if (entry.kind === 'clear') {
-      entry.layer.strokes = entry.strokes
-      if (entry.tiles) entry.layer.tiles = entry.tiles
-      else this.rebuildTiles(entry.layer)
-      return { rect: null, structural: true }
-    }
-    entry.layer.strokes.pop()
-    if (entry.before) restoreTiles(entry.layer, entry.before)
-    else this.rebuildTiles(entry.layer, entry.keys)
-    return this.changeForKeys(entry)
+    return this.step(this.done, this.undone, this.done.length - 1, (e) => this.revert(e))
   }
 
   redo(): DocumentChange | null {
-    const entry = this.undone.pop()
-    if (!entry) return null
-    this.done.push(entry)
-    return this.releasingReplaced(entry, () => this.reapply(entry))
+    return this.step(this.undone, this.done, this.undone.length - 1, (e) => this.reapply(e))
   }
 
-  /** Rebuilt tiles belong to no history step, so whatever replaces them must free them. */
-  private releasingReplaced(entry: HistoryEntry, step: () => DocumentChange): DocumentChange {
-    const previous = entry.kind === 'layers' ? [] : [...entry.layer.tiles.values()]
-    const change = step()
+  /**
+   * Undo the last change made to the active layer, leaving newer work on other
+   * layers alone. Changes to one layer never depend on another layer's.
+   */
+  undoLayer(): DocumentChange | null {
+    const layer = this.activeLayer
+    const index = this.done.map((e) => e.layer).lastIndexOf(layer)
+    return this.step(this.done, this.undone, index, (e) => this.revert(e))
+  }
+
+  redoLayer(): DocumentChange | null {
+    const layer = this.activeLayer
+    const index = this.undone.map((e) => e.layer).lastIndexOf(layer)
+    return this.step(this.undone, this.done, index, (e) => this.reapply(e))
+  }
+
+  private step(
+    from: HistoryEntry[],
+    to: HistoryEntry[],
+    index: number,
+    apply: (entry: HistoryEntry) => DocumentChange,
+  ): DocumentChange | null {
+    const entry = from[index]
+    if (!entry) return null
+    from.splice(index, 1)
+    to.push(entry)
+    // Rebuilt tiles belong to no history step, so whatever replaces them must free them.
+    const previous = entry.layer ? [...entry.layer.tiles.values()] : []
+    const change = apply(entry)
     this.releaseTiles(previous)
+    this.revision += 1
     return change
   }
 
+  private revert(entry: HistoryEntry): DocumentChange {
+    switch (entry.kind) {
+      case 'layers':
+        this.layers = entry.before
+        this.activeLayerId = entry.activeBefore
+        this.restoreStaleLayers()
+        return { rect: null, structural: true }
+      case 'properties':
+        Object.assign(entry.layer, entry.before)
+        return { rect: null, structural: true }
+      case 'clear':
+        entry.layer.items = entry.items
+        if (entry.tiles) entry.layer.tiles = entry.tiles
+        else this.rebuildLayer(entry.layer)
+        return { rect: null, structural: true }
+      case 'stroke':
+        // A new list, so work started on the old one notices the change.
+        entry.layer.items = entry.layer.items.slice(0, -1)
+        if (entry.before) restoreTiles(entry.layer, entry.before)
+        else this.rebuildTiles(entry.layer, entry.keys)
+        return this.changeForKeys(entry)
+    }
+  }
+
   private reapply(entry: HistoryEntry): DocumentChange {
-    if (entry.kind === 'layers') {
-      this.layers = entry.after
-      this.activeLayerId = entry.activeAfter
-      this.restoreStaleLayers()
-      return { rect: null, structural: true }
+    switch (entry.kind) {
+      case 'layers':
+        this.layers = entry.after
+        this.activeLayerId = entry.activeAfter
+        this.restoreStaleLayers()
+        return { rect: null, structural: true }
+      case 'properties':
+        Object.assign(entry.layer, entry.after)
+        return { rect: null, structural: true }
+      case 'clear':
+        entry.layer.items = []
+        entry.layer.tiles = new Map()
+        return { rect: null, structural: true }
+      case 'stroke':
+        if (entry.after) restoreTiles(entry.layer, entry.after)
+        else this.paintStroke(entry.layer, entry.record, marksForRecord(entry.record))
+        entry.layer.items = [...entry.layer.items, entry.record]
+        return this.changeForKeys(entry)
     }
-    if (entry.kind === 'clear') {
-      entry.layer.strokes = []
-      entry.layer.tiles = new Map()
-      return { rect: null, structural: true }
-    }
-    entry.layer.strokes.push(entry.record)
-    if (entry.after) restoreTiles(entry.layer, entry.after)
-    else this.paintStroke(entry.layer, entry.record, polylineForRecord(entry.record))
-    return this.changeForKeys(entry)
   }
 
   /** The changed layer may not be the active one, whose neighbours are cached. */
   private changeForKeys(entry: StrokeEntry): DocumentChange {
     if (entry.layer !== this.activeLayer) return { rect: null, structural: true }
-    let rect: Rect | null = null
-    for (const key of entry.keys) {
-      const x = tileCol(key) * this.tileSize
-      const y = tileRow(key) * this.tileSize
-      const right = Math.max(rect ? rect.x + rect.w : 0, x + this.tileSize)
-      const bottom = Math.max(rect ? rect.y + rect.h : 0, y + this.tileSize)
-      const left = Math.min(rect?.x ?? x, x)
-      const top = Math.min(rect?.y ?? y, y)
-      rect = { x: left, y: top, w: right - left, h: bottom - top }
+    const cols = entry.keys.map(tileCol)
+    const rows = entry.keys.map(tileRow)
+    const x = Math.min(...cols) * this.tileSize
+    const y = Math.min(...rows) * this.tileSize
+    return {
+      rect: {
+        x,
+        y,
+        w: (Math.max(...cols) + 1) * this.tileSize - x,
+        h: (Math.max(...rows) + 1) * this.tileSize - y,
+      },
+      structural: false,
     }
-    return { rect, structural: false }
   }
 
   private restoreStaleLayers(): void {
-    for (const layer of this.layers) if (layer.stale) this.rebuildTiles(layer)
+    for (const layer of this.layers) if (layer.stale) this.rebuildLayer(layer)
   }
 
+  /** A change to one layer keeps the redo steps of the others. */
   private record(entry: HistoryEntry): void {
-    const dropped = this.undone
-    this.undone = []
+    const kept = entry.layer
+      ? this.undone.filter((e) => e.layer && e.layer !== entry.layer && this.layers.includes(e.layer))
+      : []
+    const dropped = this.undone.filter((e) => !kept.includes(e))
+    this.undone = kept
     this.done.push(entry)
+    this.revision += 1
     if (this.done.length > MAX_HISTORY_STEPS) dropped.push(this.done.shift()!)
     this.releaseTiles(dropped.flatMap(heldTiles))
     this.enforceHistoryBudget()
@@ -400,22 +682,26 @@ export class ArtworkDocument {
     const live = this.liveTiles()
     const entries = [...this.done, ...this.undone]
     const holders = new Map<HTMLCanvasElement, number>()
+    let bytes = 0
     const hold = (tile: HTMLCanvasElement) => {
-      if (!live.has(tile)) holders.set(tile, (holders.get(tile) ?? 0) + 1)
+      if (live.has(tile)) return
+      const count = holders.get(tile) ?? 0
+      if (count === 0) bytes += byteSize(tile)
+      holders.set(tile, count + 1)
     }
     for (const entry of entries) ownTiles(entry).forEach(hold)
     for (const layer of this.detachedLayers(entries)) [...layer.tiles.values()].forEach(hold)
 
     const dropped: HTMLCanvasElement[] = []
     for (const entry of entries) {
-      if (holders.size * this.tileByteSize <= limit) break
+      if (bytes <= limit) break
       const tiles = ownTiles(entry)
       if (entry.kind === 'stroke') {
         entry.before = null
         entry.after = null
       } else if (entry.kind === 'clear') {
         entry.tiles = null
-      } else {
+      } else if (entry.kind === 'layers') {
         for (const layer of this.detachedLayers([entry])) {
           tiles.push(...layer.tiles.values())
           layer.tiles = new Map()
@@ -425,7 +711,7 @@ export class ArtworkDocument {
       for (const tile of tiles) {
         const left = (holders.get(tile) ?? 0) - 1
         if (left > 0) holders.set(tile, left)
-        else holders.delete(tile)
+        else if (holders.delete(tile)) bytes -= byteSize(tile)
       }
       dropped.push(...tiles)
     }
@@ -440,10 +726,8 @@ export class ArtworkDocument {
   private detachedLayers(entries: HistoryEntry[]): Set<LabLayer> {
     const detached = new Set<LabLayer>()
     for (const entry of entries) {
-      if (entry.kind !== 'layers') continue
-      for (const layer of [...entry.before, ...entry.after]) {
-        if (!this.layers.includes(layer)) detached.add(layer)
-      }
+      const mentioned = entry.kind === 'layers' ? [...entry.before, ...entry.after] : [entry.layer]
+      for (const layer of mentioned) if (!this.layers.includes(layer)) detached.add(layer)
     }
     return detached
   }
@@ -452,49 +736,23 @@ export class ArtworkDocument {
     return new Set(this.layers.flatMap((l) => [...l.tiles.values()]))
   }
 
-  private get tileByteSize(): number {
-    return this.tileSize * this.tileSize * 4
-  }
-
   /** Memory held only for undo and redo, not shared with what is on the page. */
   historyByteSize(): number {
     const live = this.liveTiles()
     const held = new Set([...this.done, ...this.undone].flatMap(heldTiles))
-    let count = 0
-    for (const tile of held) if (!live.has(tile)) count += 1
-    return count * this.tileByteSize
+    let bytes = 0
+    for (const tile of held) if (!live.has(tile)) bytes += byteSize(tile)
+    return bytes
   }
 
   pooledByteSize(): number {
-    return this.pool.length * this.tileByteSize
+    return this.tiles.pooledBytes
   }
 
   layerByteSize(): number {
-    const tiles = this.layers.reduce((sum, l) => sum + l.tiles.size, 0)
-    return tiles * this.tileByteSize
-  }
-
-  // --- Tile memory ---------------------------------------------------------
-
-  private acquireTile(source: HTMLCanvasElement | undefined): HTMLCanvasElement {
-    const tile = this.pool.pop() ?? this.createCanvas(this.tileSize, this.tileSize)
-    const ctx = context2d(tile)
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.globalAlpha = 1
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.clearRect(0, 0, this.tileSize, this.tileSize)
-    if (source) ctx.drawImage(source, 0, 0)
-    return tile
-  }
-
-  private recycle(tile: HTMLCanvasElement): void {
-    if (this.pool.length < MAX_POOLED_TILES) {
-      this.pool.push(tile)
-      return
-    }
-    // Zero size frees the backing store now; iOS Safari caps total canvas memory.
-    tile.width = 0
-    tile.height = 0
+    let bytes = 0
+    for (const tile of this.liveTiles()) bytes += byteSize(tile)
+    return bytes
   }
 
   /** Recycle tiles that neither a layer nor any remaining history step still uses. */
@@ -504,60 +762,72 @@ export class ArtworkDocument {
     for (const entry of [...this.done, ...this.undone]) {
       for (const tile of heldTiles(entry)) inUse.add(tile)
     }
-    for (const tile of new Set(candidates)) if (!inUse.has(tile)) this.recycle(tile)
+    for (const tile of new Set(candidates)) if (!inUse.has(tile)) this.tiles.recycle(tile)
   }
 
   dispose(): void {
     const all = [
       ...this.layers.flatMap((l) => [...l.tiles.values()]),
       ...[...this.done, ...this.undone].flatMap(heldTiles),
-      ...this.pool,
     ]
-    for (const tile of new Set(all)) {
-      tile.width = 0
-      tile.height = 0
-    }
-    this.pool = []
+    for (const tile of new Set(all)) freeCanvas(tile)
+    this.tiles.dispose()
+    this.ownPainter?.textures.dispose()
     this.done = []
     this.undone = []
     for (const layer of this.layers) layer.tiles = new Map()
   }
 
-  // --- Output --------------------------------------------------------------
+  // --- Loading -------------------------------------------------------------
 
-  /** Draw every visible layer at document resolution. */
-  flatten(target: CanvasRenderingContext2D, background: string | null): void {
-    if (background) {
-      target.fillStyle = background
-      target.fillRect(0, 0, this.width, this.height)
-    }
-    for (const layer of this.layers) {
-      if (!layer.visible) continue
-      target.globalAlpha = layer.opacity
-      for (const [key, tile] of layer.tiles) {
-        target.drawImage(tile, tileCol(key) * this.tileSize, tileRow(key) * this.tileSize)
-      }
-    }
-    target.globalAlpha = 1
-  }
-
-  tileRangeIn(rect: Rect): { c0: number; c1: number; r0: number; r1: number } {
-    return {
-      c0: Math.max(0, Math.floor(rect.x / this.tileSize)),
-      c1: Math.min(this.cols - 1, Math.floor((rect.x + rect.w) / this.tileSize)),
-      r0: Math.max(0, Math.floor(rect.y / this.tileSize)),
-      r1: Math.min(this.rows - 1, Math.floor((rect.y + rect.h) / this.tileSize)),
-    }
+  /** Replace the layers with saved ones. Call `restorePixels` before showing them. */
+  loadLayers(layers: LayerData[], activeLayerId: string): void {
+    if (this.canUndo || this.canRedo) throw new Error('loadLayers requires an empty history')
+    if (layers.length === 0) throw new Error('A drawing needs at least one layer')
+    this.layers = layers.map((l) => ({ ...l, items: [...l.items], tiles: new Map(), stale: true }))
+    this.activeLayerId = this.layer(activeLayerId)?.id ?? this.layers.at(-1)!.id
   }
 
   /** Add an empty layer with no undo step. Only valid before any edit is recorded. */
   loadLayer(name: string): LabLayer {
     if (this.canUndo || this.canRedo) throw new Error('loadLayer requires an empty history')
-    const layer = this.newLayer(name)
+    const layer = newLayer(name)
     this.layers = [...this.layers, layer]
     this.activeLayerId = layer.id
     return layer
   }
+
+  /** The reference is separate from the artwork and has no undo steps. */
+  setReference(reference: Reference | null): void {
+    this.reference = reference
+    this.revision += 1
+  }
+
+  /** For tests and thumbnails: one layer at any scale, without its opacity. */
+  drawLayer(ctx: CanvasRenderingContext2D, layer: LabLayer, scale: number): void {
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'medium'
+    const size = this.tileSize * scale
+    for (const [key, tile] of layer.tiles) {
+      const x = Math.round(tileCol(key) * size)
+      const y = Math.round(tileRow(key) * size)
+      ctx.drawImage(
+        tile,
+        x,
+        y,
+        Math.round((tileCol(key) + 1) * size) - x,
+        Math.round((tileRow(key) + 1) * size) - y,
+      )
+    }
+  }
+}
+
+function newLayer(name: string): LabLayer {
+  return { id: createId('layer'), name, ...NEW_LAYER, items: [], tiles: new Map(), stale: false }
+}
+
+function byteSize(tile: HTMLCanvasElement): number {
+  return tile.width * tile.height * 4
 }
 
 function restoreTiles(layer: LabLayer, snapshot: TileSnapshot): void {
@@ -569,8 +839,8 @@ function restoreTiles(layer: LabLayer, snapshot: TileSnapshot): void {
 
 /** Tiles referenced by the step itself, not through a layer it mentions. */
 function ownTiles(entry: HistoryEntry): HTMLCanvasElement[] {
-  if (entry.kind === 'layers') return []
   if (entry.kind === 'clear') return [...(entry.tiles?.values() ?? [])]
+  if (entry.kind !== 'stroke') return []
   return [...(entry.before?.values() ?? []), ...(entry.after?.values() ?? [])].filter(
     (t): t is HTMLCanvasElement => t !== undefined,
   )

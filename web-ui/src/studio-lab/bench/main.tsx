@@ -10,17 +10,17 @@ import { DEFAULT_BRUSH_ENGINE, type BrushKind } from '@/lib/professionalBrushes'
 import type { FillOp } from '@/lib/fills'
 import type { Stroke } from '@/lib/strokes'
 import { fitPage, type ViewportState } from '@/lib/viewportTransform'
+import type { ArtworkDocument } from '../engine/artworkDocument'
 import { InputController } from '../engine/inputController'
 import { createStressStrokes } from '../engine/stressScene'
 import { StudioEngine } from '../engine/studioEngine'
-import { compareRenderers } from './renderers'
+import type { BrushId } from '../engine/types'
 
 type BenchApi = {
   ready: boolean
   /** Input samples stored for the most recent stroke. */
   lastStrokeSamples: () => number
   strokeCount: () => number
-  compareRenderers: typeof compareRenderers
 }
 
 declare global {
@@ -37,16 +37,16 @@ const brush = (params.get('brush') ?? 'tapered') as BrushKind
 const NO_FILLS: FillOp[] = []
 const BRUSH_ENGINE = { ...DEFAULT_BRUSH_ENGINE, brushKind: brush }
 
-function publish(api: Omit<BenchApi, 'compareRenderers'>): void {
-  window.studioLabBench = { ...api, compareRenderers }
+function publish(api: BenchApi): void {
+  window.studioLabBench = api
 }
 
 function CurrentEngine() {
   const [strokes, setStrokes] = useState<Stroke[]>(() =>
     createStressStrokes(existing, { width: 768, height: 1024 }).map((s) => ({
       id: s.id,
-      tool: s.tool === 'pen' ? 'draw' : 'erase',
-      points: [...s.points],
+      tool: s.brush === 'eraser' ? 'erase' : 'draw',
+      points: [...s.points].filter((_, i) => i % 4 !== 3),
       color: s.color,
       size: s.size,
       opacity: s.opacity,
@@ -84,12 +84,19 @@ function CurrentEngine() {
   )
 }
 
+function lastPoints(doc: ArtworkDocument): number {
+  const last = doc.activeLayer.items.at(-1)
+  return last?.kind === 'stroke' ? last.points.length : 0
+}
+
 function LabEngine() {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = ref.current!
     const engine = new StudioEngine(canvas)
-    engine.setStyle({ size: 10.67 })
+    const labBrush = (params.get('labBrush') ?? 'ink') as BrushId
+    engine.setStyle({ brush: labBrush, ...(labBrush === 'ink' ? { size: 10.67 } : {}) })
+    if (params.has('hardness')) engine.setStyle({ hardness: Number(params.get('hardness')) })
     engine.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio)
     const doc = engine.createDocument({ width: 2048, height: 2732 })
     doc.loadStrokes(doc.activeLayer, createStressStrokes(existing, doc))
@@ -97,7 +104,7 @@ function LabEngine() {
     const input = new InputController(canvas.parentElement!, engine)
     publish({
       ready: true,
-      lastStrokeSamples: () => (doc.activeLayer.strokes.at(-1)?.points.length ?? 0) / 3,
+      lastStrokeSamples: () => lastPoints(doc) / 4,
       strokeCount: () => doc.strokeCount,
     })
     return () => {

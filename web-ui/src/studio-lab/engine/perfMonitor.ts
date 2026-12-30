@@ -1,5 +1,10 @@
-/** One 60 Hz frame plus scheduling jitter; anything longer visibly missed a frame. */
-const MISSED_FRAME_MS = 20
+import { longTaskMs, wasHidden } from './interruptions'
+
+/** One 60 Hz frame plus scheduling jitter. Kept so results compare with earlier phases. */
+const SLOW_FRAME_MS = 20
+/** Gaps this long are noticeable, so they are listed with their cause. */
+const PAUSE_MS = 80
+const DISPLAY_RATES = [240, 165, 144, 120, 90, 72, 60, 50, 48, 30]
 
 export type Distribution = {
   count: number
@@ -10,12 +15,30 @@ export type Distribution = {
   max: number
 }
 
+/**
+ * - engine: the engine's own scripts filled most of the pause
+ * - page: another script on this page did
+ * - browser: no script ran, so it was graphics work, the browser or the phone itself
+ * - hidden: the page was in the background
+ */
+export type PauseCause = 'engine' | 'page' | 'browser' | 'hidden'
+
+export type Pause = { ms: number; cause: PauseCause; during: 'drawing' | 'release' }
+
 export type PerfSnapshot = {
+  /** Identifies one uninterrupted measurement, so results cannot be mixed up. */
+  run: { id: string; startedAt: string | null; activeSeconds: number }
+  /** Refresh rate the display really used during this run; 0 when too short to tell. */
+  displayHz: number
   /** Time between consecutive animation frames while drawing or navigating. */
   frameInterval: Distribution
   fps: number
-  /** Share of active frames longer than one 60 Hz frame. */
+  /** Share of active frames longer than 20 ms. */
   missedFramePercent: number
+  /** Share of active frames that came later than the display could have shown them. */
+  lateFramePercent: number
+  /** Pauses while active, with their cause. Pauses in the background are not in the frame rate. */
+  pauses: Pause[]
   /** Main-thread JavaScript spent inside the engine's frame callback. */
   renderCpu: Distribution
   /** Oldest pointer sample in the frame to the end of its draw calls. Excludes display latency. */
@@ -49,20 +72,53 @@ export function distribution(values: number[]): Distribution {
   }
 }
 
+/**
+ * Animation frames start on display refreshes, so gaps are whole multiples of the
+ * refresh interval. The shortest gap that keeps coming back is that interval, even
+ * when the engine misses most frames.
+ */
+export function estimateDisplayHz(intervals: number[]): number {
+  const needed = Math.max(4, intervals.length * 0.05)
+  for (const hz of DISPLAY_RATES) {
+    const expected = 1000 / hz
+    const matching = intervals.filter((v) => Math.abs(v - expected) < expected * 0.07)
+    if (matching.length >= needed) return hz
+  }
+  return 0
+}
+
 const LIMIT = 6000
 
-function push(list: number[], value: number): void {
+function push<T>(list: T[], value: T): void {
   if (list.length >= LIMIT) list.shift()
   list.push(value)
 }
 
+type Delay = { from: number; to: number; engineMs: number }
+
+function causeOf(delay: Delay): PauseCause {
+  const half = (delay.to - delay.from) / 2
+  if (wasHidden(delay)) return 'hidden'
+  if (delay.engineMs >= half) return 'engine'
+  return longTaskMs(delay) - delay.engineMs >= half ? 'page' : 'browser'
+}
+
+const ms = ({ from, to }: Delay) => to - from
+
+function createRunId(): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  return Array.from({ length: 5 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')
+}
+
 export class PerfMonitor {
-  private intervals: number[] = []
+  private runId = createRunId()
+  private startedAt: string | null = null
+  private intervals: Delay[] = []
   private render: number[] = []
   private latency: number[] = []
   private commits: number[] = []
-  private strokeReleases: number[] = []
-  private navigationReleases: number[] = []
+  private strokeReleases: Delay[] = []
+  private navigationReleases: Delay[] = []
   private sampleRates: number[] = []
   private pressure: { min: number; max: number } | null = null
   private history: number[] = []
@@ -70,12 +126,16 @@ export class PerfMonitor {
   private samples = 0
   private sampledFrames = 0
   private lastFrameAt: number | null = null
+  /** Engine script time since the last frame started. */
+  private busyMs = 0
 
   frame(frameAt: number, renderMs: number, samples: number, oldestSampleAt: number | null): void {
+    this.startedAt ??= new Date().toISOString()
     if (this.lastFrameAt !== null) {
-      push(this.intervals, frameAt - this.lastFrameAt)
+      push(this.intervals, { from: this.lastFrameAt, to: frameAt, engineMs: this.busyMs })
     }
     this.lastFrameAt = frameAt
+    this.busyMs = renderMs
     push(this.render, renderMs)
     if (samples > 0) {
       this.samples += samples
@@ -86,13 +146,19 @@ export class PerfMonitor {
     }
   }
 
-  /** The next frame starts a new run, so its gap is not counted. */
-  breakRun(): void {
-    this.lastFrameAt = null
+  /** Engine script outside the frame callback, such as handling input. */
+  busy(spentMs: number): void {
+    this.busyMs += spentMs
   }
 
-  commit(ms: number): void {
-    push(this.commits, ms)
+  /** The next frame starts a new run of frames, so its gap is not counted. */
+  breakRun(): void {
+    this.lastFrameAt = null
+    this.busyMs = 0
+  }
+
+  commit(spentMs: number): void {
+    push(this.commits, spentMs)
   }
 
   strokeInput(samplesPerSecond: number, pressure: { min: number; max: number }): void {
@@ -103,23 +169,25 @@ export class PerfMonitor {
     }
   }
 
-  strokeRelease(ms: number): void {
-    push(this.strokeReleases, ms)
+  strokeRelease(from: number, to: number, engineMs: number): void {
+    push(this.strokeReleases, { from, to, engineMs })
   }
 
-  navigationRelease(ms: number): void {
-    push(this.navigationReleases, ms)
+  navigationRelease(from: number, to: number, engineMs: number): void {
+    push(this.navigationReleases, { from, to, engineMs })
   }
 
-  historyStep(ms: number): void {
-    push(this.history, ms)
+  historyStep(spentMs: number): void {
+    push(this.history, spentMs)
   }
 
-  cache(ms: number): void {
-    push(this.caches, ms)
+  cache(spentMs: number): void {
+    push(this.caches, spentMs)
   }
 
   reset(): void {
+    this.runId = createRunId()
+    this.startedAt = null
     this.intervals = []
     this.render = []
     this.latency = []
@@ -133,20 +201,40 @@ export class PerfMonitor {
     this.samples = 0
     this.sampledFrames = 0
     this.lastFrameAt = null
+    this.busyMs = 0
   }
 
   snapshot(): PerfSnapshot {
-    const frameInterval = distribution(this.intervals)
-    const missed = this.intervals.filter((v) => v > MISSED_FRAME_MS).length
+    const visible = (delays: Delay[]) => delays.filter((d) => !wasHidden(d)).map(ms)
+    const intervals = visible(this.intervals)
+    const frameInterval = distribution(intervals)
+    const displayHz = estimateDisplayHz(intervals)
+    const share = (limit: number) =>
+      intervals.length > 0 ? (100 * intervals.filter((v) => v > limit).length) / intervals.length : 0
+    const pausesIn = (delays: Delay[], during: Pause['during']): Pause[] =>
+      delays
+        .filter((d) => ms(d) > PAUSE_MS)
+        .map((d) => ({ ms: ms(d), cause: causeOf(d), during }))
     return {
+      run: {
+        id: this.runId,
+        startedAt: this.startedAt,
+        activeSeconds: intervals.reduce((sum, v) => sum + v, 0) / 1000,
+      },
+      displayHz,
       frameInterval,
       fps: frameInterval.mean > 0 ? 1000 / frameInterval.mean : 0,
-      missedFramePercent: frameInterval.count > 0 ? (100 * missed) / frameInterval.count : 0,
+      missedFramePercent: share(SLOW_FRAME_MS),
+      lateFramePercent: share(1500 / (displayHz || 60)),
+      pauses: [
+        ...pausesIn(this.intervals, 'drawing'),
+        ...pausesIn([...this.strokeReleases, ...this.navigationReleases], 'release'),
+      ],
       renderCpu: distribution(this.render),
       inputToDraw: distribution(this.latency),
       commit: distribution(this.commits),
-      strokeRelease: distribution(this.strokeReleases),
-      navigationRelease: distribution(this.navigationReleases),
+      strokeRelease: distribution(visible(this.strokeReleases)),
+      navigationRelease: distribution(visible(this.navigationReleases)),
       history: distribution(this.history),
       caches: distribution(this.caches),
       samplesPerFrame: this.sampledFrames > 0 ? this.samples / this.sampledFrames : 0,

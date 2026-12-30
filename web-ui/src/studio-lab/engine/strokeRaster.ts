@@ -1,6 +1,9 @@
-import type { Rect } from './types'
+import { BRUSHES, usesDabs } from './brushes'
+import { MARK_STRIDE } from './strokeBuilder'
+import type { Rect, StrokeStyle } from './types'
 
 type PathTarget = Pick<CanvasRenderingContext2D, 'moveTo' | 'arc' | 'closePath'>
+export type Marks = ArrayLike<number>
 
 const TAU = Math.PI * 2
 
@@ -14,7 +17,7 @@ function traceCircle(ctx: PathTarget, x: number, y: number, r: number): void {
  * Convex hull of two circles. Every capsule winds the same way, so filling many
  * of them as one nonzero path yields their union with no overlap darkening.
  */
-function traceCapsule(
+export function traceCapsule(
   ctx: PathTarget,
   x0: number,
   y0: number,
@@ -39,37 +42,23 @@ function traceCapsule(
   ctx.closePath()
 }
 
-/** Trace the capsule that ends at polyline point `index` (index 0 is the start dot). */
-export function traceSegment(ctx: PathTarget, poly: number[], index: number): void {
-  const i = index * 3
-  if (index === 0) {
-    traceCircle(ctx, poly[0]!, poly[1]!, poly[2]!)
-    return
-  }
-  traceCapsule(ctx, poly[i - 3]!, poly[i - 2]!, poly[i - 1]!, poly[i]!, poly[i + 1]!, poly[i + 2]!)
+/** How far a mark can paint from its centre, with a 1px antialias margin. */
+function reachOf(style: StrokeStyle, radius: number): number {
+  return radius * (usesDabs(style) ? BRUSHES[style.brush].reach : 1) + 1
 }
 
-/** Fill polyline points `from`… as one path using the context's current style. */
-export function fillPolyline(ctx: CanvasRenderingContext2D, poly: number[], from = 0): void {
-  const count = poly.length / 3
-  if (from >= count) return
-  ctx.beginPath()
-  for (let i = from; i < count; i += 1) traceSegment(ctx, poly, i)
-  ctx.fill()
-}
-
-/** Bounds of the segments ending at points `from`…, including a 1px antialias margin. */
-export function polylineBounds(poly: number[], from = 0): Rect | null {
-  const count = poly.length / 3
+/** Bounds of marks `from`…; for a line that includes the mark they connect to. */
+export function marksBounds(style: StrokeStyle, marks: Marks, from = 0): Rect | null {
+  const count = marks.length / MARK_STRIDE
   if (from >= count) return null
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
-  for (let i = Math.max(0, from - 1); i < count; i += 1) {
-    const x = poly[i * 3]!
-    const y = poly[i * 3 + 1]!
-    const r = poly[i * 3 + 2]! + 1
+  for (let i = usesDabs(style) ? from : Math.max(0, from - 1); i < count; i += 1) {
+    const x = marks[i * MARK_STRIDE]!
+    const y = marks[i * MARK_STRIDE + 1]!
+    const r = reachOf(style, marks[i * MARK_STRIDE + 2]!)
     minX = Math.min(minX, x - r)
     minY = Math.min(minY, y - r)
     maxX = Math.max(maxX, x + r)
@@ -93,26 +82,28 @@ export function tileRow(key: number): number {
 }
 
 /**
- * Group segment indexes by the tiles they touch, so each tile rasterizes only
- * its own part of a long stroke. Tiles outside the document are dropped.
+ * Group mark indexes by the tiles they touch, so each tile rasterizes only its
+ * own part of a long stroke. Tiles outside the document are dropped.
  */
-export function bucketSegments(
-  poly: number[],
+export function bucketMarks(
+  style: StrokeStyle,
+  marks: Marks,
   tileSize: number,
   cols: number,
   rows: number,
-  only?: ReadonlySet<number>,
 ): Map<number, number[]> {
   const buckets = new Map<number, number[]>()
-  const count = poly.length / 3
+  const count = marks.length / MARK_STRIDE
+  const linked = !usesDabs(style)
   for (let i = 0; i < count; i += 1) {
-    const j = i === 0 ? 0 : i - 1
-    const x0 = poly[j * 3]!
-    const y0 = poly[j * 3 + 1]!
-    const r0 = poly[j * 3 + 2]! + 1
-    const x1 = poly[i * 3]!
-    const y1 = poly[i * 3 + 1]!
-    const r1 = poly[i * 3 + 2]! + 1
+    const at = i * MARK_STRIDE
+    const x1 = marks[at]!
+    const y1 = marks[at + 1]!
+    const r1 = reachOf(style, marks[at + 2]!)
+    const j = linked && i > 0 ? at - MARK_STRIDE : at
+    const x0 = marks[j]!
+    const y0 = marks[j + 1]!
+    const r0 = j === at ? r1 : reachOf(style, marks[j + 2]!)
     const c0 = Math.max(0, Math.floor(Math.min(x0 - r0, x1 - r1) / tileSize))
     const c1 = Math.min(cols - 1, Math.floor(Math.max(x0 + r0, x1 + r1) / tileSize))
     const w0 = Math.max(0, Math.floor(Math.min(y0 - r0, y1 - r1) / tileSize))
@@ -120,7 +111,6 @@ export function bucketSegments(
     for (let row = w0; row <= w1; row += 1) {
       for (let col = c0; col <= c1; col += 1) {
         const key = tileKey(col, row)
-        if (only && !only.has(key)) continue
         const list = buckets.get(key)
         if (list) list.push(i)
         else buckets.set(key, [i])

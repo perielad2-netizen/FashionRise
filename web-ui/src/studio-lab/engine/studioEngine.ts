@@ -1,20 +1,49 @@
-import { ArtworkDocument, type DocumentChange } from './artworkDocument'
+import {
+  ArtworkDocument,
+  COMFORTABLE_LAYER_BYTES,
+  MAX_LAYERS,
+  type DocumentChange,
+  type LayerProperties,
+} from './artworkDocument'
+import { BRUSHES, type BrushSettings } from './brushes'
+import { BrushPainter } from './brushPainter'
+import { watchInterruptions } from './interruptions'
 import { afterNextPaint, PerfMonitor } from './perfMonitor'
-import { PAPER_COLOR, StudioRenderer } from './renderer'
+import { StudioRenderer } from './renderer'
 import { StrokeBuilder } from './strokeBuilder'
+import { runFor } from './tilePainter'
 import {
   context2d,
   createDomCanvas,
+  freeCanvas,
+  resetContext,
+  type BrushId,
   type CanvasFactory,
   type LabView,
   type Rect,
   type StrokeStyle,
 } from './types'
-import { clampView, fitView, pinchView, zoomView, type Point, type Size } from './viewport'
+import {
+  clampView,
+  fitView,
+  pinchView,
+  snapAngle,
+  toDocument,
+  zoomView,
+  type Point,
+  type Size,
+} from './viewport'
 
 export const DEFAULT_DOCUMENT: Size = { width: 2048, height: 2732 }
 /** Keeps five screen-sized buffers affordable on 3× phones and large tablets. */
 const MAX_SCREEN_PIXELS = 4_200_000
+/** Stabilization at 100% drags the brush on a string this long, in screen pixels. */
+const MAX_STRING = 60
+/** Pause after the last change before spending time on memory and detail. */
+const IDLE_AFTER_MS = 350
+const IDLE_SLICE_MS = 7
+/** Reduced tiles are half size, so their loss shows only above this zoom. */
+const REDUCED_SHOWS_ABOVE = 0.55
 
 export type EngineOptions = {
   document?: ArtworkDocument
@@ -31,16 +60,28 @@ type StrokeInput = {
   pressure: { min: number; max: number }
 }
 
+export type LayerState = LayerProperties & { id: string; empty: boolean }
+
 /** State the UI renders. A new object is published only when one of these changes. */
 export type EngineState = {
+  /** Changes with every edit to the artwork. */
   revision: number
-  layers: { id: string; name: string; visible: boolean; opacity: number; strokes: number }[]
+  layers: LayerState[]
   activeLayerId: string
   canUndo: boolean
   canRedo: boolean
+  canUndoLayer: boolean
+  canRedoLayer: boolean
   documentSize: Size
+  brush: BrushId
+  color: string
+  settings: Record<BrushId, BrushSettings>
+  /** Rotation in whole degrees, 0–359. */
+  angle: number
   notice: string | null
 }
+
+export type StylePatch = Partial<BrushSettings> & { brush?: BrushId; color?: string }
 
 /**
  * Owns the document, renderer and frame loop. Pointer samples only append to the
@@ -55,8 +96,13 @@ export class StudioEngine {
     mouse: new PerfMonitor(),
     zoom: new PerfMonitor(),
   }
-  style: StrokeStyle = { tool: 'pen', color: '#1a1a1f', size: 10, opacity: 1 }
+  readonly painter: BrushPainter
+  brush: BrushId = 'ink'
 
+  private color = '#1a1a1f'
+  private settings = Object.fromEntries(
+    Object.values(BRUSHES).map((b) => [b.id, b.defaults]),
+  ) as Record<BrushId, BrushSettings>
   private doc: ArtworkDocument
   private readonly renderer: StudioRenderer
   private readonly createCanvas: CanvasFactory
@@ -65,7 +111,7 @@ export class StudioEngine {
   private notice: string | null = null
   private builder: StrokeBuilder | null = null
   /** Style the current stroke started with; later style changes apply to the next one. */
-  private strokeStyle: StrokeStyle = this.style
+  private strokeStyle: StrokeStyle | null = null
   private screen: Size = { width: 1, height: 1 }
   private pixelRatio = 1
   private fitted = true
@@ -74,20 +120,26 @@ export class StudioEngine {
   private frameId: number | null = null
   private viewDirty = false
   private navigating = false
+  private turning = false
   /** Monitors that record the current stroke or gesture. */
   private monitors: PerfMonitor[] = [this.perf]
   private strokeInput: StrokeInput = emptyStrokeInput()
   private pendingRect: Rect | null = null
   private pendingSamples = 0
   private oldestSampleAt: number | null = null
+  /** All script time the engine has used, to tell its own pauses from others. */
+  private scriptMs = 0
+
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private detailWork: Generator<void, boolean> | null = null
 
   constructor(canvas: HTMLCanvasElement, options: EngineOptions = {}) {
+    watchInterruptions()
     this.createCanvas = options.createCanvas ?? createDomCanvas
-    this.doc =
-      options.document ??
-      new ArtworkDocument({ ...DEFAULT_DOCUMENT, createCanvas: this.createCanvas })
-    this.renderer = new StudioRenderer(canvas, this.doc, this.createCanvas)
-    this.state = this.buildState(0)
+    this.painter = new BrushPainter(this.createCanvas)
+    this.doc = options.document ?? this.createDocument(DEFAULT_DOCUMENT)
+    this.renderer = new StudioRenderer(canvas, this.doc, this.painter, this.createCanvas)
+    this.state = this.buildState()
   }
 
   // --- React bridge --------------------------------------------------------
@@ -99,26 +151,30 @@ export class StudioEngine {
 
   readonly getState = (): EngineState => this.state
 
-  private buildState(revision: number): EngineState {
+  private buildState(): EngineState {
+    const { doc } = this
     return {
-      revision,
-      layers: this.doc.layers.map((l) => ({
-        id: l.id,
-        name: l.name,
-        visible: l.visible,
-        opacity: l.opacity,
-        strokes: l.strokes.length,
+      revision: doc.revision,
+      layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, items }) => ({
+        ...{ id, name, visible, locked, opacity, blend, clipped },
+        empty: items.length === 0,
       })),
-      activeLayerId: this.doc.activeLayerId,
-      canUndo: this.doc.canUndo,
-      canRedo: this.doc.canRedo,
-      documentSize: { width: this.doc.width, height: this.doc.height },
+      activeLayerId: doc.activeLayer.id,
+      canUndo: doc.canUndo,
+      canRedo: doc.canRedo,
+      canUndoLayer: doc.canUndoLayer,
+      canRedoLayer: doc.canRedoLayer,
+      documentSize: { width: doc.width, height: doc.height },
+      brush: this.brush,
+      color: this.color,
+      settings: this.settings,
+      angle: Math.round((this.renderer.view.angle * 180) / Math.PI) % 360,
       notice: this.notice,
     }
   }
 
   private publish(): void {
-    this.state = this.buildState(this.state.revision + 1)
+    this.state = this.buildState()
     for (const listener of this.listeners) listener()
   }
 
@@ -134,16 +190,18 @@ export class StudioEngine {
       width: Math.round(cssWidth * this.pixelRatio),
       height: Math.round(cssHeight * this.pixelRatio),
     }
-    this.renderer.resize(this.screen.width, this.screen.height, this.pixelRatio)
+    this.renderer.resize(this.screen.width, this.screen.height, this.pixelRatio, MAX_SCREEN_PIXELS)
     if (this.fitted) this.fit()
     else this.applyView(clampView(this.renderer.view, this.doc, this.screen))
     // Resizing cleared the canvas; repaint now so no blank frame is shown.
     this.flush()
   }
 
+  /** Show the whole page, upright. */
   fit(): void {
     this.applyView(fitView(this.doc, this.screen))
     this.fitted = true
+    this.publish()
   }
 
   zoomBy(factor: number, cssAnchor?: Point): void {
@@ -153,18 +211,37 @@ export class StudioEngine {
     this.applyView(zoomView(this.renderer.view, this.doc, this.screen, factor, anchor))
   }
 
+  /** Turn the page around the middle of the screen, to an angle in radians. */
+  rotateTo(angle: number): void {
+    const center = { x: this.screen.width / 2, y: this.screen.height / 2 }
+    const { view } = this.renderer
+    const turned = zoomView(view, this.doc, this.screen, 1, center, center, angle - view.angle)
+    this.applyView({ ...turned, angle: snapAngle(angle) })
+    this.publish()
+  }
+
   panBy(cssDx: number, cssDy: number): void {
-    const { scale, tx, ty } = this.renderer.view
+    const { view } = this.renderer
     this.applyView(
       clampView(
-        { scale, tx: tx + cssDx * this.pixelRatio, ty: ty + cssDy * this.pixelRatio },
+        {
+          ...view,
+          tx: view.tx + cssDx * this.pixelRatio,
+          ty: view.ty + cssDy * this.pixelRatio,
+        },
         this.doc,
         this.screen,
       ),
     )
   }
 
-  pinch(from: [Point, Point], to: [Point, Point]): void {
+  /** Whether the current gesture has started to turn the page. */
+  get isTurning(): boolean {
+    return this.turning
+  }
+
+  pinch(from: [Point, Point], to: [Point, Point], turning = false): void {
+    this.turning = turning
     this.applyView(
       pinchView(
         this.renderer.view,
@@ -172,6 +249,7 @@ export class StudioEngine {
         this.screen,
         [this.toDevice(from[0]), this.toDevice(from[1])],
         [this.toDevice(to[0]), this.toDevice(to[1])],
+        turning,
       ),
     )
   }
@@ -187,8 +265,10 @@ export class StudioEngine {
     } else {
       this.navigating = false
       this.renderer.endNavigation()
+      if (this.turning) this.rotateTo(this.renderer.view.angle)
+      this.turning = false
       this.viewDirty = true
-      this.timeRelease('navigationRelease', performance.now())
+      this.timeRelease('navigationRelease', performance.now(), this.scriptMs)
     }
     this.breakRun()
     this.schedule()
@@ -206,11 +286,21 @@ export class StudioEngine {
     for (const monitor of this.monitors) monitor.breakRun()
   }
 
-  private timeRelease(kind: 'strokeRelease' | 'navigationRelease', releasedAt: number): void {
+  /** Script time outside frames, reported by whoever handles input. */
+  countInputTime(ms: number): void {
+    this.scriptMs += ms
+    for (const monitor of this.monitors) monitor.busy(ms)
+  }
+
+  private timeRelease(
+    kind: 'strokeRelease' | 'navigationRelease',
+    releasedAt: number,
+    scriptBefore: number,
+  ): void {
     const monitors = this.monitors
     afterNextPaint(() => {
-      const ms = performance.now() - releasedAt
-      for (const monitor of monitors) monitor[kind](ms)
+      const now = performance.now()
+      for (const monitor of monitors) monitor[kind](releasedAt, now, this.scriptMs - scriptBefore)
     })
   }
 
@@ -219,9 +309,12 @@ export class StudioEngine {
   }
 
   cssToDocument(point: Point): Point {
-    const { scale, tx, ty } = this.renderer.view
-    const device = this.toDevice(point)
-    return { x: (device.x - tx) / scale, y: (device.y - ty) / scale }
+    return toDocument(this.renderer.view, this.toDevice(point))
+  }
+
+  /** Screen size of one document pixel. */
+  get cssScale(): number {
+    return this.renderer.view.scale / this.pixelRatio
   }
 
   private toDevice(point: Point): Point {
@@ -242,27 +335,58 @@ export class StudioEngine {
     return this.builder !== null
   }
 
-  beginStroke(point: Point, pressure: number, sampledAt: number, source?: InputSource): boolean {
+  setStyle({ brush = this.brush, color = this.color, ...patch }: StylePatch): void {
+    this.brush = brush
+    this.color = color
+    if (Object.keys(patch).length > 0) {
+      this.settings = { ...this.settings, [brush]: { ...this.settings[brush], ...patch } }
+    }
+    this.publish()
+  }
+
+  private currentStyle(): StrokeStyle {
+    const { stabilization, ...settings } = this.settings[this.brush]
+    return {
+      brush: this.brush,
+      color: this.color,
+      ...settings,
+      string: (stabilization * MAX_STRING) / this.cssScale,
+    }
+  }
+
+  beginStroke(
+    point: Point,
+    pressure: number,
+    sampledAt: number,
+    source?: InputSource,
+    tilt = 0,
+  ): boolean {
     if (this.builder) return false
-    if (!this.doc.activeLayer.visible) {
-      this.setNotice('This layer is hidden. Show it to draw on it.')
+    const layer = this.doc.activeLayer
+    if (!layer.visible || layer.locked) {
+      this.setNotice(
+        layer.locked
+          ? 'This layer is locked. Unlock it to draw on it.'
+          : 'This layer is hidden. Show it to draw on it.',
+      )
       return false
     }
+    this.stopIdleWork()
     this.flush()
     this.prepareCaches()
-    this.builder = new StrokeBuilder(this.style.size)
-    this.strokeStyle = this.style
+    this.strokeStyle = this.currentStyle()
+    this.builder = new StrokeBuilder(this.strokeStyle)
     this.renderer.beginStroke(this.builder, this.strokeStyle)
     this.record(source ? this.realInput[source] : null)
     this.breakRun()
     this.strokeInput = emptyStrokeInput()
-    this.addSample(point, pressure, sampledAt)
+    this.addSample(point, pressure, sampledAt, tilt)
     return true
   }
 
-  addSample(point: Point, pressure: number, sampledAt: number): void {
+  addSample(point: Point, pressure: number, sampledAt: number, tilt = 0): void {
     if (!this.builder) return
-    this.builder.push(point.x, point.y, pressure)
+    this.builder.push(point.x, point.y, pressure, tilt)
     this.pendingSamples += 1
     this.oldestSampleAt = Math.min(this.oldestSampleAt ?? sampledAt, sampledAt)
     const input = this.strokeInput
@@ -275,27 +399,29 @@ export class StudioEngine {
   }
 
   endStroke(releasedAt?: number): void {
-    const builder = this.builder
-    if (!builder) return
+    const { builder, strokeStyle } = this
+    if (!builder || !strokeStyle) return
     const startedAt = performance.now()
+    const scriptBefore = this.scriptMs
     builder.finish()
     this.builder = null
     const liveArea = this.renderer.endStroke()
     let change: DocumentChange = { rect: null, structural: false }
     try {
-      change = this.doc.commitStroke(this.strokeStyle, builder.samples, builder.poly)
+      change = this.doc.commitStroke(strokeStyle, builder.samples, builder.marks)
     } catch (error) {
       this.setNotice(error instanceof Error ? error.message : 'The stroke could not be saved.')
     }
-    this.renderer.renderDocumentRect(change.rect ?? { x: 0, y: 0, w: 0, h: 0 }, liveArea)
+    this.renderer.renderDocumentRect(change.rect, liveArea)
     const commitMs = performance.now() - startedAt
+    this.scriptMs += commitMs
     const { samples, firstAt, lastAt, pressure } = this.strokeInput
     for (const monitor of this.monitors) {
       monitor.commit(commitMs)
       // A tap has no duration to derive a rate from.
       if (lastAt > firstAt) monitor.strokeInput((1000 * (samples - 1)) / (lastAt - firstAt), pressure)
     }
-    this.timeRelease('strokeRelease', Math.min(releasedAt || startedAt, startedAt))
+    this.timeRelease('strokeRelease', Math.min(releasedAt || startedAt, startedAt), scriptBefore)
     this.clearPendingSamples()
     this.breakRun()
     if (change.rect) this.publish()
@@ -314,10 +440,6 @@ export class StudioEngine {
     this.oldestSampleAt = null
   }
 
-  setStyle(patch: Partial<StrokeStyle>): void {
-    this.style = { ...this.style, ...patch }
-  }
-
   // --- Document edits ------------------------------------------------------
 
   undo(): void {
@@ -328,6 +450,15 @@ export class StudioEngine {
 
   redo(): void {
     if (!this.builder) this.historyStep(() => this.doc.redo())
+  }
+
+  undoLayer(): void {
+    if (this.builder) this.cancelStroke()
+    else this.historyStep(() => this.doc.undoLayer())
+  }
+
+  redoLayer(): void {
+    if (!this.builder) this.historyStep(() => this.doc.redoLayer())
   }
 
   private historyStep(step: () => DocumentChange | null): void {
@@ -345,55 +476,60 @@ export class StudioEngine {
   }
 
   selectLayer(id: string): void {
-    if (id === this.doc.activeLayerId || !this.doc.layers.some((l) => l.id === id)) return
+    if (id === this.doc.activeLayerId || !this.doc.layer(id)) return
     this.cancelStroke()
     this.doc.activeLayerId = id
     this.repaintLayers()
     this.publish()
   }
 
-  setLayerVisible(id: string, visible: boolean): void {
-    this.editLayer(id, (layer) => {
-      layer.visible = visible
-    })
-  }
-
-  setLayerOpacity(id: string, opacity: number): void {
-    this.editLayer(id, (layer) => {
-      layer.opacity = Math.min(1, Math.max(0, opacity))
-    })
-  }
-
-  private editLayer(id: string, edit: (layer: ArtworkDocument['layers'][number]) => void): void {
-    const layer = this.doc.layers.find((l) => l.id === id)
-    if (!layer) return
-    this.cancelStroke()
-    edit(layer)
-    this.repaintLayers()
-    this.publish()
+  updateLayer(id: string, patch: Partial<LayerProperties>): void {
+    if (typeof patch.opacity === 'number') patch.opacity = Math.min(1, Math.max(0, patch.opacity))
+    this.edit(() => this.doc.updateLayer(id, patch))
   }
 
   addLayer(): void {
-    this.structuralEdit(() => this.doc.addLayer() !== null)
+    if (!this.edit(() => this.doc.addLayer() !== null)) this.explainLayerLimit()
+  }
+
+  duplicateLayer(id: string): void {
+    if (!this.edit(() => this.doc.duplicateLayer(id) !== null)) this.explainLayerLimit()
+  }
+
+  private explainLayerLimit(): void {
+    this.setNotice(`A drawing can have up to ${MAX_LAYERS} layers.`)
   }
 
   deleteLayer(id: string): void {
-    this.structuralEdit(() => this.doc.deleteLayer(id))
+    if (this.isUnlocked(id)) this.edit(() => this.doc.deleteLayer(id))
   }
 
   moveLayer(id: string, delta: 1 | -1): void {
-    this.structuralEdit(() => this.doc.moveLayer(id, delta))
+    this.edit(() => this.doc.moveLayer(id, delta))
   }
 
   clearLayer(id: string): void {
-    this.structuralEdit(() => this.doc.clearLayer(id))
+    if (this.isUnlocked(id)) this.edit(() => this.doc.clearLayer(id))
   }
 
-  private structuralEdit(edit: () => boolean): void {
+  mergeDown(id: string): void {
+    const problem = this.doc.mergeProblem(id)
+    if (problem) this.setNotice(problem)
+    else this.edit(() => this.doc.mergeDown(id))
+  }
+
+  private isUnlocked(id: string): boolean {
+    if (!this.doc.layer(id)?.locked) return true
+    this.setNotice('This layer is locked. Unlock it first.')
+    return false
+  }
+
+  private edit(change: () => boolean): boolean {
     this.cancelStroke()
-    if (!edit()) return
+    if (!change()) return false
     this.repaintLayers()
     this.publish()
+    return true
   }
 
   private repaintLayers(): void {
@@ -402,32 +538,44 @@ export class StudioEngine {
     this.schedule()
   }
 
-  /** Show another document and return the previous one, which the caller must dispose. */
+  /** Repaint after the reference picture changed. */
+  refresh(): void {
+    this.repaintLayers()
+    this.publish()
+  }
+
+  /** Show another document and return the previous one, which the caller owns again. */
   openDocument(doc: ArtworkDocument): ArtworkDocument {
     if (this.disposed) {
       doc.dispose()
       return doc
     }
     this.cancelStroke()
+    this.stopIdleWork()
     const previous = this.doc
     this.renderer.setDocument(doc)
     this.doc = doc
     this.pendingRect = null
-    this.fit()
+    if (previous.width !== doc.width || previous.height !== doc.height) this.fit()
+    else this.repaintLayers()
     this.flush()
     this.publish()
     return previous
   }
 
+  get document(): ArtworkDocument {
+    return this.doc
+  }
+
   createDocument(size: Size): ArtworkDocument {
-    return new ArtworkDocument({ ...size, createCanvas: this.createCanvas })
+    return new ArtworkDocument({ ...size, createCanvas: this.createCanvas, painter: this.painter })
   }
 
   memoryBytes(): { layers: number; history: number; screen: number } {
     return {
       layers: this.doc.layerByteSize(),
       history: this.doc.historyByteSize() + this.doc.pooledByteSize(),
-      screen: this.screen.width * this.screen.height * 4 * 6,
+      screen: this.renderer.byteSize() + this.painter.textures.byteSize(),
     }
   }
 
@@ -437,11 +585,13 @@ export class StudioEngine {
     this.publish()
   }
 
-  async exportPng(): Promise<Blob> {
+  async exportPng(options: { paper: boolean; reference: boolean }): Promise<Blob> {
     this.cancelStroke()
+    this.stopIdleWork()
+    this.doc.sharpenAll()
     const canvas = this.createCanvas(this.doc.width, this.doc.height)
     try {
-      this.doc.flatten(context2d(canvas), PAPER_COLOR)
+      this.renderer.flatten(context2d(canvas), options)
       return await new Promise((resolve, reject) => {
         canvas.toBlob(
           (blob) => (blob ? resolve(blob) : reject(new Error('This artwork is too large to export on this device.'))),
@@ -449,15 +599,36 @@ export class StudioEngine {
         )
       })
     } finally {
-      canvas.width = 0
-      canvas.height = 0
+      freeCanvas(canvas)
+      this.schedule()
     }
+  }
+
+  drawThumbnail(layerId: string, canvas: HTMLCanvasElement): void {
+    const layer = this.doc.layer(layerId)
+    if (!layer) return
+    const ctx = context2d(canvas)
+    resetContext(ctx)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    this.doc.drawLayer(ctx, layer, canvas.width / this.doc.width)
+  }
+
+  /** The whole page as a small picture for the project list. */
+  drawPreview(maxSize: number): HTMLCanvasElement {
+    const scale = maxSize / Math.max(this.doc.width, this.doc.height)
+    const canvas = this.createCanvas(
+      Math.round(this.doc.width * scale),
+      Math.round(this.doc.height * scale),
+    )
+    this.renderer.drawPage(context2d(canvas), scale)
+    return canvas
   }
 
   // --- Frame loop ----------------------------------------------------------
 
   private schedule(): void {
     if (this.frameId !== null || this.disposed) return
+    this.stopIdleWork()
     this.frameId = requestAnimationFrame((at) => {
       this.frameId = null
       this.renderFrame(at)
@@ -501,7 +672,9 @@ export class StudioEngine {
       this.schedule()
     } else {
       this.prepareCaches()
+      this.planIdleWork(IDLE_AFTER_MS)
     }
+    this.scriptMs += performance.now() - startedAt
     this.clearPendingSamples()
   }
 
@@ -512,6 +685,46 @@ export class StudioEngine {
     this.perf.cache(performance.now() - startedAt)
   }
 
+  // --- Idle work: memory and detail ----------------------------------------
+
+  private planIdleWork(delay: number): void {
+    if (this.idleTimer !== null || this.disposed) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      this.workWhileIdle()
+    }, delay)
+  }
+
+  private stopIdleWork(): void {
+    if (this.idleTimer !== null) clearTimeout(this.idleTimer)
+    this.idleTimer = null
+    this.detailWork?.return(false)
+    this.detailWork = null
+  }
+
+  /** The part of the page where reduced tiles would look soft. */
+  private sharpArea(): Rect | null {
+    return this.renderer.paintScale > REDUCED_SHOWS_ABOVE ? this.renderer.visibleRect() : null
+  }
+
+  /** One short slice at a time, so input is never kept waiting. */
+  private workWhileIdle(): void {
+    this.detailWork ??= this.doc.restoreDetail(this.sharpArea())
+    const result = runFor(this.detailWork, IDLE_SLICE_MS)
+    if (!result) return this.planIdleWork(0)
+    this.detailWork = null
+    if (result.value) {
+      this.repaintLayers()
+      return
+    }
+    if (this.doc.reduceDetail(this.sharpArea(), COMFORTABLE_LAYER_BYTES, 8)) this.planIdleWork(0)
+  }
+
+  /** Whether saving or other background work may run now without disturbing drawing. */
+  get isBusy(): boolean {
+    return this.builder !== null || this.navigating
+  }
+
   get isDisposed(): boolean {
     return this.disposed
   }
@@ -519,11 +732,13 @@ export class StudioEngine {
   dispose(): void {
     if (this.frameId !== null) cancelAnimationFrame(this.frameId)
     this.frameId = null
+    this.stopIdleWork()
     this.disposed = true
     this.builder = null
     this.listeners.clear()
     this.renderer.dispose()
     this.doc.dispose()
+    this.painter.textures.dispose()
   }
 }
 

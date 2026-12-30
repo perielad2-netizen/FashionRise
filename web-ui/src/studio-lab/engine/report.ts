@@ -1,5 +1,6 @@
-import type { DeviceTestFailure, DeviceTestResult } from './deviceTest'
-import type { Distribution, PerfSnapshot } from './perfMonitor'
+import { BRUSHES } from './brushes'
+import type { DeviceTest, DeviceTestFailure, DeviceTestResult } from './deviceTest'
+import type { Distribution, PauseCause, PerfSnapshot } from './perfMonitor'
 import type { InputSource } from './studioEngine'
 
 export type RealInputResult = Record<InputSource | 'zoom', PerfSnapshot>
@@ -9,7 +10,8 @@ export type DeviceInfo = {
   date: string
   userAgent: string
   screen: string
-  refreshHz: number
+  /** Measured with nobody touching the screen; many phones run faster while touched. */
+  idleHz: number
   gpu: string
   mergedSamples: boolean
 }
@@ -23,7 +25,7 @@ export async function readDevice(): Promise<DeviceInfo> {
     date: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
     userAgent: navigator.userAgent,
     screen: `${window.innerWidth}x${window.innerHeight} @${window.devicePixelRatio}`,
-    refreshHz: await measureRefreshRate(),
+    idleHz: await measureRefreshRate(),
     gpu: readGpu(),
     mergedSamples: typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype,
   }
@@ -51,9 +53,31 @@ function readGpu(): string {
 const spread = (d: Distribution) =>
   `median ${d.p50.toFixed(0)}, p95 ${d.p95.toFixed(0)}, max ${d.max.toFixed(0)} ms`
 
-function frames(label: string, perf: PerfSnapshot): string {
+const CAUSES: Record<PauseCause, string> = {
+  engine: 'drawing engine',
+  page: 'other script on the page',
+  browser: 'browser, graphics or phone',
+  hidden: 'page was in the background',
+}
+
+function frames(label: string, perf: PerfSnapshot): string[] {
   const onTarget = perf.fps >= TARGET_FPS && perf.missedFramePercent <= TARGET_MISSED_PERCENT
-  return `  ${label}: ${perf.fps.toFixed(0)} FPS, ${perf.missedFramePercent.toFixed(1)}% missed - ${onTarget ? 'on target' : 'BELOW TARGET'}`
+  const display = perf.displayHz > 0 ? `${perf.displayHz} Hz display` : 'display rate unclear'
+  const lines = [
+    `  ${label}: ${perf.fps.toFixed(0)} FPS on ${display}, ${perf.missedFramePercent.toFixed(1)}% over 20 ms, ${perf.lateFramePercent.toFixed(1)}% late - ${onTarget ? 'on target' : 'BELOW TARGET'}`,
+  ]
+  for (const cause of Object.keys(CAUSES) as PauseCause[]) {
+    const found = perf.pauses.filter((p) => p.cause === cause)
+    if (found.length === 0) continue
+    const worst = Math.max(...found.map((p) => p.ms))
+    lines.push(`    Pauses caused by ${CAUSES[cause]}: ${found.length}, longest ${worst.toFixed(0)} ms`)
+  }
+  return lines
+}
+
+function runLine({ run }: PerfSnapshot): string {
+  const time = run.startedAt ? ` at ${run.startedAt.slice(11, 19)} UTC` : ''
+  return `  Run ${run.id}${time}, ${run.activeSeconds.toFixed(1)} s of activity`
 }
 
 function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
@@ -63,9 +87,11 @@ function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
   const { layers: art, history, screen } = result.memoryMb
   return [
     title,
-    frames('Drawing', result.draw),
+    runLine(result.draw),
+    ...frames('Drawing', result.draw),
     `  Stroke release: ${spread(result.draw.strokeRelease)}`,
-    frames('Zoom', result.navigate),
+    runLine(result.navigate),
+    ...frames('Zoom', result.navigate),
     `  Zoom release: ${spread(result.navigate.navigationRelease)}`,
     `  Undo: ${spread(result.history)}`,
     `  Memory: ${art + history + screen} MB`,
@@ -76,7 +102,8 @@ function strokeLines(label: string, perf: PerfSnapshot, showPressure: boolean): 
   if (perf.strokeRelease.count === 0) return [`${label}: not tested`]
   const lines = [
     `${label} (${perf.strokeRelease.count} strokes)`,
-    frames('Drawing', perf),
+    runLine(perf),
+    ...frames('Drawing', perf),
     `  Stroke release: ${spread(perf.strokeRelease)}`,
     `  Touch to draw: ${spread(perf.inputToDraw)}`,
     `  Samples per second: ${perf.samplesPerSecond.p50.toFixed(0)}`,
@@ -91,14 +118,14 @@ function strokeLines(label: string, perf: PerfSnapshot, showPressure: boolean): 
 /** Plain text, so it survives being pasted into any chat or email. */
 export function buildReport(
   device: DeviceInfo,
-  test: (DeviceTestResult | DeviceTestFailure)[] | null,
+  test: DeviceTest | null,
   input: RealInputResult | null,
 ): string {
   const lines = [
     'STUDIO LAB DEVICE REPORT',
     `Build ${device.build}, ${device.date}`,
     device.userAgent,
-    `Screen ${device.screen}, ${device.refreshHz} Hz`,
+    `Screen ${device.screen}, ${device.idleHz} Hz at rest`,
     `Graphics ${device.gpu}`,
     `Merged touch samples: ${device.mergedSamples ? 'yes' : 'no'}`,
     '',
@@ -111,17 +138,27 @@ export function buildReport(
     if (input.zoom.navigationRelease.count > 0) {
       lines.push(
         `Two-finger zoom and pan (${input.zoom.navigationRelease.count} gestures)`,
-        frames('Zoom', input.zoom),
+        runLine(input.zoom),
+        ...frames('Zoom', input.zoom),
         `  Zoom release: ${spread(input.zoom.navigationRelease)}`,
       )
     } else lines.push('Two-finger zoom: not tested')
   } else lines.push('Not tested yet')
   lines.push('', 'AUTOMATIC TEST (scripted input)')
-  if (test) for (const result of test) lines.push(...deviceLines(result))
-  else lines.push('Not tested yet')
+  if (test) {
+    for (const result of test.scenes) lines.push(...deviceLines(result))
+    if (test.brushes.length > 0) lines.push('Each brush on 1,000 strokes')
+    for (const { brush, draw } of test.brushes) {
+      lines.push(
+        ...frames(BRUSHES[brush].name, draw),
+        `    Run ${draw.run.id}, release ${spread(draw.strokeRelease)}`,
+      )
+    }
+  } else lines.push('Not tested yet')
   lines.push(
     '',
     `Target: at least ${TARGET_FPS} FPS and at most ${TARGET_MISSED_PERCENT}% of frames over 20 ms.`,
+    'Late: a frame that missed a refresh of the display, at the rate it ran at during that test.',
     'Release: from lifting the finger or pen until the finished picture is painted. Display delay is not included.',
   )
   return lines.join('\n')

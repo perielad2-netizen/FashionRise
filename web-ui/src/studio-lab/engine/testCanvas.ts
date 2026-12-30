@@ -39,10 +39,7 @@ export function pixels(canvas: HTMLCanvasElement): Uint8ClampedArray {
 
 export function layerPixels(doc: ArtworkDocument, layer: LabLayer = doc.activeLayer): Uint8ClampedArray {
   const canvas = createTestCanvas(doc.width, doc.height)
-  const ctx = context2d(canvas)
-  for (const [key, tile] of layer.tiles) {
-    ctx.drawImage(tile, (key % 4096) * doc.tileSize, Math.floor(key / 4096) * doc.tileSize)
-  }
+  doc.drawLayer(context2d(canvas), layer, 1)
   return pixels(canvas)
 }
 
