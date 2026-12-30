@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { runDeviceTest, type DeviceTestResult } from './engine/deviceTest'
+import { runDeviceTest, type DeviceTestFailure, type DeviceTestResult } from './engine/deviceTest'
 import { InputController } from './engine/inputController'
 import type { PerfSnapshot } from './engine/perfMonitor'
 import { fillWithStress } from './engine/stressScene'
@@ -102,7 +102,7 @@ function StudioLabChrome({ engine }: { engine: StudioEngine }) {
   const [panel, setPanel] = useState<Panel>(null)
   const [showPerf, setShowPerf] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
-  const [results, setResults] = useState<DeviceTestResult[] | null>(null)
+  const [results, setResults] = useState<(DeviceTestResult | DeviceTestFailure)[] | null>(null)
 
   const patchStyle = (patch: Partial<StrokeStyle>) => {
     engine.setStyle(patch)
@@ -468,7 +468,10 @@ function PerfPanel({ engine }: { engine: StudioEngine }) {
   )
 }
 
-function ResultsDialog(props: { results: DeviceTestResult[]; onClose: () => void }) {
+function ResultsDialog(props: {
+  results: (DeviceTestResult | DeviceTestFailure)[]
+  onClose: () => void
+}) {
   const [copied, setCopied] = useState(false)
   const report = JSON.stringify(
     {
@@ -496,10 +499,16 @@ function ResultsDialog(props: { results: DeviceTestResult[]; onClose: () => void
           {props.results.map((r) => (
             <tr key={r.scene.id}>
               <td>{r.scene.label}</td>
-              <td>{r.draw.fps.toFixed(0)}</td>
-              <td>{r.draw.missedFramePercent.toFixed(1)}%</td>
-              <td>{r.navigate.fps.toFixed(0)}</td>
-              <td>{r.draw.commit.p95.toFixed(0)} ms</td>
+              {'error' in r ? (
+                <td colSpan={4}>{r.error}</td>
+              ) : (
+                <>
+                  <td>{r.draw.fps.toFixed(0)}</td>
+                  <td>{r.draw.missedFramePercent.toFixed(1)}%</td>
+                  <td>{r.navigate.fps.toFixed(0)}</td>
+                  <td>{r.draw.commit.p95.toFixed(0)} ms</td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>

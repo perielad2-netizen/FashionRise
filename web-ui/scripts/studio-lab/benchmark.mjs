@@ -20,6 +20,8 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-lab-bench-'))
 const report = process.argv[2] || path.join(out, 'results.json')
 const RATE = 240
 const REPEATS = Number(process.env.REPEATS || 3)
+/** Run a single scenario by id, for quick checks. */
+const ONLY = process.env.ONLY
 
 const config = {
   configFile: false,
@@ -188,7 +190,7 @@ try {
   })
   await probe.close()
   for (const throttle of [1, 4]) {
-    for (const scenario of SCENARIOS) {
+    for (const scenario of SCENARIOS.filter((s) => !ONLY || s.id === ONLY)) {
       const engines = ENGINES.filter((e) => e.id !== 'current-airbrush' || scenario.id === 'rapid')
       const runsOf = new Map(engines.map((e) => [e, []]))
       // Interleaved, so slow drift of the machine affects every engine alike.
@@ -212,7 +214,7 @@ try {
     [100, 1],
     [1000, 1],
     [1000, 8],
-  ]) {
+  ].filter(() => !ONLY)) {
     const page = await browser.newPage()
     await page.goto('http://127.0.0.1:5199/?engine=lab')
     await page.waitForFunction(() => window.studioLabBench?.ready)

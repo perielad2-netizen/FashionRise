@@ -36,12 +36,15 @@ export const DEVICE_TEST_SCENES: DeviceTestScene[] = [
     id: 'large',
     label: 'Large document',
     document: { width: 4096, height: 5461 },
-    layers: 8,
+    // Every layer is covered edge to edge here, which is the worst case for memory.
+    layers: 3,
     strokes: 1500,
     drawnStrokes: 8,
     strokeMs: 700,
   },
 ]
+
+export type DeviceTestFailure = { scene: DeviceTestScene; error: string }
 
 export type DeviceTestResult = {
   scene: DeviceTestScene
@@ -187,13 +190,19 @@ export async function runDeviceTest(
   engine: StudioEngine,
   center: Point,
   onProgress: (label: string) => void,
-): Promise<DeviceTestResult[]> {
+): Promise<(DeviceTestResult | DeviceTestFailure)[]> {
   const style = engine.style
-  const results: DeviceTestResult[] = []
+  const results: (DeviceTestResult | DeviceTestFailure)[] = []
   try {
     for (const scene of DEVICE_TEST_SCENES) {
       onProgress(scene.label)
-      results.push(await runScene(engine, scene, center))
+      try {
+        results.push(await runScene(engine, scene, center))
+      } catch (error) {
+        if (engine.isDisposed) throw error
+        // Not fitting on this device is a result too; keep the scenes that did.
+        results.push({ scene, error: error instanceof Error ? error.message : 'Failed' })
+      }
     }
   } finally {
     engine.setStyle(style)

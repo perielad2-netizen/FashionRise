@@ -53,6 +53,15 @@ function repainted(engine: StudioEngine, canvas: HTMLCanvasElement): Uint8Clampe
   return pixels(canvas)
 }
 
+/** Share of pixels that differ by more than anti-aliasing would explain. */
+function shareDiffering(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  let differing = 0
+  for (let i = 0; i < a.length; i += 4) {
+    if (Math.max(...[0, 1, 2].map((c) => Math.abs(a[i + c]! - b[i + c]!))) > 40) differing += 1
+  }
+  return differing / (a.length / 4)
+}
+
 beforeEach(() => {
   frames = []
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
@@ -95,6 +104,49 @@ describe('StudioEngine rendering', () => {
     check()
     engine.redo()
     check()
+  })
+
+  it.each([
+    ['from the whole page', 1],
+    ['from a close-up that hides part of the page', 2.5],
+  ])('shows the right picture during a gesture and a sharp one after it, %s', (_, zoom) => {
+    const { canvas, engine } = setup()
+    engine.setStyle({ color: '#224488', size: 50 })
+    stroke(engine, diagonal(10))
+    engine.addLayer()
+    engine.setStyle({ color: '#cc3366', opacity: 0.5 })
+    stroke(engine, diagonal(-50))
+    if (zoom !== 1) engine.zoomBy(zoom)
+    flushFrames()
+
+    engine.setNavigating(true)
+    engine.zoomBy(0.8)
+    engine.panBy(-60, -90)
+    flushFrames()
+    const during = pixels(canvas)
+    engine.setNavigating(false)
+    flushFrames()
+    const after = pixels(canvas)
+
+    expect(shareDiffering(during, after)).toBeLessThan(0.02)
+    engine.zoomBy(1.0001)
+    flushFrames()
+    expect(shareDiffering(after, pixels(canvas))).toBeLessThan(0.001)
+  })
+
+  it('shows an undo made during a gesture', () => {
+    const { canvas, engine } = setup()
+    const blank = pixels(canvas)
+    engine.setStyle({ size: 60 })
+    stroke(engine, diagonal(10))
+    engine.setNavigating(true)
+    engine.undo()
+    flushFrames()
+    expect(largestDifference(pixels(canvas), blank)).toBe(0)
+    engine.panBy(1, 0)
+    engine.panBy(-1, 0)
+    flushFrames()
+    expect(largestDifference(pixels(canvas), blank)).toBe(0)
   })
 
   it('undo during a stroke drops only that stroke', () => {
@@ -201,12 +253,7 @@ describe('StudioEngine rendering', () => {
     engine.endStroke()
     const committed = pixels(canvas)
 
-    let differing = 0
-    for (let i = 0; i < live.length; i += 4) {
-      const gap = Math.max(...[0, 1, 2].map((c) => Math.abs(live[i + c]! - committed[i + c]!)))
-      if (gap > 40) differing += 1
-    }
-    expect(differing / (live.length / 4)).toBeLessThan(0.002)
+    expect(shareDiffering(live, committed)).toBeLessThan(0.002)
   })
 
   it('removes every trace of a cancelled stroke', () => {

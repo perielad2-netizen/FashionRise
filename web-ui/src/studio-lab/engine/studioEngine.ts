@@ -157,10 +157,17 @@ export class StudioEngine {
     )
   }
 
-  /** While navigating, the layer caches are left stale; they are rebuilt on release. */
+  /** Gestures move a captured image; a sharp repaint and new caches follow on release. */
   setNavigating(active: boolean): void {
     if (this.navigating === active) return
     this.navigating = active
+    if (active) {
+      this.flush()
+      this.renderer.beginNavigation()
+    } else {
+      this.renderer.endNavigation()
+      this.viewDirty = true
+    }
     this.perf.breakRun()
     this.schedule()
   }
@@ -402,10 +409,15 @@ export class StudioEngine {
 
   /** Paint outstanding view or document changes now, outside the frame loop. */
   private flush(): void {
+    if (this.pendingRect && this.navigating) {
+      // Undo during a gesture makes the captured image out of date.
+      this.renderer.endNavigation()
+      this.viewDirty = true
+    }
     if (this.viewDirty) {
       this.viewDirty = false
       this.pendingRect = null
-      this.renderer.renderAll()
+      this.renderer.renderNavigation()
     }
     if (this.pendingRect) {
       this.renderer.renderDocumentRect(this.pendingRect)
