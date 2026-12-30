@@ -251,6 +251,17 @@ describe('StudioEngine rendering', () => {
     expect([canvas.width, canvas.height]).toEqual([WIDTH, HEIGHT])
   })
 
+  it('keeps the middle of the screen in place when an angle snaps to upright', () => {
+    const { engine } = setup()
+    engine.zoomBy(8)
+    const middle = { x: WIDTH / 2, y: HEIGHT / 2 }
+    const before = engine.cssToDocument(middle)
+    engine.rotateTo((3.5 * Math.PI) / 180)
+    const after = engine.cssToDocument(middle)
+    expect(engine.getState().angle).toBe(0)
+    expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(1)
+  })
+
   it('keeps the reference out of the artwork and of exports that leave it out', () => {
     const { canvas, engine, doc } = setup()
     const image = createTestCanvas(10, 10)
@@ -514,6 +525,17 @@ describe('InputController', () => {
     fire('pointermove', { pointerId: 3, x: 190, y: 220 })
     fire('pointerup', { pointerId: 3, x: 190, y: 220 })
     expect(doc.strokeCount).toBe(1)
+  })
+
+  it('starts a zoom from where the drawing finger is, not from where it began', () => {
+    const { engine, fire } = setupInput()
+    fire('pointerdown', { pointerId: 1, x: 100, y: 200 })
+    fire('pointermove', { pointerId: 1, x: 220, y: 200 })
+    fire('pointerdown', { pointerId: 2, x: 320, y: 200 })
+    const before = engine.getView()
+    fire('pointermove', { pointerId: 1, x: 221, y: 200 })
+    expect(engine.getView().scale / before.scale).toBeCloseTo(0.99, 1)
+    expect(Math.abs(engine.getView().tx - before.tx)).toBeLessThan(5)
   })
 
   it('records pen pressure and stops fingers from drawing afterwards', () => {

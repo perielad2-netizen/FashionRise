@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BRUSHES } from '../engine/brushes'
-import { sizeAt, sliderAt } from './brushSize'
+import { nudgeSize, sizeAt, sliderAt } from './brushSize'
 import { isLight, toHex, toHsv } from './color'
 
 describe('colors', () => {
@@ -17,4 +17,13 @@ it.each(Object.values(BRUSHES))('$name: the size slider covers its whole range',
   const [min, max] = brush.sizeRange
   expect([sizeAt(brush, 0), sizeAt(brush, 1)]).toEqual([min, max])
   expect(sizeAt(brush, sliderAt(brush, max / 2))).toBe(Math.round(max / 2))
+})
+
+it.each(Object.values(BRUSHES))('$name: keys reach both ends of the size range', (brush) => {
+  const [min, max] = brush.sizeRange
+  let size = min
+  for (let i = 0; i < 200; i += 1) size = nudgeSize(brush, size, 0.04)
+  expect(size).toBe(max)
+  for (let i = 0; i < 200; i += 1) size = nudgeSize(brush, size, -0.04)
+  expect(size).toBe(min)
 })

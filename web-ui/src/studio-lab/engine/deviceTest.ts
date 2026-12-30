@@ -241,6 +241,7 @@ export async function runDeviceTest(
 ): Promise<DeviceTest> {
   const { brush, color, settings } = engine.getState()
   const test: DeviceTest = { scenes: [], brushes: [] }
+  engine.setTesting(true)
   try {
     for (const scene of DEVICE_TEST_SCENES) {
       onProgress(scene.label)
@@ -260,6 +261,7 @@ export async function runDeviceTest(
       engine.setStyle({ brush: id, ...settings[id] })
     }
     engine.setStyle({ brush, color })
+    engine.setTesting(false)
     engine.perf.reset()
   }
 }

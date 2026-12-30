@@ -7,6 +7,7 @@
  *
  * Numbers depend on the machine. Compare engines within one run only.
  */
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -86,7 +87,10 @@ async function runCase(browser, engine, scenario, throttle) {
   const cdp = await context.newCDPSession(page)
   await cdp.send('Performance.enable')
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle })
+  const run = { id: randomBytes(3).toString('hex'), startedAt: new Date().toISOString(), pauses: [] }
   await page.evaluate(() => {
+    window.__tasks = []
+    new PerformanceObserver((list) => window.__tasks.push(...list.getEntries())).observe({ entryTypes: ['longtask'] })
     window.__frames = []
     const tick = (at) => {
       window.__frames.push(at)
@@ -104,8 +108,17 @@ async function runCase(browser, engine, scenario, throttle) {
       // A freeze is only recorded by the frame that follows it.
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const gaps = window.__frames.slice(1).map((at, i) => at - window.__frames[i])
+      // Without a long script in it, a pause came from the browser or this machine.
+      const pauses = gaps.flatMap((ms, i) => {
+        const [from, to] = [window.__frames[i], window.__frames[i + 1]]
+        const script = window.__tasks.reduce(
+          (sum, t) => sum + Math.max(0, Math.min(to, t.startTime + t.duration) - Math.max(from, t.startTime)),
+          0,
+        )
+        return ms > 80 ? [{ ms: Math.round(ms), cause: script >= ms / 2 ? 'script' : 'browser' }] : []
+      })
       window.__frames = window.__frames.slice(-1)
-      return gaps
+      return { gaps, pauses }
     })
   const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
 
@@ -141,7 +154,9 @@ async function runCase(browser, engine, scenario, throttle) {
     const b1 = await busy()
     // Includes any backlog the page still had to work through after the input ended.
     const elapsed = performance.now() - startedAt
-    drawGaps.push(...(await takeFrames()))
+    const drawn = await takeFrames()
+    drawGaps.push(...drawn.gaps)
+    run.pauses.push(...drawn.pauses.map((p) => ({ ...p, during: 'drawing' })))
     drawBusy += b1 - b0 - idlePerMs * elapsed
     drawMs += elapsed
     const b2 = await busy()
@@ -150,7 +165,9 @@ async function runCase(browser, engine, scenario, throttle) {
     await sleep(600)
     const b3 = await busy()
     releaseBusy += b3 - b2 - idlePerMs * (performance.now() - releasedAt)
-    releaseGaps.push(Math.max(...(await takeFrames())))
+    const released = await takeFrames()
+    releaseGaps.push(Math.max(...released.gaps))
+    run.pauses.push(...released.pauses.map((p) => ({ ...p, during: 'release' })))
     if (!pinch) kept.push((await page.evaluate(() => window.studioLabBench.lastStrokeSamples())) / total)
   }
   const stored = await page.evaluate(() => window.studioLabBench.strokeCount())
@@ -160,6 +177,7 @@ async function runCase(browser, engine, scenario, throttle) {
   await context.close()
   if (errors.length) throw new Error(`${engine.id}/${scenario.id}: ${errors.join('; ')}`)
   return {
+    run,
     fps: 1000 / (drawGaps.reduce((a, b) => a + b, 0) / drawGaps.length),
     missedPercent: (100 * drawGaps.filter((g) => g > 20).length) / drawGaps.length,
     frameP95: quantile(drawGaps, 0.95),
@@ -219,12 +237,12 @@ try {
           p95: round(quantile(gaps, 0.95)),
           max: round(Math.max(...gaps)),
         }
-        for (const key of Object.keys(runs[0]).filter((k) => k !== 'releaseGaps')) {
+        for (const key of Object.keys(runs[0]).filter((k) => k !== 'releaseGaps' && k !== 'run')) {
           row[key] =
             runs[0][key] === null ? null : Math.round(median(runs.map((r) => r[key])) * 10) / 10
         }
-        results.engines.push(row)
         console.log(JSON.stringify(row))
+        results.engines.push({ ...row, runs: runs.map((r) => ({ ...r.run, fps: round(r.fps) })) })
       }
     }
   }

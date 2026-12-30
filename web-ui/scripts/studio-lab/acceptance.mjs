@@ -171,6 +171,20 @@ const steps = {
     assert.equal((await stored()).strokes.length, before, 'undone strokes leave the saved design')
   },
 
+  async 'steady drawing without a pause is saved too'() {
+    const before = (await stored()).strokes.length
+    const until = Date.now() + 7000
+    let drawn = 0
+    while (Date.now() < until) {
+      await touch.stroke(line(100, 300 + (drawn % 20) * 8, 200, 300 + (drawn % 20) * 8, 0, 6))
+      drawn += 1
+    }
+    assert.ok((await stored()).strokes.length > before, 'some strokes are stored before any pause')
+    for (; drawn > 0; drawn -= 1) await press('Undo')
+    await saved()
+    assert.equal((await stored()).strokes.length, before)
+  },
+
   async 'layers: add, blend, clip, rename, lock, merge, and undo of one layer'() {
     await press('Layers')
     await press('Add layer')
@@ -275,14 +289,42 @@ const steps = {
     assert.equal((await stored()).strokes.length, before + 1)
   },
 
-  async 'a second tab cannot edit the same design'() {
+  async 'a second tab cannot edit the same design, and deleting there leaves no unsaved page'() {
     const first = page
     page = await visit()
     await page.getByRole('dialog', { name: 'Designs' }).waitFor()
     await notice('open in another tab')
+    await press('New design')
+    await press(/Standard/)
+    await press('Close')
+    await saved()
+    await press('Designs')
+    await press('Delete Untitled design 2')
+    await press('Delete')
+    // The only other design is open in the first tab, so there is nothing to go back to.
+    await page.getByRole('dialog', { name: 'Designs' }).waitFor()
+    await notice('open in another tab')
+    assert.equal(await button('Close').isVisible(), false, 'a design has to be chosen')
     await page.close()
     page = first
     touch = await touchInput(page)
+  },
+
+  async 'a dropped database connection is opened again'() {
+    const before = (await stored()).strokes.length
+    await page.evaluate(() => {
+      const real = IDBDatabase.prototype.transaction
+      IDBDatabase.prototype.transaction = function (...args) {
+        IDBDatabase.prototype.transaction = real
+        this.close()
+        return real.apply(this, args)
+      }
+    })
+    await touch.stroke(line(100, 500, 200, 520))
+    await saved()
+    assert.equal((await stored()).strokes.length, before + 1)
+    await press('Undo')
+    await saved()
   },
 
   async 'designs can be renamed, duplicated, created, reopened and deleted'() {
@@ -380,6 +422,23 @@ const steps = {
     await press('Undo')
     await press('Leave full screen')
     await button('Layers').waitFor()
+  },
+
+  async 'a sheet grows with a tap on its handle, and shrinks and closes when pulled down'() {
+    const sheet = page.getByRole('dialog', { name: 'Layers' })
+    const pull = async (distance) => {
+      await page.waitForTimeout(300)
+      const box = await sheet.boundingBox()
+      const [x, y] = [box.x + box.width / 2, box.y + 12]
+      await touch.stroke(line(x, y, x, y + distance))
+    }
+    await press('Layers')
+    await pull(0)
+    await button('Make panel smaller').waitFor()
+    await pull(160)
+    await button('Make panel larger').waitFor()
+    await pull(160)
+    await sheet.waitFor({ state: 'hidden' })
   },
 
   async 'export: white paper, transparent, and with the croquis only when asked'() {

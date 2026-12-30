@@ -47,15 +47,19 @@ const allOf = (projectId: string) => IDBKeyRange.bound([projectId], [projectId, 
  * transaction, so a crash leaves either the previous version or the new one.
  */
 export class ProjectStore {
-  private readonly db: IDBDatabase
+  private readonly userId: string
+  private db: IDBDatabase
 
-  private constructor(db: IDBDatabase) {
+  private constructor(userId: string, db: IDBDatabase) {
+    this.userId = userId
     this.db = db
-    // Let a newer version of the page upgrade the database.
-    db.onversionchange = () => db.close()
   }
 
   static async open(userId: string): Promise<ProjectStore> {
+    return new ProjectStore(userId, await ProjectStore.connect(userId))
+  }
+
+  private static async connect(userId: string): Promise<IDBDatabase> {
     const opening = indexedDB.open(`fashionrise-studio-lab:${userId}`, SCHEMA_VERSION)
     opening.onupgradeneeded = () => {
       const db = opening.result
@@ -64,7 +68,21 @@ export class ProjectStore {
       db.createObjectStore('strokes')
       db.createObjectStore('assets')
     }
-    return new ProjectStore(await request(opening))
+    const db = await request(opening)
+    // Let a newer version of the page upgrade the database.
+    db.onversionchange = () => db.close()
+    return db
+  }
+
+  /** Browsers sometimes drop the connection, for example after a long time in the background. */
+  private async begin(stores: string | string[], mode: IDBTransactionMode = 'readonly'): Promise<IDBTransaction> {
+    try {
+      return this.db.transaction(stores, mode)
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'InvalidStateError') throw error
+      this.db = await ProjectStore.connect(this.userId)
+      return this.db.transaction(stores, mode)
+    }
   }
 
   close(): void {
@@ -72,13 +90,13 @@ export class ProjectStore {
   }
 
   async list(): Promise<ProjectSummary[]> {
-    const tx = this.db.transaction('summaries')
+    const tx = await this.begin('summaries')
     const all: ProjectSummary[] = await request(tx.objectStore('summaries').getAll())
     return all.sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
   async load(id: string): Promise<StoredProject | null> {
-    const tx = this.db.transaction(['projects', 'strokes', 'assets'])
+    const tx = await this.begin(['projects', 'strokes', 'assets'])
     const [manifest, strokes, assetKeys, blobs] = await Promise.all([
       request<unknown>(tx.objectStore('projects').get(id)),
       request<SavedStroke[]>(tx.objectStore('strokes').getAll(allOf(id))),
@@ -96,7 +114,7 @@ export class ProjectStore {
   async save(save: ProjectSave): Promise<void> {
     const { manifest, preview } = save
     const { id, name, updatedAt } = manifest
-    const tx = this.db.transaction(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
+    const tx = await this.begin(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
     const done = finished(tx)
     try {
       const strokes = tx.objectStore('strokes')
@@ -118,7 +136,7 @@ export class ProjectStore {
   }
 
   async rename(id: string, name: string): Promise<void> {
-    const tx = this.db.transaction(['projects', 'summaries'], 'readwrite')
+    const tx = await this.begin(['projects', 'summaries'], 'readwrite')
     const done = finished(tx)
     for (const store of ['projects', 'summaries']) {
       const existing = tx.objectStore(store).get(id)
@@ -131,7 +149,7 @@ export class ProjectStore {
 
   /** Copies the stored records as they are, including parts this version does not know. */
   async duplicate(id: string, copy: { id: string; name: string; now: number }): Promise<void> {
-    const tx = this.db.transaction(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
+    const tx = await this.begin(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
     const done = finished(tx)
     const header = { id: copy.id, name: copy.name, updatedAt: copy.now }
     const project = tx.objectStore('projects').get(id)
@@ -157,7 +175,7 @@ export class ProjectStore {
   }
 
   async remove(id: string): Promise<void> {
-    const tx = this.db.transaction(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
+    const tx = await this.begin(['projects', 'summaries', 'strokes', 'assets'], 'readwrite')
     const done = finished(tx)
     tx.objectStore('projects').delete(id)
     tx.objectStore('summaries').delete(id)

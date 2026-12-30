@@ -72,9 +72,13 @@ function saveItem(item: LayerItem): SavedItem {
   return { type: 'group', id, items: items.map(saveItem), opacity, blend, clipped }
 }
 
-export function saveSide(doc: ArtworkDocument): SavedSide {
+/** `stored` is the side as last read, whose unknown fields are kept. */
+export function saveSide(doc: ArtworkDocument, stored?: SavedSide): SavedSide {
+  const before = new Map(stored?.layers.map((l) => [l.id, l]))
   return {
+    ...stored,
     layers: doc.layers.map(({ id, name, visible, locked, opacity, blend, clipped, items }) => ({
+      ...before.get(id),
       ...{ id, name, visible, locked, opacity, blend, clipped },
       items: items.map(saveItem),
     })),
@@ -103,8 +107,8 @@ export function saveStroke(stroke: StrokeRecord): SavedStroke {
 // --- Reading -----------------------------------------------------------------
 
 /**
- * Checks everything the editor relies on. Sections it does not know are left in
- * place, and callers write them back, so an older editor cannot erase them.
+ * Checks everything the editor relies on. Parts it does not know are left in
+ * place, and saving writes them back, so an older editor cannot erase them.
  */
 export function readManifest(raw: unknown): ProjectManifest {
   if (!isObject(raw) || raw.format !== FORMAT || typeof raw.version !== 'number') {

@@ -408,6 +408,8 @@ export class StudioRenderer {
   flatten(
     target: CanvasRenderingContext2D,
     options: { paper: boolean; reference: boolean },
+    /** Called before and after each block, which needs its tiles in full detail. */
+    around: { before: (block: Rect) => void; after: () => void },
   ): void {
     const { doc } = this
     const size = doc.tileSize * 2
@@ -426,7 +428,9 @@ export class StudioRenderer {
             ctx.fillRect(0, 0, size, size)
           }
           if (options.reference) this.drawReference(ctx, at)
+          around.before({ ...area, x, y })
           compositor.draw(ctx, doc, at, doc.layers, area)
+          around.after()
           target.drawImage(block, 0, 0, area.w, area.h, x, y, area.w, area.h)
         }
       }

@@ -126,7 +126,8 @@ export class BrushTextures {
    * so the rounding is dithered here; otherwise shading shows rings.
    */
   stamp(color: string, hardness: number, strength: number, variant: number): HTMLCanvasElement {
-    const level = Math.max(1, Math.round(strength * STAMP_LEVELS))
+    // Finer steps for weak dabs, where one step is a large share of the strength.
+    const level = Math.max(1, Math.round(Math.sqrt(strength) * STAMP_LEVELS))
     const edge = Math.round(hardness * 20)
     const key = `${color}${edge}/${level}/${variant}`
     const found = this.stamps.get(key)
@@ -141,7 +142,7 @@ export class BrushTextures {
       for (let x = 0; x < STAMP_SIZE; x += 1) {
         const distance = Math.hypot(x + 0.5 - half, y + 0.5 - half) / half
         const t = Math.min(1, Math.max(0, (distance - core) / (1 - core)))
-        const alpha = (255 * level * (1 - t * t) ** 2) / STAMP_LEVELS
+        const alpha = 255 * (level / STAMP_LEVELS) ** 2 * (1 - t * t) ** 2
         const at = (y * STAMP_SIZE + x) * 4
         image.data[at] = r
         image.data[at + 1] = g

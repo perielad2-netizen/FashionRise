@@ -139,6 +139,11 @@ def test_nothing_may_be_cached_or_indexed_and_the_lab_cannot_call_apis(lab):
     assert "connect-src 'none'" in lab("GET", "/studio-lab", {"Cookie": cookie})[2]["Content-Security-Policy"]
 
 
+def test_a_malformed_cookie_from_elsewhere_does_not_lock_the_owner_out(lab):
+    cookie = sign_in(lab)[1]
+    assert lab("GET", "/studio-lab", {"Cookie": f"odd one; a b=c; {cookie}"})[1] == "SECRET LAB PAGE"
+
+
 def test_the_cookie_is_locked_down(lab):
     headers = lab("POST", "/studio-lab/session", {"Authorization": "Bearer owner"})[2]
     for attribute in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/studio-lab"):

@@ -28,6 +28,8 @@ function draw(doc: ArtworkDocument, style: StrokeStyle, points: [number, number]
   doc.commitStroke(style, builder.samples, builder.marks)
 }
 
+const PAGE = { x: 0, y: 0, w: 300, h: 260 }
+
 const line = (y: number): [number, number][] =>
   Array.from({ length: 25 }, (_, i) => [20 + i * 10, y])
 
@@ -268,6 +270,16 @@ describe('brushes in a document', () => {
     expect(rgbaAt(layerPixels(doc), 300, 150, 100)[3]).toBeGreaterThan(once + 40)
   })
 
+  it('has an effect at every low airbrush flow', () => {
+    const strength = [0.02, 0.05, 0.1, 0.2, 0.3, 0.4].map((flow) => {
+      const doc = makeDocument()
+      draw(doc, { ...defaultStyle('airbrush', '#000000'), size: 60, flow }, line(100))
+      return layerPixels(doc).reduce((sum, v) => sum + v, 0)
+    })
+    expect(strength).toEqual([...strength].sort((a, b) => a - b))
+    expect(new Set(strength).size).toBe(strength.length)
+  })
+
   it('darkens where two marker strokes overlap but not within one', () => {
     const doc = makeDocument()
     const style = { ...defaultStyle('marker', '#cc6688'), size: 40 }
@@ -338,11 +350,11 @@ describe('layers', () => {
       expect(doc.layers).toContain(doc.activeLayer)
     }
     const check = () => {
-      doc.sharpenAll()
+      doc.sharpenArea(PAGE)
       const shown = doc.layers.map((l) => layerPixels(doc, l))
       const fresh = new ArtworkDocument({ width: 300, height: 260, tileSize: 64, createCanvas: createTestCanvas })
       fresh.loadLayers(doc.layers, doc.activeLayerId)
-      fresh.sharpenAll()
+      fresh.sharpenArea(PAGE)
       fresh.layers.forEach((l, i) => {
         expect(largestDifference(layerPixels(fresh, l), shown[i]!)).toBe(0)
       })
@@ -353,6 +365,79 @@ describe('layers', () => {
     expect(doc.strokeCount).toBe(0)
     while (doc.redo());
     check()
+  })
+
+  it('counts painting over a duplicate towards the memory limit', () => {
+    const doc = new ArtworkDocument({
+      ...{ width: 300, height: 260, tileSize: 64, createCanvas: createTestCanvas },
+      layerBytes: 64 * 64 * 4 * 8,
+    })
+    draw(doc, PEN, line(32))
+    doc.duplicateLayer(doc.activeLayerId)
+    expect(() => draw(doc, PEN, line(32))).toThrow(/memory limit/)
+  })
+
+  it('leaves history as it was when a step runs out of memory', () => {
+    const doc = new ArtworkDocument({
+      ...{ width: 300, height: 260, tileSize: 64, createCanvas: createTestCanvas },
+      ...{ historyBytes: 0, layerBytes: 64 * 64 * 4 * 10 },
+    })
+    const first = doc.activeLayer
+    const second = doc.addLayer()!
+    doc.activeLayerId = first.id
+    draw(doc, PEN, line(32))
+    draw(doc, PEN, line(96))
+    doc.undo()
+    doc.activeLayerId = second.id
+    draw(doc, PEN, line(160))
+    doc.activeLayerId = first.id
+    expect(() => doc.redoLayer()).toThrow(/memory limit/)
+    expect(doc.canRedoLayer).toBe(true)
+    expect(first.items).toHaveLength(1)
+  })
+
+  it('keeps clipped paint visible when a layer is added under it', () => {
+    const { doc, lower, upper } = twoLayers()
+    doc.updateLayer(upper.id, { clipped: true })
+    doc.activeLayerId = lower.id
+    expect(doc.addLayer()!.clipped).toBe(true)
+    doc.activeLayerId = upper.id
+    expect(doc.addLayer()!.clipped).toBe(false)
+  })
+
+  it('refuses merges that would change the picture', () => {
+    const { doc, lower, upper } = twoLayers()
+    const top = doc.addLayer()!
+    doc.updateLayer(top.id, { clipped: true })
+    expect(doc.mergeProblem(upper.id)).toMatch(/clipped to this one/)
+    doc.updateLayer(top.id, { clipped: false })
+    doc.updateLayer(lower.id, { blend: 'multiply' })
+    expect(doc.mergeProblem(upper.id)).toMatch(/blends with the page/)
+    doc.updateLayer(upper.id, { blend: 'multiply' })
+    expect(doc.mergeProblem(upper.id)).toBeNull()
+  })
+
+  it('keeps clipping when merging into a bottom layer that is marked clipped itself', () => {
+    const { doc, lower, upper } = twoLayers()
+    doc.updateLayer(lower.id, { clipped: true })
+    doc.updateLayer(upper.id, { clipped: true })
+    doc.mergeDown(upper.id)
+    expect(doc.activeLayer.items.at(-1)).toMatchObject({ kind: 'group', clipped: true })
+  })
+
+  it('saves memory on layers that share pixels, and frees all of a hidden side', () => {
+    const doc = makeDocument(64 * 64 * 4 * 2)
+    const { id } = doc.activeLayer
+    draw(doc, PEN, line(100))
+    doc.duplicateLayer(id)
+    doc.duplicateLayer(id)
+    doc.addLayer()
+    const full = doc.layerByteSize()
+    while (doc.reduceDetail(null, 0, 1));
+    expect(doc.layerByteSize()).toBe(full / 4)
+    expect(doc.historyByteSize()).toBeLessThanOrEqual(64 * 64 * 4 * 2)
+    doc.dropPixels()
+    expect(doc.layerByteSize() + doc.historyByteSize() + doc.pooledByteSize()).toBe(0)
   })
 
   it('combines an opacity drag into one undo step', () => {

@@ -42,7 +42,7 @@ export function Sheet(props: {
   const { onClose } = props
   const [tall, setTall] = useState(false)
   const [pull, setPull] = useState(0)
-  const startY = useRef<number | null>(null)
+  const start = useRef<{ y: number; onHandle: boolean } | null>(null)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose()
@@ -51,9 +51,11 @@ export function Sheet(props: {
   }, [onClose])
 
   const endPull = () => {
-    startY.current = null
+    const tapped = start.current?.onHandle && Math.abs(pull) < 6
+    start.current = null
     setPull(0)
-    if (pull < -DRAG_TO_CHANGE) setTall(true)
+    if (tapped) setTall(!tall)
+    else if (pull < -DRAG_TO_CHANGE) setTall(true)
     else if (pull > DRAG_TO_CHANGE && tall) setTall(false)
     else if (pull > DRAG_TO_CHANGE) onClose()
   }
@@ -71,12 +73,14 @@ export function Sheet(props: {
         <div
           className={styles.sheetHead}
           onPointerDown={(e) => {
-            if ((e.target as Element).closest('button')) return
-            startY.current = e.clientY
+            const button = (e.target as Element).closest('button')
+            const onHandle = button?.className === styles.handle
+            if (button && !onHandle) return
+            start.current = { y: e.clientY, onHandle }
             e.currentTarget.setPointerCapture(e.pointerId)
           }}
           onPointerMove={(e) => {
-            if (startY.current !== null) setPull(Math.max(tall ? 0 : -90, e.clientY - startY.current))
+            if (start.current) setPull(Math.max(tall ? 0 : -90, e.clientY - start.current.y))
           }}
           onPointerUp={endPull}
           onPointerCancel={endPull}
@@ -85,7 +89,8 @@ export function Sheet(props: {
             type="button"
             className={styles.handle}
             aria-label={tall ? 'Make panel smaller' : 'Make panel larger'}
-            onClick={() => setTall(!tall)}
+            // Pointers are handled above; this is for the keyboard.
+            onClick={(e) => e.detail === 0 && setTall(!tall)}
           />
           <h2>{props.title}</h2>
           {props.tools}
@@ -150,6 +155,8 @@ export function QuickSlider(props: {
   value: number
   shown: string
   onChange: (value: number) => void
+  /** One key press; `by` is part of the slider's length. */
+  onStep: (by: number) => void
   /** Shown beside the thumb while dragging. */
   bubble?: ReactNode
 }) {
@@ -185,7 +192,7 @@ export function QuickSlider(props: {
         const step = { ArrowUp: 0.02, ArrowRight: 0.02, ArrowDown: -0.02, ArrowLeft: -0.02 }[e.key]
         if (!step) return
         e.preventDefault()
-        set(value + step)
+        props.onStep(step)
       }}
     >
       <i />

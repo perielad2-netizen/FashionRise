@@ -57,6 +57,13 @@ describe('saving and loading', () => {
     expect(layers[0].items[0]).toBe(layers[1].items[0])
   })
 
+  it('keeps fields of sides and layers it does not know', () => {
+    const doc = documentWith(layer('a', [stroke('s')]))
+    const side = saveSide(doc)
+    const stored = { ...side, seams: 3, layers: [{ ...side.layers[0], fabric: 'silk' }] }
+    expect(saveSide(doc, stored)).toEqual(stored)
+  })
+
   it('leaves out and counts strokes that are missing or unreadable', () => {
     const doc = documentWith(layer('a', [stroke('good'), stroke('lost'), stroke('broken')]))
     const strokes = savedStrokes(doc)

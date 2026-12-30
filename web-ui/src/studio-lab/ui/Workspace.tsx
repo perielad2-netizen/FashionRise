@@ -11,7 +11,7 @@ import {
   Redo2,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ArtworkDocument } from '../engine/artworkDocument'
 import { BRUSHES } from '../engine/brushes'
 import { runDeviceTest, type DeviceTest } from '../engine/deviceTest'
@@ -22,7 +22,7 @@ import type { BrushId } from '../engine/types'
 import { messageOf, type SaveStatus, type SessionState } from '../project/session'
 import type { Studio } from '../StudioLabPage'
 import { BrushSheet } from './BrushSheet'
-import { sizeAt, sliderAt } from './brushSize'
+import { nudgeSize, sizeAt, sliderAt } from './brushSize'
 import { ColorSheet } from './ColorSheet'
 import { IconButton, QuickSlider } from './controls'
 import { CroquisSheet } from './CroquisSheet'
@@ -57,14 +57,18 @@ export function Workspace({ engine, input, session }: Studio) {
   const [lastBrush, setLastBrush] = useState<BrushId>(erasing ? 'ink' : state.brush)
   if (!erasing && lastBrush !== state.brush) setLastBrush(state.brush)
 
+  const running = useRef(false)
   const run = useCallback(
     async (label: string, task: () => Promise<void>) => {
+      if (running.current) return
+      running.current = true
       setBusy(label)
       try {
         await task()
       } catch (error) {
         engine.setNotice(messageOf(error))
       } finally {
+        running.current = false
         setBusy(null)
       }
     },
@@ -141,9 +145,12 @@ export function Workspace({ engine, input, session }: Studio) {
   const brush = BRUSHES[state.brush]
   const settings = state.settings[state.brush]
   const chrome = !testing
+  const setOpacity = (value: number) =>
+    engine.setStyle({ opacity: Math.max(0.02, Math.round(value * 100) / 100) })
 
   return (
     <>
+      <div className={styles.interface} inert={busy !== null}>
       {chrome && !immersive ? (
         <>
           <header className={styles.top}>
@@ -232,13 +239,15 @@ export function Workspace({ engine, input, session }: Studio) {
               value={sliderAt(brush, settings.size)}
               shown={`${settings.size} px`}
               onChange={(v) => engine.setStyle({ size: sizeAt(brush, v) })}
+              onStep={(by) => engine.setStyle({ size: nudgeSize(brush, settings.size, by) })}
               bubble={<SizeDot size={settings.size * engine.cssScale} color={erasing ? '#ffffff' : state.color} />}
             />
             <QuickSlider
               label={erasing ? 'Eraser strength' : 'Brush opacity'}
               value={settings.opacity}
               shown={`${Math.round(settings.opacity * 100)}%`}
-              onChange={(v) => engine.setStyle({ opacity: Math.max(0.02, Math.round(v * 100) / 100) })}
+              onChange={setOpacity}
+              onStep={(by) => setOpacity(Math.min(1, settings.opacity + by))}
             />
           </div>
         </>
@@ -275,7 +284,7 @@ export function Workspace({ engine, input, session }: Studio) {
       ) : null}
       {panel === 'menu' ? (
         <MenuSheet
-          hasReference={saved.reference !== null}
+          hasReference={saved.reference?.visible === true}
           hasReport={tests.hasReport}
           showPerf={showPerf}
           onExport={exportPng}
@@ -336,6 +345,7 @@ export function Workspace({ engine, input, session }: Studio) {
           {state.notice}
         </div>
       ) : null}
+      </div>
       {busy ? (
         <div className={styles.busy} role="status">
           <span>{busy}…</span>
@@ -368,8 +378,8 @@ function useShortcuts(engine: StudioEngine, blocked: boolean, pickTool: (eraser:
       if (key === '0') engine.fit()
       if (key === '[' || key === ']') {
         const { brush, settings } = engine.getState()
-        const at = sliderAt(BRUSHES[brush], settings[brush].size) + (key === ']' ? 0.04 : -0.04)
-        engine.setStyle({ size: sizeAt(BRUSHES[brush], Math.min(1, Math.max(0, at))) })
+        const by = key === ']' ? 0.04 : -0.04
+        engine.setStyle({ size: nudgeSize(BRUSHES[brush], settings[brush].size, by) })
       }
     }
     window.addEventListener('keydown', onKey)
@@ -400,6 +410,7 @@ function useDeviceTests(
     void run('Preparing the test drawing', async () => {
       const doc = engine.createDocument(DEFAULT_DOCUMENT)
       await fillWithStress(doc, 1000, 4)
+      engine.setTesting(true)
       setAside({ doc: engine.openDocument(doc), brush: engine.brush })
       engine.selectLayer(doc.layers[1]!.id)
       engine.setStyle({ brush: 'ink' })
@@ -418,6 +429,7 @@ function useDeviceTests(
     }
     engine.openDocument(aside.doc).dispose()
     engine.setStyle({ brush: aside.brush })
+    engine.setTesting(false)
     engine.fit()
     setAside(null)
     setRealInput(measured)

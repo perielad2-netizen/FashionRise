@@ -26,6 +26,8 @@ import { ProjectLock } from './projectLock'
 import type { ProjectStore, ProjectSummary, StoredProject } from './store'
 
 const SAVE_AFTER_MS = 1200
+/** Work without a pause is saved between two strokes after this long. */
+const SAVE_AT_LATEST_MS = 5000
 /** While the user is drawing, look again after this. */
 const RETRY_WHILE_BUSY_MS = 400
 const PREVIEW_EVERY_MS = 20_000
@@ -53,7 +55,7 @@ type Project = {
   side: SideId
   docs: Record<SideId, ArtworkDocument>
   /** The manifest as last read or written, with any sections this version does not know. */
-  stored: object
+  stored: Partial<ProjectManifest>
   savedStrokes: Set<string>
   /** Imported pictures by id, and which of them are already stored. */
   assets: Map<string, Blob>
@@ -64,7 +66,11 @@ type Project = {
   preview: { picture: string | null; stale: boolean; at: number }
   /** References whose picture could not be loaded now; they are saved unchanged. */
   unloaded: Partial<Record<SideId, SavedReference>>
+  /** Lets other tabs open the project. */
+  unlock: () => void
 }
+
+const ELSEWHERE = 'This design is open in another tab. Close it there first.'
 
 type StartResult = 'new' | 'open' | 'recovered' | 'list'
 
@@ -92,6 +98,7 @@ export class ProjectSession {
   private project: Project | null = null
   private state: SessionState = { project: null, save: 'saved', problem: null, reference: null, projects: [] }
   private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private unsavedSince: number | null = null
   /** Storage work runs one at a time, in order. */
   private queue: Promise<unknown> = Promise.resolve()
   private marker: Marker
@@ -215,6 +222,7 @@ export class ProjectSession {
     await this.leave()
     const now = Date.now()
     const id = crypto.randomUUID()
+    const unlock = await this.lock.take(id)
     const project: Project = {
       id,
       name: this.freeName('Untitled design'),
@@ -231,8 +239,8 @@ export class ProjectSession {
       ownRevision: 0,
       preview: { picture: null, stale: true, at: 0 },
       unloaded: {},
+      unlock: unlock ?? (() => undefined),
     }
-    await this.lock.acquire(id)
     this.show(project)
     if (croquis) await this.setCroquis(croquis)
     await this.saveNow(true)
@@ -241,17 +249,16 @@ export class ProjectSession {
 
   async open(id: string): Promise<void> {
     if (this.project?.id === id) return
-    // Checked before the current project is put away, so a refusal changes nothing.
-    if (!(await this.lock.isFree(id))) {
-      throw new Error('This project is open in another tab. Close it there first.')
-    }
+    // Taken before the current project is put away, so a refusal changes nothing.
+    const unlock = await this.lock.take(id)
+    if (!unlock) throw new Error(ELSEWHERE)
     this.engine.setNotice(null)
     this.writeMarker({ loading: id })
     let project: Project
     try {
       const stored = await this.queued(() => this.store.load(id))
       if (!stored) throw new Error('This project no longer exists.')
-      project = await this.read(stored)
+      project = { ...(await this.read(stored)), unlock }
       try {
         await this.leave()
         await project.docs[project.side].restorePixels()
@@ -259,15 +266,17 @@ export class ProjectSession {
         for (const side of SIDES) project.docs[side].dispose()
         throw error
       }
+    } catch (error) {
+      unlock()
+      throw error
     } finally {
       this.writeMarker({ loading: null })
     }
-    await this.lock.acquire(id)
     this.show(project)
     await this.refreshList()
   }
 
-  private async read({ manifest: raw, strokes, assets }: StoredProject): Promise<Project> {
+  private async read({ manifest: raw, strokes, assets }: StoredProject): Promise<Omit<Project, 'unlock'>> {
     const manifest = readManifest(raw)
     const size = { width: manifest.canvas.width, height: manifest.canvas.height }
     const docs = {} as Record<SideId, ArtworkDocument>
@@ -339,14 +348,19 @@ export class ProjectSession {
   private async leave(): Promise<void> {
     if (!this.project) return
     await this.saveNow(true)
-    if (this.state.save === 'failed') {
-      throw new Error('The open project could not be saved, so it stays open.')
+    const { project } = this
+    if (this.revision(project) !== project.savedRevision) {
+      throw new Error('The open design could not be saved, so it stays open.')
     }
-    const { docs, size } = this.project
+    this.putAway(project)
+  }
+
+  private putAway(project: Project): void {
+    this.cancelSave()
     this.project = null
-    this.engine.openDocument(this.engine.createDocument(size))
-    for (const side of SIDES) docs[side].dispose()
-    this.lock.release()
+    this.engine.openDocument(this.engine.createDocument(project.size))
+    for (const side of SIDES) project.docs[side].dispose()
+    project.unlock()
     this.publishProject()
   }
 
@@ -358,7 +372,10 @@ export class ProjectSession {
       this.project.ownRevision += 1
       this.publishProject()
       await this.saveNow()
-    } else await this.queued(() => this.store.rename(id, trimmed))
+    } else {
+      if (!(await this.lock.isFree(id))) throw new Error(ELSEWHERE)
+      await this.queued(() => this.store.rename(id, trimmed))
+    }
     await this.refreshList()
   }
 
@@ -370,21 +387,19 @@ export class ProjectSession {
     await this.refreshList()
   }
 
-  /** Deletes for good. Deleting the open project opens the next one, or a new one. */
+  /**
+   * Deletes for good. Deleting the open project opens the next one, or a new one. If
+   * that fails no project is open, and the user has to choose.
+   */
   async remove(id: string): Promise<void> {
-    if (this.project?.id === id) {
-      this.cancelSave()
-      const { docs, size } = this.project
-      this.project = null
-      this.engine.openDocument(this.engine.createDocument(size))
-      for (const side of SIDES) docs[side].dispose()
-    } else if (!(await this.lock.isFree(id))) {
-      throw new Error('This project is open in another tab. Close it there first.')
-    }
-    await this.queued(() => this.store.remove(id))
+    const open = this.project?.id === id ? this.project : null
+    if (!open && !(await this.lock.isFree(id))) throw new Error(ELSEWHERE)
+    await this.queued(async () => {
+      await this.store.remove(id)
+      if (open) this.putAway(open)
+    })
     await this.refreshList()
     if (this.project) return
-    this.lock.release()
     const next = this.state.projects[0]
     if (next) await this.open(next.id)
     else await this.create()
@@ -499,12 +514,15 @@ export class ProjectSession {
     if (this.project && this.revision(this.project) !== this.project.savedRevision) this.planSave()
   }
 
-  private planSave(delay = SAVE_AFTER_MS): void {
+  private planSave(retry = false): void {
     this.cancelSave()
+    this.unsavedSince ??= performance.now()
+    const latest = this.unsavedSince + SAVE_AT_LATEST_MS - performance.now()
+    const delay = retry ? RETRY_WHILE_BUSY_MS : Math.max(0, Math.min(SAVE_AFTER_MS, latest))
     if (this.state.save === 'saved') this.publish({ save: 'unsaved' })
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
-      if (this.engine.isBusy) this.planSave(RETRY_WHILE_BUSY_MS)
+      if (this.engine.isBusy) this.planSave(true)
       else void this.saveNow().catch(() => undefined)
     }, delay)
   }
@@ -549,9 +567,12 @@ export class ProjectSession {
     const manifest: ProjectManifest = {
       ...project.stored,
       ...{ format: FORMAT, version: FORMAT_VERSION, id, name, createdAt, updatedAt: project.updatedAt },
-      canvas: size,
+      canvas: { ...project.stored.canvas, ...size },
       activeSide: side,
-      sides: { front: saveSide(docs.front), back: saveSide(docs.back) },
+      sides: {
+        front: saveSide(docs.front, project.stored.sides?.front),
+        back: saveSide(docs.back, project.stored.sides?.back),
+      },
     }
     for (const s of SIDES) manifest.sides[s].reference ??= project.unloaded[s] ?? null
     const strokes = new Map(SIDES.flatMap((s) => [...strokesOf(docs[s])]).map((s) => [s.id, s]))
@@ -560,11 +581,11 @@ export class ProjectSession {
         source?.kind === 'import' ? [source.assetId] : [],
       ),
     )
+    const picture = drawsPreview ? this.drawPreview() : null
     try {
-      const picture = drawsPreview ? this.drawPreview() : preview.picture
       await this.store.save({
         manifest,
-        preview: picture,
+        preview: picture ?? preview.picture,
         newStrokes: [...strokes.values()].filter((s) => !project.savedStrokes.has(s.id)).map(saveStroke),
         removedStrokes: [...project.savedStrokes].filter((s) => !strokes.has(s)),
         newAssets: [...assetIds]
@@ -572,7 +593,7 @@ export class ProjectSession {
           .map((a) => ({ id: a, blob: project.assets.get(a)! })),
         removedAssets: [...project.savedAssets].filter((a) => !assetIds.has(a)),
       })
-      project.preview = drawsPreview ? { picture, stale: false, at: now } : { ...preview, stale: true }
+      project.preview = picture ? { picture, stale: false, at: now } : { ...preview, stale: true }
     } catch (error) {
       const full = error instanceof DOMException && error.name === 'QuotaExceededError'
       const problem = full
@@ -590,16 +611,24 @@ export class ProjectSession {
 
   private settle(project: Project, save: SaveStatus, problem: string | null = null): void {
     if (this.project !== project) return
-    if (save === 'saved' && this.revision(project) !== project.savedRevision) this.planSave()
-    this.publish({ save: this.saveTimer === null ? save : 'unsaved', problem })
+    if (save === 'saved') {
+      this.unsavedSince = null
+      if (this.revision(project) !== project.savedRevision) this.planSave()
+    }
+    this.publish({ save: save === 'saved' && this.saveTimer !== null ? 'unsaved' : save, problem })
   }
 
-  private drawPreview(): string {
-    const canvas = this.engine.drawPreview(PREVIEW_SIZE)
-    const picture = canvas.toDataURL('image/webp', 0.8)
-    canvas.width = 0
-    canvas.height = 0
-    return picture
+  /** Null when there is no memory for it, which must not stop the drawing from being saved. */
+  private drawPreview(): string | null {
+    try {
+      const canvas = this.engine.drawPreview(PREVIEW_SIZE)
+      const picture = canvas.toDataURL('image/webp', 0.8)
+      canvas.width = 0
+      canvas.height = 0
+      return picture
+    } catch {
+      return null
+    }
   }
 
   async dispose(): Promise<void> {
@@ -610,7 +639,7 @@ export class ProjectSession {
     const { project } = this
     await this.saveNow()
     this.project = null
-    this.lock.release()
+    project?.unlock()
     if (project) for (const side of SIDES) if (side !== project.side) project.docs[side].dispose()
     this.store.close()
   }

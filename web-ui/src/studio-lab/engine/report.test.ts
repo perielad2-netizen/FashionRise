@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { recordEngineWork } from './interruptions'
 import { PerfMonitor } from './perfMonitor'
 import { buildReport, type DeviceInfo } from './report'
 
@@ -15,7 +16,7 @@ const device: DeviceInfo = {
 function recorded(frameMs: number, releases: number[]) {
   const perf = new PerfMonitor()
   for (let i = 0; i < 100; i += 1) perf.frame(i * frameMs, 1, 1, null)
-  for (const ms of releases) perf.strokeRelease(0, ms, 0)
+  for (const ms of releases) perf.strokeRelease(0, ms)
   perf.strokeInput(120, { min: 0.1, max: 0.9 })
   return perf.snapshot()
 }
@@ -49,7 +50,7 @@ describe('PerfMonitor', () => {
     let at = 1000
     perf.frame(at, 0, 0, null)
     gaps.forEach((gap, i) => {
-      perf.busy(busy[i] ?? 0)
+      recordEngineWork(at, at + (busy[i] ?? 0))
       perf.frame((at += gap), 0, 0, null)
     })
     return perf.snapshot()
@@ -67,6 +68,17 @@ describe('PerfMonitor', () => {
     expect(fast.lateFramePercent).toBe(10)
     expect(fast.missedFramePercent).toBe(0)
     expect(run(repeat(16.7, 100)).lateFramePercent).toBe(0)
+  })
+
+  it('does not take a steady half rate for a slower display', () => {
+    expect(run(repeat(33.3, 100))).toMatchObject({ displayHz: 0, lateFramePercent: 100 })
+  })
+
+  it('blames the engine for a release that waited for its own slow frame', () => {
+    const perf = new PerfMonitor()
+    recordEngineWork(90_000, 90_200)
+    perf.strokeRelease(90_010, 90_220)
+    expect(perf.snapshot().pauses.map((p) => p.cause)).toEqual(['engine'])
   })
 
   it('tells engine pauses from browser pauses', () => {

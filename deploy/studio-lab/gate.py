@@ -26,7 +26,6 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -161,11 +160,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _signed_in(self) -> bool:
-        try:
-            morsel = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
-        except CookieError:
-            return False
-        return morsel is not None and self.gate.session_ok(morsel.value)
+        # The standard parser gives up on every cookie if one of them is malformed.
+        for pair in self.headers.get("Cookie", "").split(";"):
+            name, _, value = pair.strip().partition("=")
+            if name == COOKIE:
+                return self.gate.session_ok(value.strip('"'))
+        return False
 
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]

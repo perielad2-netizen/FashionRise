@@ -44,7 +44,9 @@ export function StudioLabPage() {
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(stage)
-    const keepPreferences = () => savePreferences(engine, userId)
+    const keepPreferences = () => {
+      if (!engine.isTesting()) savePreferences(engine, userId)
+    }
     window.addEventListener('pagehide', keepPreferences)
     document.addEventListener('visibilitychange', keepPreferences)
 

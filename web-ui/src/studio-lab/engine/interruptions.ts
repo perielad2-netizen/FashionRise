@@ -2,17 +2,24 @@
  * What the browser says about pauses the engine did not cause. Without this, a phone
  * call or a busy page would look like a slow drawing engine.
  */
-type Span = { from: number; to: number }
+export type Span = { from: number; to: number }
 
-const LIMIT = 500
+/** Enough to explain every frame the monitors keep. */
+const LIMIT = 20_000
 const hidden: Span[] = []
 const longTasks: Span[] = []
+const engineWork: Span[] = []
 let hiddenSince: number | null = null
 let watching = false
 
 function add(list: Span[], span: Span): void {
-  if (list.length >= LIMIT) list.shift()
+  if (list.length >= LIMIT) list.splice(0, LIMIT / 4)
   list.push(span)
+}
+
+/** The engine's own script. */
+export function recordEngineWork(from: number, to = performance.now()): void {
+  add(engineWork, { from, to })
 }
 
 export function watchInterruptions(): void {
@@ -46,4 +53,8 @@ export function wasHidden(span: Span): boolean {
 /** Time in tasks over 50 ms on the page's main thread, the engine's own included. */
 export function longTaskMs(span: Span): number {
   return overlap(longTasks, span)
+}
+
+export function engineMs(span: Span): number {
+  return overlap(engineWork, span)
 }

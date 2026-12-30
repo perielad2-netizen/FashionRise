@@ -235,12 +235,14 @@ export class ArtworkDocument {
     this.sharpen(layer, [...buckets.keys()])
     const before: TileSnapshot = new Map()
     const after: TileSnapshot = new Map()
+    // A tile shared with a duplicate stays in memory, so its replacement counts as new.
+    const shared = new Set(this.layers.filter((l) => l !== layer).flatMap((l) => [...l.tiles.values()]))
     let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tiles.tileBytes)
     try {
       for (const [key, indexes] of buckets) {
         const old = layer.tiles.get(key)
         if (!old && record.brush === 'eraser') continue
-        if (!old && (available -= 1) < 0) {
+        if ((!old || shared.has(old)) && (available -= 1) < 0) {
           throw new Error('This artwork has reached the memory limit. Delete a layer to continue.')
         }
         const tile = this.tiles.acquire(old)
@@ -258,14 +260,14 @@ export class ArtworkDocument {
 
   // --- Rebuilding and detail -----------------------------------------------
 
-  private rebuildLayer(layer: LabLayer): void {
-    layer.tiles = runToEnd(this.tiles.rebuild(layer.items))
+  private rebuildLayer(layer: LabLayer, items = layer.items): void {
+    layer.tiles = runToEnd(this.tiles.rebuild(items))
     layer.stale = false
   }
 
-  private rebuildTiles(layer: LabLayer, keys: number[]): void {
+  private rebuildTiles(layer: LabLayer, keys: number[], items = layer.items): void {
     const only = new Set(keys)
-    const fresh = runToEnd(this.tiles.rebuild(layer.items, only))
+    const fresh = runToEnd(this.tiles.rebuild(items, only))
     restoreTiles(layer, new Map(keys.map((key) => [key, fresh.get(key)])))
   }
 
@@ -283,9 +285,10 @@ export class ArtworkDocument {
     this.releaseTiles(old)
   }
 
-  /** Full detail everywhere, for export. */
-  sharpenAll(): void {
-    for (const layer of this.layers) if (layer.visible) this.sharpen(layer)
+  /** Full detail in one part of the page, for export. */
+  sharpenArea(area: Rect): void {
+    const keys = tilesIn(this, area)
+    for (const layer of this.layers) if (layer.visible) this.sharpen(layer, keys)
   }
 
   /**
@@ -293,23 +296,29 @@ export class ArtworkDocument {
    * full detail because their loss would show. Returns whether anything changed.
    */
   reduceDetail(sharp: Rect | null, limit: number, maxTiles: number): boolean {
-    let bytes = this.layerByteSize()
+    let excess = this.layerByteSize() - limit
     const keep = new Set(sharp ? tilesIn(this, sharp) : [])
-    let count = 0
+    const old: HTMLCanvasElement[] = []
     for (const layer of this.layers) {
       if (layer === this.activeLayer) continue
       for (const [key, tile] of layer.tiles) {
-        if (bytes <= limit || count >= maxTiles) return count > 0
-        if (this.isReduced(tile) || (layer.visible && keep.has(key))) continue
-        // Shared with the active layer, which keeps the full tile anyway.
-        if (this.activeLayer.tiles.get(key) === tile) continue
-        layer.tiles.set(key, this.tiles.halved(tile))
-        this.releaseTiles([tile])
-        bytes = this.layerByteSize()
-        count += 1
+        if (excess <= 0 || old.length >= maxTiles) break
+        if (this.isReduced(tile)) continue
+        // Duplicates share tiles, and keep sharing the smaller one.
+        const holders = this.layers.filter((l) => l.tiles.get(key) === tile)
+        if (holders.includes(this.activeLayer)) continue
+        if (keep.has(key) && holders.some((l) => l.visible)) continue
+        const half = this.tiles.halved(tile)
+        for (const holder of holders) holder.tiles.set(key, half)
+        old.push(tile)
+        excess -= byteSize(tile) - byteSize(half)
       }
     }
-    return count > 0
+    if (old.length === 0) return false
+    this.releaseTiles(old)
+    // Undo may still hold the full tiles, which now count against its own budget.
+    this.enforceHistoryBudget()
+    return true
   }
 
   /** Tiles that need full detail back: everything being drawn on, and what is seen close up. */
@@ -349,12 +358,13 @@ export class ArtworkDocument {
 
   /** Free every pixel; `restorePixels` brings them back from vectors. */
   dropPixels(): void {
-    this.dropHistoryPixels()
     const old = this.layers.flatMap((l) => [...l.tiles.values()])
     for (const layer of this.layers) {
       layer.tiles = new Map()
       layer.stale = true
     }
+    // After the layers, so tiles that history shared with them go too.
+    this.dropHistoryPixels()
     this.releaseTiles(old)
     this.tiles.dispose()
   }
@@ -380,6 +390,9 @@ export class ArtworkDocument {
   addLayer(name = this.nextLayerName()): LabLayer | null {
     if (this.layers.length >= MAX_LAYERS) return null
     const layer = newLayer(name)
+    // Between a layer and those clipped to it, a new one joins them. Otherwise they would
+    // be clipped to the new, empty layer and disappear.
+    layer.clipped = this.layers[this.layers.indexOf(this.activeLayer) + 1]?.clipped ?? false
     this.insertAbove(this.activeLayer, layer)
     return layer
   }
@@ -440,8 +453,21 @@ export class ArtworkDocument {
     if (!upper || !lower) return 'There is no layer below to merge into.'
     if (!upper.visible || !lower.visible) return 'Show both layers before merging them.'
     if (upper.locked || lower.locked) return 'Unlock both layers before merging them.'
-    if (lower.clipped && !upper.clipped) return 'The layer below is clipped. Release it before merging.'
+    if (this.isClipping(index - 1) && !upper.clipped) {
+      return 'The layer below is clipped. Release it before merging.'
+    }
+    if (!upper.clipped && this.isClipping(index + 1)) {
+      return 'Another layer is clipped to this one. Merge that one first.'
+    }
+    if (lower.blend !== 'normal' && lower.blend !== upper.blend) {
+      return 'The layer below blends with the page. Set it to Normal before merging.'
+    }
     return null
+  }
+
+  /** The bottom layer has nothing to be clipped to, whatever its setting says. */
+  private isClipping(index: number): boolean {
+    return index > 0 && this.layers[index]?.clipped === true
   }
 
   /** The upper layer becomes a group inside the lower one, so every stroke stays editable. */
@@ -459,7 +485,7 @@ export class ArtworkDocument {
       opacity: upper.opacity,
       blend: upper.blend,
       // Two layers clipped to the same base simply stack on each other.
-      clipped: upper.clipped && !lower.clipped,
+      clipped: upper.clipped && !this.isClipping(index - 1),
     }
     const merged: LabLayer = { ...lower, id: createId('layer'), items: [], tiles: new Map() }
     if (lower.opacity === 1) {
@@ -524,7 +550,8 @@ export class ArtworkDocument {
       last.layer === layer &&
       keys.join() === 'opacity' &&
       Object.keys(last.after).join() === 'opacity' &&
-      at - last.at < DRAG_PAUSE_MS
+      at - last.at < DRAG_PAUSE_MS &&
+      !this.undone.some((e) => !e.layer || e.layer === layer)
     ) {
       last.after = after
       last.at = at
@@ -582,12 +609,14 @@ export class ArtworkDocument {
   ): DocumentChange | null {
     const entry = from[index]
     if (!entry) return null
-    from.splice(index, 1)
-    to.push(entry)
     // Rebuilt tiles belong to no history step, so whatever replaces them must free them.
     const previous = entry.layer ? [...entry.layer.tiles.values()] : []
+    // This can run out of memory, and then the step must not count as taken.
     const change = apply(entry)
+    from.splice(index, 1)
+    to.push(entry)
     this.releaseTiles(previous)
+    this.enforceHistoryBudget()
     this.revision += 1
     return change
   }
@@ -595,33 +624,35 @@ export class ArtworkDocument {
   private revert(entry: HistoryEntry): DocumentChange {
     switch (entry.kind) {
       case 'layers':
+        this.restoreStale(entry.before)
         this.layers = entry.before
         this.activeLayerId = entry.activeBefore
-        this.restoreStaleLayers()
         return { rect: null, structural: true }
       case 'properties':
         Object.assign(entry.layer, entry.before)
         return { rect: null, structural: true }
       case 'clear':
-        entry.layer.items = entry.items
         if (entry.tiles) entry.layer.tiles = entry.tiles
-        else this.rebuildLayer(entry.layer)
+        else this.rebuildLayer(entry.layer, entry.items)
+        entry.layer.items = entry.items
         return { rect: null, structural: true }
-      case 'stroke':
+      case 'stroke': {
         // A new list, so work started on the old one notices the change.
-        entry.layer.items = entry.layer.items.slice(0, -1)
+        const items = entry.layer.items.slice(0, -1)
         if (entry.before) restoreTiles(entry.layer, entry.before)
-        else this.rebuildTiles(entry.layer, entry.keys)
+        else this.rebuildTiles(entry.layer, entry.keys, items)
+        entry.layer.items = items
         return this.changeForKeys(entry)
+      }
     }
   }
 
   private reapply(entry: HistoryEntry): DocumentChange {
     switch (entry.kind) {
       case 'layers':
+        this.restoreStale(entry.after)
         this.layers = entry.after
         this.activeLayerId = entry.activeAfter
-        this.restoreStaleLayers()
         return { rect: null, structural: true }
       case 'properties':
         Object.assign(entry.layer, entry.after)
@@ -656,8 +687,8 @@ export class ArtworkDocument {
     }
   }
 
-  private restoreStaleLayers(): void {
-    for (const layer of this.layers) if (layer.stale) this.rebuildLayer(layer)
+  private restoreStale(layers: LabLayer[]): void {
+    for (const layer of layers) if (layer.stale) this.rebuildLayer(layer)
   }
 
   /** A change to one layer keeps the redo steps of the others. */
@@ -776,6 +807,8 @@ export class ArtworkDocument {
     this.done = []
     this.undone = []
     for (const layer of this.layers) layer.tiles = new Map()
+    closePicture(this.reference)
+    this.reference = null
   }
 
   // --- Loading -------------------------------------------------------------
@@ -799,6 +832,7 @@ export class ArtworkDocument {
 
   /** The reference is separate from the artwork and has no undo steps. */
   setReference(reference: Reference | null): void {
+    if (this.reference?.image !== reference?.image) closePicture(this.reference)
     this.reference = reference
     this.revision += 1
   }
@@ -820,6 +854,11 @@ export class ArtworkDocument {
       )
     }
   }
+}
+
+/** An imported picture can hold many megabytes until it is closed. */
+function closePicture(reference: Reference | null): void {
+  if (reference && 'close' in reference.image) reference.image.close()
 }
 
 function newLayer(name: string): LabLayer {

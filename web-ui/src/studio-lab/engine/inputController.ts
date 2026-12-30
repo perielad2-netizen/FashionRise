@@ -1,5 +1,6 @@
 import { BRUSHES } from './brushes'
 import { FingerDynamics } from './fingerDynamics'
+import { recordEngineWork } from './interruptions'
 import type { InputSource, StudioEngine } from './studioEngine'
 import { twist, type Point } from './viewport'
 
@@ -29,9 +30,9 @@ function sourceOf(event: PointerEvent): InputSource {
 
 /**
  * Listens on the element around the canvas, because the canvas itself moves during
- * a gesture. One pointer draws and two fingers move, zoom and turn the page. A second finger cancels the stroke
- * the first one started. Once a pen has been used, fingers only navigate, so a
- * resting palm cannot draw.
+ * a gesture. One pointer draws and two fingers move, zoom and turn the page. A second
+ * finger cancels the stroke the first one started. Once a pen has been used, fingers
+ * only navigate, so a resting palm cannot draw.
  */
 export class InputController {
   private readonly engine: StudioEngine
@@ -164,7 +165,10 @@ export class InputController {
             : [this.dynamics.move(at, time, response), 0]
         this.engine.addSample(this.engine.cssToDocument(at), pressure, time, tilt)
       }
-      this.engine.countInputTime(performance.now() - startedAt)
+      recordEngineWork(startedAt)
+      // A second finger may land next, and the gesture starts from where this one is now.
+      const touch = this.touches.find((t) => t.id === event.pointerId)
+      if (touch) touch.at = this.local(event)
       return
     }
 

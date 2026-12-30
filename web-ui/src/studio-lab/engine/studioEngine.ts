@@ -7,7 +7,7 @@ import {
 } from './artworkDocument'
 import { BRUSHES, type BrushSettings } from './brushes'
 import { BrushPainter } from './brushPainter'
-import { watchInterruptions } from './interruptions'
+import { recordEngineWork, watchInterruptions } from './interruptions'
 import { afterNextPaint, PerfMonitor } from './perfMonitor'
 import { StudioRenderer } from './renderer'
 import { StrokeBuilder } from './strokeBuilder'
@@ -100,6 +100,7 @@ export class StudioEngine {
   brush: BrushId = 'ink'
 
   private color = '#1a1a1f'
+  private testing = false
   private settings = Object.fromEntries(
     Object.values(BRUSHES).map((b) => [b.id, b.defaults]),
   ) as Record<BrushId, BrushSettings>
@@ -127,8 +128,6 @@ export class StudioEngine {
   private pendingRect: Rect | null = null
   private pendingSamples = 0
   private oldestSampleAt: number | null = null
-  /** All script time the engine has used, to tell its own pauses from others. */
-  private scriptMs = 0
 
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private detailWork: Generator<void, boolean> | null = null
@@ -215,8 +214,9 @@ export class StudioEngine {
   rotateTo(angle: number): void {
     const center = { x: this.screen.width / 2, y: this.screen.height / 2 }
     const { view } = this.renderer
-    const turned = zoomView(view, this.doc, this.screen, 1, center, center, angle - view.angle)
-    this.applyView({ ...turned, angle: snapAngle(angle) })
+    const to = snapAngle(angle)
+    const turned = zoomView(view, this.doc, this.screen, 1, center, center, to - view.angle)
+    this.applyView({ ...turned, angle: to })
     this.publish()
   }
 
@@ -268,7 +268,7 @@ export class StudioEngine {
       if (this.turning) this.rotateTo(this.renderer.view.angle)
       this.turning = false
       this.viewDirty = true
-      this.timeRelease('navigationRelease', performance.now(), this.scriptMs)
+      this.timeRelease('navigationRelease', performance.now())
     }
     this.breakRun()
     this.schedule()
@@ -286,21 +286,11 @@ export class StudioEngine {
     for (const monitor of this.monitors) monitor.breakRun()
   }
 
-  /** Script time outside frames, reported by whoever handles input. */
-  countInputTime(ms: number): void {
-    this.scriptMs += ms
-    for (const monitor of this.monitors) monitor.busy(ms)
-  }
-
-  private timeRelease(
-    kind: 'strokeRelease' | 'navigationRelease',
-    releasedAt: number,
-    scriptBefore: number,
-  ): void {
+  private timeRelease(kind: 'strokeRelease' | 'navigationRelease', releasedAt: number): void {
     const monitors = this.monitors
     afterNextPaint(() => {
       const now = performance.now()
-      for (const monitor of monitors) monitor[kind](releasedAt, now, this.scriptMs - scriptBefore)
+      for (const monitor of monitors) monitor[kind](releasedAt, now)
     })
   }
 
@@ -402,7 +392,6 @@ export class StudioEngine {
     const { builder, strokeStyle } = this
     if (!builder || !strokeStyle) return
     const startedAt = performance.now()
-    const scriptBefore = this.scriptMs
     builder.finish()
     this.builder = null
     const liveArea = this.renderer.endStroke()
@@ -414,14 +403,14 @@ export class StudioEngine {
     }
     this.renderer.renderDocumentRect(change.rect, liveArea)
     const commitMs = performance.now() - startedAt
-    this.scriptMs += commitMs
+    recordEngineWork(startedAt)
     const { samples, firstAt, lastAt, pressure } = this.strokeInput
     for (const monitor of this.monitors) {
       monitor.commit(commitMs)
       // A tap has no duration to derive a rate from.
       if (lastAt > firstAt) monitor.strokeInput((1000 * (samples - 1)) / (lastAt - firstAt), pressure)
     }
-    this.timeRelease('strokeRelease', Math.min(releasedAt || startedAt, startedAt), scriptBefore)
+    this.timeRelease('strokeRelease', Math.min(releasedAt || startedAt, startedAt))
     this.clearPendingSamples()
     this.breakRun()
     if (change.rect) this.publish()
@@ -463,7 +452,13 @@ export class StudioEngine {
 
   private historyStep(step: () => DocumentChange | null): void {
     const startedAt = performance.now()
-    const change = step()
+    let change: DocumentChange | null
+    try {
+      change = step()
+    } catch (error) {
+      this.setNotice(error instanceof Error ? error.message : 'There is not enough memory for this step.')
+      return
+    }
     if (!change) return
     if (change.structural) this.repaintLayers()
     else if (change.rect) {
@@ -540,6 +535,7 @@ export class StudioEngine {
 
   /** Repaint after the reference picture changed. */
   refresh(): void {
+    this.cancelStroke()
     this.repaintLayers()
     this.publish()
   }
@@ -567,6 +563,15 @@ export class StudioEngine {
     return this.doc
   }
 
+  /** A device test uses its own pages and brushes, which must not be kept. */
+  setTesting(on: boolean): void {
+    this.testing = on
+  }
+
+  isTesting(): boolean {
+    return this.testing
+  }
+
   createDocument(size: Size): ArtworkDocument {
     return new ArtworkDocument({ ...size, createCanvas: this.createCanvas, painter: this.painter })
   }
@@ -588,10 +593,13 @@ export class StudioEngine {
   async exportPng(options: { paper: boolean; reference: boolean }): Promise<Blob> {
     this.cancelStroke()
     this.stopIdleWork()
-    this.doc.sharpenAll()
     const canvas = this.createCanvas(this.doc.width, this.doc.height)
     try {
-      this.renderer.flatten(context2d(canvas), options)
+      const limit = Math.max(COMFORTABLE_LAYER_BYTES, this.doc.layerByteSize())
+      this.renderer.flatten(context2d(canvas), options, {
+        before: (block) => this.doc.sharpenArea(block),
+        after: () => this.doc.reduceDetail(this.sharpArea(), limit, Infinity),
+      })
       return await new Promise((resolve, reject) => {
         canvas.toBlob(
           (blob) => (blob ? resolve(blob) : reject(new Error('This artwork is too large to export on this device.'))),
@@ -674,7 +682,7 @@ export class StudioEngine {
       this.prepareCaches()
       this.planIdleWork(IDLE_AFTER_MS)
     }
-    this.scriptMs += performance.now() - startedAt
+    recordEngineWork(startedAt)
     this.clearPendingSamples()
   }
 

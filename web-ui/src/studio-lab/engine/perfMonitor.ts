@@ -1,10 +1,11 @@
-import { longTaskMs, wasHidden } from './interruptions'
+import { engineMs, longTaskMs, wasHidden, type Span } from './interruptions'
 
 /** One 60 Hz frame plus scheduling jitter. Kept so results compare with earlier phases. */
 const SLOW_FRAME_MS = 20
 /** Gaps this long are noticeable, so they are listed with their cause. */
 const PAUSE_MS = 80
-const DISPLAY_RATES = [240, 165, 144, 120, 90, 72, 60, 50, 48, 30]
+/** Slower rates are left out: they would excuse an engine that manages only half the frames. */
+const DISPLAY_RATES = [240, 165, 144, 120, 90, 72, 60]
 
 export type Distribution = {
   count: number
@@ -94,16 +95,15 @@ function push<T>(list: T[], value: T): void {
   list.push(value)
 }
 
-type Delay = { from: number; to: number; engineMs: number }
-
-function causeOf(delay: Delay): PauseCause {
+function causeOf(delay: Span): PauseCause {
   const half = (delay.to - delay.from) / 2
   if (wasHidden(delay)) return 'hidden'
-  if (delay.engineMs >= half) return 'engine'
-  return longTaskMs(delay) - delay.engineMs >= half ? 'page' : 'browser'
+  const own = engineMs(delay)
+  if (own >= half) return 'engine'
+  return longTaskMs(delay) - own >= half ? 'page' : 'browser'
 }
 
-const ms = ({ from, to }: Delay) => to - from
+const ms = ({ from, to }: Span) => to - from
 
 function createRunId(): string {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -113,12 +113,12 @@ function createRunId(): string {
 export class PerfMonitor {
   private runId = createRunId()
   private startedAt: string | null = null
-  private intervals: Delay[] = []
+  private intervals: Span[] = []
   private render: number[] = []
   private latency: number[] = []
   private commits: number[] = []
-  private strokeReleases: Delay[] = []
-  private navigationReleases: Delay[] = []
+  private strokeReleases: Span[] = []
+  private navigationReleases: Span[] = []
   private sampleRates: number[] = []
   private pressure: { min: number; max: number } | null = null
   private history: number[] = []
@@ -126,16 +126,13 @@ export class PerfMonitor {
   private samples = 0
   private sampledFrames = 0
   private lastFrameAt: number | null = null
-  /** Engine script time since the last frame started. */
-  private busyMs = 0
 
   frame(frameAt: number, renderMs: number, samples: number, oldestSampleAt: number | null): void {
     this.startedAt ??= new Date().toISOString()
     if (this.lastFrameAt !== null) {
-      push(this.intervals, { from: this.lastFrameAt, to: frameAt, engineMs: this.busyMs })
+      push(this.intervals, { from: this.lastFrameAt, to: frameAt })
     }
     this.lastFrameAt = frameAt
-    this.busyMs = renderMs
     push(this.render, renderMs)
     if (samples > 0) {
       this.samples += samples
@@ -146,15 +143,9 @@ export class PerfMonitor {
     }
   }
 
-  /** Engine script outside the frame callback, such as handling input. */
-  busy(spentMs: number): void {
-    this.busyMs += spentMs
-  }
-
   /** The next frame starts a new run of frames, so its gap is not counted. */
   breakRun(): void {
     this.lastFrameAt = null
-    this.busyMs = 0
   }
 
   commit(spentMs: number): void {
@@ -169,12 +160,12 @@ export class PerfMonitor {
     }
   }
 
-  strokeRelease(from: number, to: number, engineMs: number): void {
-    push(this.strokeReleases, { from, to, engineMs })
+  strokeRelease(from: number, to: number): void {
+    push(this.strokeReleases, { from, to })
   }
 
-  navigationRelease(from: number, to: number, engineMs: number): void {
-    push(this.navigationReleases, { from, to, engineMs })
+  navigationRelease(from: number, to: number): void {
+    push(this.navigationReleases, { from, to })
   }
 
   historyStep(spentMs: number): void {
@@ -201,17 +192,16 @@ export class PerfMonitor {
     this.samples = 0
     this.sampledFrames = 0
     this.lastFrameAt = null
-    this.busyMs = 0
   }
 
   snapshot(): PerfSnapshot {
-    const visible = (delays: Delay[]) => delays.filter((d) => !wasHidden(d)).map(ms)
+    const visible = (delays: Span[]) => delays.filter((d) => !wasHidden(d)).map(ms)
     const intervals = visible(this.intervals)
     const frameInterval = distribution(intervals)
     const displayHz = estimateDisplayHz(intervals)
     const share = (limit: number) =>
       intervals.length > 0 ? (100 * intervals.filter((v) => v > limit).length) / intervals.length : 0
-    const pausesIn = (delays: Delay[], during: Pause['during']): Pause[] =>
+    const pausesIn = (delays: Span[], during: Pause['during']): Pause[] =>
       delays
         .filter((d) => ms(d) > PAUSE_MS)
         .map((d) => ({ ms: ms(d), cause: causeOf(d), during }))
