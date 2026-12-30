@@ -41,6 +41,7 @@ const SCENARIOS = [
   { id: 'long', label: 'One 8-second stroke', existing: 0, strokes: 1, ms: 8000 },
   { id: 'brushes', label: 'Every brush, 1,000-stroke artwork', existing: 1000, strokes: 4, ms: 700 },
   { id: 'pinch', label: 'Pinch zoom, 1,000-stroke artwork', existing: 1000, strokes: 0, ms: 2500 },
+  { id: 'turn', label: 'Pinch and turn, 1,000-stroke artwork', existing: 1000, strokes: 0, ms: 2500, twist: 0.6 },
 ]
 const ENGINES = [
   { id: 'current', label: 'Current engine, ink brush', query: 'engine=current&brush=tapered' },
@@ -68,11 +69,15 @@ function strokePoint(index, t, ms) {
   }
 }
 
-function pinchPoints(t) {
+/** Turning by `twist` radians on the way. */
+function pinchPoints(t, twist = 0) {
   const spread = 60 + 90 * Math.sin(Math.PI * t)
+  const x = spread * Math.cos(twist * t)
+  const y = spread * Math.sin(twist * t)
+  const middle = 420 + 20 * t
   return [
-    { x: 195 - spread, y: 420, id: 1 },
-    { x: 195 + spread, y: 420 + 40 * t, id: 2 },
+    { x: 195 - x, y: middle - y, id: 1 },
+    { x: 195 + x, y: middle + y, id: 2 },
   ]
 }
 
@@ -136,7 +141,7 @@ async function runCase(browser, engine, scenario, throttle) {
   let drawMs = 0
   const gestures = scenario.strokes || 1
   const pinch = scenario.strokes === 0
-  const pointsAt = (s, t) => (pinch ? pinchPoints(t) : [strokePoint(s, t, scenario.ms)])
+  const pointsAt = (s, t) => (pinch ? pinchPoints(t, scenario.twist) : [strokePoint(s, t, scenario.ms)])
   for (let s = 0; s < gestures; s += 1) {
     const total = Math.round((scenario.ms / 1000) * RATE)
     await takeFrames()

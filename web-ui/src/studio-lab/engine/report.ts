@@ -84,7 +84,7 @@ function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
   const { label, document, layers, strokes } = result.scene
   const title = `${label} (${document.width}x${document.height}, ${layers} ${layers === 1 ? 'layer' : 'layers'}, ${strokes} strokes)`
   if ('error' in result) return [title, `  Did not finish: ${result.error}`]
-  const { layers: art, history, screen } = result.memoryMb
+  const { drawing, resting } = result.memoryMb
   return [
     title,
     runLine(result.draw),
@@ -94,7 +94,7 @@ function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
     ...frames('Zoom', result.navigate),
     `  Zoom release: ${spread(result.navigate.navigationRelease)}`,
     `  Undo: ${spread(result.history)}`,
-    `  Memory: ${art + history + screen} MB`,
+    `  Memory: ${drawing} MB while drawing without a pause, ${resting} MB after a pause`,
   ]
 }
 

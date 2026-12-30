@@ -64,7 +64,8 @@ export type DeviceTestResult = {
   history: Distribution
   /** The same steps after their pixels were dropped, so tiles are rebuilt from vectors. */
   historyRebuild: Distribution
-  memoryMb: { layers: number; history: number; screen: number }
+  /** The most in use while drawing without a pause, and once a pause let the engine save some. */
+  memoryMb: { drawing: number; resting: number }
 }
 
 /** Matches a fast digitizer: several samples arrive for every displayed frame. */
@@ -142,6 +143,26 @@ async function undoRedoAll(engine: StudioEngine, steps: number): Promise<Distrib
   return engine.perf.snapshot().history
 }
 
+function totalMemory(engine: StudioEngine): number {
+  const { layers, history, screen } = engine.memoryBytes()
+  return Math.round((layers + history + screen) / 1024 / 1024)
+}
+
+const REST_CHECK_MS = 700
+const REST_AT_MOST_MS = 8000
+
+/** Waits until the engine stops giving memory back. */
+async function memoryAtRest(engine: StudioEngine): Promise<number> {
+  const until = performance.now() + REST_AT_MOST_MS
+  let last = -1
+  for (let now = totalMemory(engine); now !== last && performance.now() < until; now = totalMemory(engine)) {
+    last = now
+    await new Promise((resolve) => setTimeout(resolve, REST_CHECK_MS))
+    await nextFrame(engine)
+  }
+  return totalMemory(engine)
+}
+
 export async function runScene(
   engine: StudioEngine,
   scene: DeviceTestScene,
@@ -169,7 +190,8 @@ export async function runScene(
     }
     await nextFrame(engine)
     const draw = engine.perf.snapshot()
-    const memory = engine.memoryBytes()
+    const drawing = totalMemory(engine)
+    const resting = await memoryAtRest(engine)
 
     const history = await undoRedoAll(engine, scene.drawnStrokes)
     doc.dropHistoryPixels()
@@ -181,7 +203,6 @@ export async function runScene(
     await nextFrame(engine)
     const navigation = engine.perf.snapshot()
 
-    const mb = (bytes: number) => Math.round(bytes / 1024 / 1024)
     return {
       scene,
       loadMs,
@@ -189,11 +210,7 @@ export async function runScene(
       navigate: navigation,
       history,
       historyRebuild,
-      memoryMb: {
-        layers: mb(memory.layers),
-        history: mb(memory.history),
-        screen: mb(memory.screen),
-      },
+      memoryMb: { drawing, resting },
     }
   } finally {
     engine.openDocument(previous).dispose()
