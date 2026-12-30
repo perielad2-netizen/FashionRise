@@ -1,8 +1,8 @@
 import { BRUSHES } from './brushes'
-import type { Distribution, PerfSnapshot } from './perfMonitor'
+import { distribution, PerfMonitor, type Distribution, type PerfSnapshot } from './perfMonitor'
 import { fillWithStress, seededRandom, wanderingPath } from './stressScene'
 import type { StudioEngine } from './studioEngine'
-import type { BrushId } from './types'
+import { createId, type BrushId, type FabricId, type LayerFill } from './types'
 import type { Point, Size } from './viewport'
 
 export type DeviceTestScene = {
@@ -49,9 +49,27 @@ export const DEVICE_TEST_SCENES: DeviceTestScene[] = [
 /** `first` is one stroke right after picking the brush, with none of its textures prepared. */
 export type BrushTestResult = { brush: BrushId; first: PerfSnapshot; draw: PerfSnapshot }
 
+export type GarmentTestResult = {
+  scene: DeviceTestScene
+  /** From a tap to the shape on the screen. */
+  tap: Distribution
+  /** The same after a slider moved. */
+  refine: Distribution
+  recolor: PerfSnapshot
+  /** Moving, turning and resizing a fabric. */
+  fabric: PerfSnapshot
+  /** Drawing lines above three garments with fabrics. */
+  over: PerfSnapshot
+  /** Drawing on a layer that only shows inside a garment. */
+  inside: PerfSnapshot
+  navigate: PerfSnapshot
+  memoryMb: number
+}
+
 export type DeviceTest = {
   scenes: (DeviceTestResult | DeviceTestFailure)[]
   brushes: BrushTestResult[]
+  garments: (GarmentTestResult | DeviceTestFailure)[]
 }
 
 export type DeviceTestFailure = { scene: DeviceTestScene; error: string }
@@ -292,6 +310,128 @@ export async function runBrushScene(engine: StudioEngine): Promise<BrushTestResu
   }
 }
 
+const GARMENT_STROKES = 4
+const GARMENT_STROKE_MS = 700
+const DRAG_MS = 1500
+const TAPS = 4
+
+/** Garments the size of real ones: a top, trousers and a wide skirt. */
+const GARMENTS: { shape: number[]; fabric: FabricId }[] = [
+  { shape: [0.3, 0.18, 0.7, 0.18, 0.74, 0.42, 0.26, 0.42], fabric: 'silk' },
+  { shape: [0.32, 0.44, 0.68, 0.44, 0.72, 0.92, 0.55, 0.92, 0.5, 0.55, 0.45, 0.92, 0.28, 0.92], fabric: 'denim' },
+  { shape: [0.04, 0.5, 0.24, 0.5, 0.26, 0.86, 0.02, 0.86], fabric: 'lace' },
+]
+
+/** Calls `change` before every frame, as a finger on a slider does. */
+async function drag(engine: StudioEngine, change: (t: number) => void): Promise<PerfSnapshot> {
+  await untilSteady(engine)
+  const perf = new PerfMonitor()
+  const startedAt = performance.now()
+  for (let t = 0; t < 1; t = (performance.now() - startedAt) / DRAG_MS) {
+    change(t)
+    await nextFrame(engine)
+    perf.frame(performance.now(), 0, 0, null)
+  }
+  return perf.snapshot()
+}
+
+async function drawSome(engine: StudioEngine, page: Size, unit: number): Promise<PerfSnapshot> {
+  await untilSteady(engine)
+  const random = seededRandom(23)
+  engine.perf.reset()
+  for (let i = 0; i < GARMENT_STROKES; i += 1) {
+    const samples = Math.round((GARMENT_STROKE_MS / 1000) * SAMPLES_PER_SECOND)
+    await drawScriptedStroke(engine, wanderingPath(random, page, samples, 14 * unit), GARMENT_STROKE_MS, (i * 5) % 16)
+  }
+  await nextFrame(engine)
+  await nextFrame(engine)
+  return engine.perf.snapshot()
+}
+
+/** Finding, colouring and dressing garments on artwork that is already heavy. */
+export async function runGarmentScene(
+  engine: StudioEngine,
+  scene: DeviceTestScene,
+  center: Point,
+): Promise<GarmentTestResult> {
+  const page = scene.document
+  const doc = engine.createDocument(page)
+  await fillWithStress(doc, scene.strokes, scene.layers)
+  const previous = engine.openDocument(doc)
+  try {
+    const unit = page.width / 2048
+    engine.setStyle({ brush: 'ink', size: 14 * unit })
+    await untilSteady(engine)
+
+    const taps: number[] = []
+    const refines: number[] = []
+    for (let i = 0; i < TAPS; i += 1) {
+      const step = { mode: 'add', kind: 'tap', x: page.width * (0.2 + 0.2 * i), y: page.height * 0.5 } as const
+      const find = (grow: number) =>
+        engine.worker.findArea({
+          ...{ page, base: null, steps: [step], allowOpen: true },
+          settings: { tolerance: 0.35, gap: 24, grow, smooth: 2 },
+        })
+      const startedAt = performance.now()
+      await engine.worker.setPicture(await engine.samplePicture('visible'))
+      await find(0)
+      await nextFrame(engine)
+      taps.push(performance.now() - startedAt)
+      const refinedAt = performance.now()
+      await find(4)
+      await nextFrame(engine)
+      refines.push(performance.now() - refinedAt)
+    }
+
+    const fills = GARMENTS.map(({ shape, fabric }, i) => {
+      const id = createId('garment')
+      const rings = [Float32Array.from(shape, (v, at) => v * (at % 2 ? page.height : page.width))]
+      const fill: LayerFill = {
+        color: '#7fa6cf',
+        lining: false,
+        fabric: {
+          ...{ source: { kind: 'builtin', id: fabric }, repeat: 'straight', tint: null },
+          ...{ scale: 1, angle: 0, opacity: 1, x: page.width / 2, y: page.height / 2 },
+        },
+      }
+      engine.showDraft({ id, name: `Garment ${i + 1}`, rings, material: null }, { fill, onTop: false })
+      engine.editGarments((d) => d.keepDraft())
+      return { id, rings, fill, layerId: doc.fillLayer(id)!.id }
+    })
+    await engine.fabricsReady()
+
+    const trousers = fills[1]!
+    const { fabric } = trousers.fill
+    engine.focusGarment(trousers.rings, trousers.layerId)
+    const recolor = await drag(engine, (t) => {
+      const red = Math.round(255 * t).toString(16).padStart(2, '0')
+      engine.setFill(trousers.layerId, { ...trousers.fill, color: `#${red}5080`, fabric: null })
+    })
+    const dressed = await drag(engine, (t) => {
+      const placed = { ...fabric!, x: page.width * (0.4 + 0.2 * t), scale: 0.5 + 1.5 * t, angle: Math.round(90 * t) }
+      engine.setFill(trousers.layerId, { ...trousers.fill, fabric: placed })
+    })
+    engine.focusGarment(null)
+
+    engine.selectLayer(doc.layers.filter((l) => !l.fill).at(-1)!.id)
+    const over = await drawSome(engine, page, unit)
+    engine.editGarments((d) => d.paintInside(trousers.id) !== null)
+    const inside = await drawSome(engine, page, unit)
+    engine.perf.reset()
+    for (let i = 0; i < ZOOM_GESTURES; i += 1) await navigate(engine, center)
+    await nextFrame(engine)
+    await nextFrame(engine)
+    return {
+      ...{ scene, tap: distribution(taps), refine: distribution(refines), recolor, fabric: dressed, over, inside },
+      navigate: engine.perf.snapshot(),
+      memoryMb: totalMemory(engine),
+    }
+  } finally {
+    engine.focusGarment(null)
+    engine.openDocument(previous).dispose()
+  }
+}
+
 /** Runs everything on temporary documents, then restores the user's brush. */
 export async function runDeviceTest(
   engine: StudioEngine,
@@ -299,7 +439,7 @@ export async function runDeviceTest(
   onProgress: (label: string) => void,
 ): Promise<DeviceTest> {
   const { brush, color, settings } = engine.getState()
-  const test: DeviceTest = { scenes: [], brushes: [] }
+  const test: DeviceTest = { scenes: [], brushes: [], garments: [] }
   engine.setTesting(true)
   try {
     for (const scene of DEVICE_TEST_SCENES) {
@@ -314,6 +454,15 @@ export async function runDeviceTest(
     }
     onProgress('Brushes')
     test.brushes = await runBrushScene(engine)
+    for (const scene of DEVICE_TEST_SCENES.filter((s) => s.strokes > 0)) {
+      onProgress(`Garments, ${scene.label.toLowerCase()}`)
+      try {
+        test.garments.push(await runGarmentScene(engine, scene, center))
+      } catch (error) {
+        if (engine.isDisposed) throw error
+        test.garments.push({ scene, error: error instanceof Error ? error.message : 'Failed' })
+      }
+    }
     return test
   } finally {
     for (const id of Object.values(BRUSHES).map((b) => b.id)) {

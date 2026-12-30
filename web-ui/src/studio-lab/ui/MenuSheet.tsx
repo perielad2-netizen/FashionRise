@@ -39,7 +39,7 @@ export function MenuSheet(props: {
       </button>
       <h3>Test this device</h3>
       <button type="button" className={styles.wide} onClick={props.onDeviceTest}>
-        <Gauge /> Automatic test (about 2 minutes)
+        <Gauge /> Automatic test (about 3 minutes)
       </button>
       <button type="button" className={styles.wide} onClick={props.onInputTest}>
         <Hand /> Test my finger and pen

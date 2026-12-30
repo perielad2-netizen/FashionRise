@@ -1,5 +1,5 @@
 import { BRUSHES } from './brushes'
-import type { DeviceTest, DeviceTestFailure, DeviceTestResult } from './deviceTest'
+import type { DeviceTest, DeviceTestFailure, DeviceTestResult, DeviceTestScene, GarmentTestResult } from './deviceTest'
 import type { Distribution, PauseCause, PerfSnapshot } from './perfMonitor'
 import type { InputSource } from './studioEngine'
 
@@ -96,9 +96,30 @@ function runLine({ run }: PerfSnapshot): string {
   return `  Run ${run.id}${time}, ${run.activeSeconds.toFixed(1)} s of activity`
 }
 
+function titleOf({ label, document, layers, strokes }: DeviceTestScene): string {
+  return `${label} (${document.width}x${document.height}, ${layers} ${layers === 1 ? 'layer' : 'layers'}, ${strokes} strokes)`
+}
+
+function garmentLines(result: GarmentTestResult | DeviceTestFailure): string[] {
+  const title = `Garments and fabrics, ${titleOf(result.scene).toLowerCase()}`
+  if ('error' in result) return [title, `  Did not finish: ${result.error}`]
+  return [
+    title,
+    `  Tap to shape: ${spread(result.tap)}`,
+    `  Slider to shape: ${spread(result.refine)}`,
+    ...frames('Changing the color', result.recolor),
+    ...frames('Moving the fabric', result.fabric),
+    ...frames('Drawing over three fabrics', result.over),
+    `    Release: ${spread(result.over.strokeRelease)}`,
+    ...frames('Drawing inside a garment', result.inside),
+    `    Release: ${spread(result.inside.strokeRelease)}`,
+    ...frames('Zoom', result.navigate),
+    `  Memory: ${result.memoryMb} MB`,
+  ]
+}
+
 function deviceLines(result: DeviceTestResult | DeviceTestFailure): string[] {
-  const { label, document, layers, strokes } = result.scene
-  const title = `${label} (${document.width}x${document.height}, ${layers} ${layers === 1 ? 'layer' : 'layers'}, ${strokes} strokes)`
+  const title = titleOf(result.scene)
   if ('error' in result) return [title, `  Did not finish: ${result.error}`]
   const { drawing, resting } = result.memoryMb
   return [
@@ -173,6 +194,7 @@ export function buildReport(
         `    Run ${draw.run.id}, release ${spread(draw.strokeRelease)}`,
       )
     }
+    for (const result of test.garments) lines.push(...garmentLines(result))
   } else lines.push('Not tested yet')
   lines.push(
     '',
