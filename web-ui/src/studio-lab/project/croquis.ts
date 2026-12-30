@@ -42,7 +42,28 @@ export async function loadCroquis(
   }
   const height = page.height * FIGURE_HEIGHT
   const size = { width: (height * image.naturalWidth) / image.naturalHeight, height }
-  return { source: { kind: 'croquis', id }, image, rect: centered(size, page) }
+  const rect = centered(size, page)
+  rect.x += (0.5 - figureCentre(image)) * rect.w
+  return { source: { kind: 'croquis', id }, image, rect }
+}
+
+/** Some figures stand off-centre in their picture. Returns 0 to 1 across its width. */
+function figureCentre(image: HTMLImageElement): number {
+  const canvas = document.createElement('canvas')
+  const width = (canvas.width = 150)
+  const height = (canvas.height = 200)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(image, 0, 0, width, height)
+  const { data } = ctx.getImageData(0, 0, width, height)
+  let left = width
+  let right = 0
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128 || data[i] > 235) continue
+    const x = (i / 4) % width
+    left = Math.min(left, x)
+    right = Math.max(right, x)
+  }
+  return left > right ? 0.5 : (left + right + 1) / 2 / width
 }
 
 /** Decode a picked picture, upright and no larger than needed. */
