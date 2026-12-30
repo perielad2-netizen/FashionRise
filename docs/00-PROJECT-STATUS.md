@@ -28,6 +28,8 @@
 
 **Next:** owner tests on a phone and sends the device report, then decides on Phase 1B. Do not start Phase 1B before that.
 
+**Owner idea for a later phase (Dec 30, not part of 1B.1):** a shape tool with circles, lines, rectangles and triangles, so pockets, buttons and similar details come out exact instead of being drawn by hand. Remembered only; do not build it until the owner asks.
+
 **Details:** [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md) · earlier: [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
 
 ---
