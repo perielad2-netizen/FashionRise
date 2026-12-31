@@ -1,6 +1,6 @@
 # Studio Lab Phase 1B.3 — Freehand precision
 
-Private web preview branch only. Based on `a1ce6c95`. Deployment and physical device testing are pending.
+Private web preview branch only. Based on `a1ce6c95`. Deployed as build `f0b093fb` at `https://fashionrise.app/studio-lab`. Physical device testing is pending. Reload the page if an earlier preview is still open.
 
 ## Drawing
 
@@ -17,9 +17,18 @@ Formats 1 to 3 still open. Projects use format 4 only when either side contains 
 
 ## Verification
 
-- TypeScript check scoped to the preview and Vite private preview bundle passed. The full application and legacy comparison harness were outside the local checkout.
+Checked in the complete checkout on commit `f0b093fb` before the private deploy:
+
+- `tsc -b` and `npm run build:studio-lab-preview` passed. The preview bundle contains `f0b093fb`.
+- Studio Lab lint reported the two existing bench warnings and one immutability warning on the precision flag in `Workspace.tsx`.
 - 281 Studio Lab tests and 23 access gate tests passed.
-- The local Chromium scripts passed 19 acceptance, 15 garment, 3 shape and 4 precision scenarios. The precision script uses a 360 × 601 touch viewport and checks cancellation, draw and hold, resuming freehand, undo, all eight brushes, persistence and transparent PNG export.
+- Local Chromium passed 19 acceptance, 15 garment, 3 shape and 4 precision scenarios. The precision script uses a 360 × 601 touch viewport and checks cancellation, draw and hold, resuming freehand, undo, all eight brushes, persistence and transparent PNG export.
 - Real finger comfort, pen input and frame rates remain unmeasured on this build.
 
-Run the full preview build in the complete checkout before following [private deployment instructions](../deploy/studio-lab/README.md). Leave production, native apps and the database alone.
+## Deployment
+
+Build `f0b093fb` is in `/opt/fashionrise-studio-lab/releases/f0b093fb`. The previous preview build was `c9cdbd46`. Production release `cf26c46d-fashionrise-feed-preload`, the API, the database and nginx were left unchanged. An anonymous visit still shows the gate, and lab scripts return 404 without the owner cookie.
+
+A design that uses a detail stroke is saved as format version 4. Roll back to Phase 1B.2 with `ln -sfn /opt/fashionrise-studio-lab/releases/c9cdbd46 /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses format 4 and leaves those designs untouched. Drawings without detail strokes still open on `c9cdbd46`.
+
+**Next:** owner tries a held button, a lace motif and a stitched seam on the Samsung. Stop for that feedback. No main merge.

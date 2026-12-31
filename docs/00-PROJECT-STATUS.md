@@ -9,17 +9,17 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-31 — Studio Lab precision drawing implemented on the preview branch. Deployment and owner phone test pending.
+**Last updated:** 2027-01-01 — Studio Lab precision drawing deployed to the private preview. Owner phone test pending.
 
 ## EXPERIMENT — Studio Lab Phase 1B.3
 
 | Milestone | Status |
 | --- | --- |
-| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Implemented and checked in local Chromium. The last confirmed private deployment remains Phase 1B.2. |
+| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Deployed privately as build `f0b093fb`. Full preview build and Chromium checks passed. Owner phone test pending. |
 
-Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Designs containing detail strokes need format 4.
+Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Designs containing detail strokes need format 4. Production is unchanged. Roll back the preview to Phase 1B.2 with build `c9cdbd46`; that build refuses format 4 and leaves those designs untouched.
 
-**Next:** Deploy only the private preview after the full build check. Owner tries a button, a lace motif and a stitched seam on the Samsung. Stop for feedback. No main merge.
+**Next:** Owner tries a held button, a lace motif and a stitched seam on the Samsung. Stop for feedback. No main merge.
 
 ---
 
