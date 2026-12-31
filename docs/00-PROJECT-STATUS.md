@@ -18,7 +18,7 @@ Standalone Studio Lab development is frozen. Canvas 2.0 keeps the existing Fashi
 
 **Not merged. Not on the production canvas.** Production frontend remains the feed-preload release. `/studio-lab` stays on its own preview.
 
-**Preview:** `https://fashionrise.app/canvas-v2`, owner account only, isolated browser storage. Original canvas comparison: `/canvas-v2/baseline.html`.
+**Preview:** `https://fashionrise.app/canvas-v2`, owner account only, isolated browser storage. Deployed build `2e8da77f`. Original canvas comparison: `/canvas-v2/baseline.html`. Production remains `cf26c46d`. Studio Lab remains `93977c19`.
 
 **Stop:** owner phone test and explicit approval before any further release step.
 

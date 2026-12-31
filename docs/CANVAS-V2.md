@@ -2,6 +2,8 @@
 
 **Status:** private preview only. Do not merge. Do not deploy to the production canvas.
 
+**Deployed preview build:** `2e8da77f` at `/opt/fashionrise-canvas-v2/releases/2e8da77f`.
+
 Canvas 2.0 keeps the familiar FashionRise drawing surface and adds the Studio Lab performance approach plus Draw and Details brushes. The production canvas, saved designs, and `/studio-lab` are unchanged.
 
 ## Where it lives
