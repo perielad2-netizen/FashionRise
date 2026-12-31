@@ -17,7 +17,7 @@ const turn = ({ x, y }: Point, a: number) => ({
 
 // Only run on a deliberate hold. Work in document coordinates so a turned
 // canvas and a zoomed-in button use exactly the same recognizer.
-export function recognize(points: Point[], minSpan: number): Point[] | null {
+export function recognize(points: Point[], minSpan: number, minCircle = minSpan): Point[] | null {
   if (points.length < 2 || points.length > 4096) return null
   const a = points[0], b = points[points.length - 1]
   const chord = distance(a, b)
@@ -27,30 +27,38 @@ export function recognize(points: Point[], minSpan: number): Point[] | null {
     Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) <= 0.068 * chord ** 2
   )) return [a, b]
 
-  if (points.length < 7 || chord > length * 0.095) return null
+  if (points.length < 6 || chord > length * 0.17) return null
   const box = (ps: Point[]) => {
     const xs = ps.map(p => p.x), ys = ps.map(p => p.y)
     const x = Math.min(...xs), y = Math.min(...ys)
     return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
   }
   const { x, y, w, h } = box(points)
-  if (Math.max(w, h) < minSpan) return null
+  if (Math.max(w, h) < Math.min(minSpan, minCircle)) return null
   const r = (w + h) / 4
   const center = { x: x + w / 2, y: y + h / 2 }
   const errors = points.map(p => Math.abs(distance(p, center) / r - 1))
-  if (length > 5.35 * r && length < 7.6 * r && Math.max(...errors) < 0.24 &&
-      errors.reduce((sum, e) => sum + e, 0) / errors.length < 0.11) {
+  // Finger loops often end just short of the start or overshoot it slightly.
+  // Keep a looser candidate in reserve so that a square pocket wins first.
+  const maxError = Math.max(...errors)
+  const meanError = errors.reduce((sum, e) => sum + e, 0) / errors.length
+  let circle: Point[] | null = null
+  if (2 * r >= minCircle && length > 4.95 * r && length < 7.95 * r &&
+      maxError < 0.4 && meanError < 0.175 && Math.min(w, h) >= 0.62 * Math.max(w, h)) {
     const start = Math.atan2(a.y - center.y, a.x - center.x)
     const direction = points.reduce((area, p, i) => {
       const q = points[(i + 1) % points.length]
       return area + (p.x - center.x) * (q.y - center.y) - (p.y - center.y) * (q.x - center.x)
     }, 0)
-    if (Math.abs(direction) < 4.7 * r * r) return null
-    return Array.from({ length: 65 }, (_, i) => {
-      const angle = start + Math.sign(direction) * Math.PI * i / 32
-      return { x: center.x + Math.cos(angle) * r, y: center.y + Math.sin(angle) * r }
-    })
+    if (Math.abs(direction) >= 4.7 * r * r) {
+      circle = Array.from({ length: 65 }, (_, i) => {
+        const angle = start + Math.sign(direction) * Math.PI * i / 32
+        return { x: center.x + Math.cos(angle) * r, y: center.y + Math.sin(angle) * r }
+      })
+      if (maxError < 0.24 && meanError < 0.11) return circle
+    }
   }
+  if (Math.max(w, h) < minSpan || points.length < 7 || chord > length * 0.095) return circle
 
   // An oriented bounding box with all four corners visited, in perimeter order.
   let best = Infinity
@@ -70,5 +78,5 @@ export function recognize(points: Point[], minSpan: number): Point[] | null {
     best = w * h
     rect = [...order, order[0]].map(k => turn(corners[k], -angle))
   }
-  return rect
+  return rect ?? circle
 }

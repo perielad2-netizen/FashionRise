@@ -31,4 +31,17 @@ describe('Precision pen', () => {
     expect(rect[0]).toEqual(rect[4])
     expect(rect[1].x).toBeCloseTo(path[2].x)
   })
+
+  it('closes a held finger loop with a small gap while leaving arcs and tiny lines alone', () => {
+    const loop = [[0,-4],[4,-3],[5,0],[3,3],[0,4],[-4,3],[-5,0],[-3,-3]]
+      .map(([x,y]) => ({ x, y }))
+    for (const path of [loop, [...loop].reverse()]) {
+      const ring = recognize(path, 14, 6)!
+      expect(ring).toHaveLength(65)
+      for (const p of ring) expect(Math.hypot(p.x, p.y)).toBeCloseTo(4.5)
+      expect(recognize(path.slice(0, 6), 14, 6)).toBeNull()
+      expect(recognize([...path, ...path], 14, 6)).toBeNull()
+    }
+    expect(recognize([{ x: 0, y: 0 }, { x: 8, y: 0 }], 14, 6)).toBeNull()
+  })
 })

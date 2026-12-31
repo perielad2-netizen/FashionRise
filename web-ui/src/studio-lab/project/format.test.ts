@@ -137,8 +137,17 @@ describe('checking a manifest', () => {
     expect(loadSide(front, savedStrokes(doc)).layers[0].items).toEqual(doc.layers[0].items)
   })
 
+  it('protects circle stamps from older readers on either side', () => {
+    const doc = documentWith(layer('a', [{ ...stroke('r'), brush: 'rings' }]))
+    const front = saveSide(doc)
+    const back = saveSide(documentWith(layer('b', [{ ...stroke('p'), brush: 'pearl' }])))
+    expect(versionFor({ front, back })).toBe(5)
+    expect(versionFor({ front: back, back: front })).toBe(5)
+    expect(loadSide(front, savedStrokes(doc)).layers[0].items).toEqual(doc.layers[0].items)
+  })
+
   it('refuses a newer version', () => {
-    expect(() => readManifest(manifest({ version: 5 }))).toThrow(/newer version/)
+    expect(() => readManifest(manifest({ version: 6 }))).toThrow(/newer version/)
   })
 
   it.each([

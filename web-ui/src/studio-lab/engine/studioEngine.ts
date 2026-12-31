@@ -525,9 +525,17 @@ export class StudioEngine {
     for (let i = 0; i < builder.samples.length; i += 4) {
       points.push({ x: builder.samples[i], y: builder.samples[i + 1] })
     }
-    const path = recognize(points, minCss / this.cssScale)
+    // A held button can be smaller than a deliberate straight line. Keep the
+    // centre open even at high zoom without changing the next stroke's width.
+    const minCircle = Math.max(2, Math.min(6, minCss) / this.cssScale)
+    const path = recognize(points, minCss / this.cssScale, minCircle)
     if (!path) return false
     const style = { ...strokeStyle, smoothing: 0, string: 0 }
+    if (path.length > 5) {
+      const opposite = path[(path.length - 1) / 2]
+      const diameter = Math.hypot(path[0].x - opposite.x, path[0].y - opposite.y)
+      style.size = Math.min(style.size, diameter / 3)
+    }
     const replacement = new StrokeBuilder(style)
     for (const [i, p] of path.entries()) {
       // A point just before each corner limits quadratic rounding to a fraction of a pixel.

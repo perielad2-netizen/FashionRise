@@ -12,7 +12,8 @@ import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion,
  */
 export const FORMAT = 'fashionrise-studio'
 /** Newest version this editor reads. */
-export const FORMAT_VERSION = 4
+export const FORMAT_VERSION = 5
+const DETAIL_VERSION = 4
 const SHAPE_VERSION = 3
 /** Written for drawings without garments, so that nothing about them changes. */
 const PLAIN_VERSION = 1
@@ -23,7 +24,7 @@ export const SIDES = ['front', 'back'] as const
 export type SideId = (typeof SIDES)[number]
 
 export type SavedItem =
-  | { type: 'stroke'; id: string; detail?: true }
+  | { type: 'stroke'; id: string; detail?: true | 'rings' }
   | ({ type: 'shape' } & Omit<ShapeRecord, 'kind'>)
   | {
       type: 'group'
@@ -84,7 +85,11 @@ const isBlend = (value: unknown): value is BlendMode =>
 // --- Writing -----------------------------------------------------------------
 
 function saveItem(item: LayerItem): SavedItem {
-  if (item.kind === 'stroke') return { type: 'stroke', id: item.id, ...(isDetail(item.brush) && { detail: true as const }) }
+  if (item.kind === 'stroke') {
+    const saved: SavedItem = { type: 'stroke', id: item.id }
+    if (isDetail(item.brush)) saved.detail = item.brush === 'rings' ? 'rings' : true
+    return saved
+  }
   if (item.kind === 'shape') return saveShape(item) as SavedItem
   const { id, items, opacity, blend, clipped } = item
   return { type: 'group', id, items: items.map(saveItem), opacity, blend, clipped }
@@ -124,7 +129,8 @@ function hasItem(side: SavedSide, matches: (i: SavedItem) => boolean): boolean {
 }
 
 export const versionFor = (sides: Record<SideId, SavedSide>): number => {
-  if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'stroke' && !!i.detail))) return FORMAT_VERSION
+  if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'stroke' && i.detail === 'rings'))) return FORMAT_VERSION
+  if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'stroke' && !!i.detail))) return DETAIL_VERSION
   if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'shape'))) return SHAPE_VERSION
   if (SIDES.some((s) => sides[s].regions)) return GARMENT_VERSION
   return PLAIN_VERSION

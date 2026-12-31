@@ -2,6 +2,7 @@ import type { Marks } from './strokeRaster'
 
 // Radius, spacing and line weights are relative to the brush diameter, in page space.
 export const DETAILS = {
+  rings: ['Small circles', 24, 1.55],
   running: ['Single stitch', 30, 0.88],
   twin: ['Double stitch', 32, 0.82],
   zigzag: ['Zigzag', 30, 1],
@@ -38,7 +39,12 @@ export function paintDetails(
     ctx.translate(x, y)
     ctx.scale(r, r)
     ctx.beginPath()
-    if (kind === 'dots' || kind === 'pearl') {
+    if (kind === 'rings') {
+      // Outer diameter follows the size slider. Leave the middle transparent.
+      ctx.lineWidth = 0.24
+      ctx.arc(0, 0, 0.88, 0, Math.PI * 2)
+      ctx.stroke()
+    } else if (kind === 'dots' || kind === 'pearl') {
       ctx.arc(0, 0, 1, 0, Math.PI * 2)
       ctx.fill()
       if (kind === 'pearl') {

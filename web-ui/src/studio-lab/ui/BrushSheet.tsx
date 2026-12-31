@@ -46,7 +46,7 @@ export function BrushSheet(props: { engine: StudioEngine; state: EngineState; on
           ))}
         </div>
       )}
-      {details ? <p>Draw a seam in one stroke. Use the side slider to change its size.</p> :
+      {details ? <p>Drag to draw a row. With Small circles, tap once for a single ring.</p> :
         <BrushSettingsPanel {...{ engine, state, brush }} />}
     </Sheet>
   )
@@ -80,6 +80,7 @@ function BrushCard({ engine, state, brush, onPick }: { onPick?: () => void; engi
       onClick={() => {
         engine.setStyle({ brush: brush.id })
         onPick?.()
+        if (brush.id === 'rings') engine.setNotice('Tap for one circle · Drag for a row · Top slider sets size')
       }}
     >
       <canvas ref={ref} data-dark={isLight(color) && brush.id !== 'eraser'} />

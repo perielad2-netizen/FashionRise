@@ -75,6 +75,10 @@ await run({
     assert.ok((await stored()).strokes.some(s => s.samples === 5))
     await press('Undo')
     await press('Precision pen')
+    // A small, imperfect nine-pixel loop with a gap, without using the loupe.
+    await draw([[180,296],[184,297],[185,300],[183,303],[180,304],[176,303],[175,300],[177,297]])
+    assert.ok((await stored()).strokes.some(s => s.samples === 65))
+    await press('Undo')
   },
   async 'each detail is a single freehand stroke that survives reload and export'() {
     const ids = ['running', 'twin', 'zigzag', 'dots', 'lace', 'crystal', 'pearl', 'thread']
@@ -101,5 +105,41 @@ await run({
     const png = await exported('PNG with transparent background')
     assert.ok(png.painted > 500)
     assert.equal(png.corner[3], 0)
+  },
+  async 'one tap leaves a hollow circle, a drag makes a row and undo removes the row only'() {
+    await brushes()
+    await choose('Details')
+    await choose('Small circles')
+    const scale = 0.94 * phone.viewport.width / 2048
+    const y = phone.viewport.height / 2 + (2048 - 1366) * scale
+    await send('touchStart', [[180, y]])
+    await send('touchEnd')
+    await saved()
+    const rings = async () => (await stored()).strokes.filter(s => s.brush === 'rings')
+    assert.deepEqual((await rings()).map(s => s.samples), [1])
+    await touch.stroke(line(100, 450, 260, 450, 0))
+    await saved()
+    assert.equal((await rings()).length, 2)
+    await press('Undo')
+    await saved()
+    assert.deepEqual((await rings()).map(s => s.samples), [1])
+    await press('Redo')
+    await saved()
+    assert.equal((await stored()).project.version, 5)
+    await page.reload()
+    await button('Undo').waitFor()
+    await saved()
+    assert.equal((await rings()).length, 2)
+    const rowX = 1024 + (100 - 180) / scale
+    const rowY = 1366 + (450 - phone.viewport.height / 2) / scale
+    const { colors } = await exported('PNG with transparent background', {
+      centre: [1024,2048], rim: [1034,2048], outside: [1039,2048],
+      first: [rowX + 10, rowY], gap: [rowX + 18, rowY], second: [rowX + 47, rowY],
+    })
+    assert.equal(colors.centre[3], 0)
+    assert.ok(colors.rim[3] > 200)
+    assert.equal(colors.outside[3], 0)
+    assert.ok(colors.first[3] > 160 && colors.second[3] > 160)
+    assert.equal(colors.gap[3], 0)
   },
 })
