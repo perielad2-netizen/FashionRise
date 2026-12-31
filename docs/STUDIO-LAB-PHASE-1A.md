@@ -1,6 +1,6 @@
 # Studio Lab — Phase 1A (professional drawing foundation)
 
-**Status:** live at `https://fashionrise.app/studio-lab` for the owner's account only, build `848773c1` (2026-12-30, Asia/Jerusalem). Not merged, not part of the FashionRise app or any native build. **Waiting for a real-device test. Phase 1B has not started.**
+**Status:** superseded by [Phase 1B.1](STUDIO-LAB-PHASE-1B1.md) in the private preview. Build `848773c1` (2026-12-30) was tested by the owner on a Samsung phone and conditionally accepted. This page describes that build.
 
 Phase 1A turns the prototype from [Phase 0 and 0.5](STUDIO-LAB-PHASE-0.md) into a usable drawing studio: brushes, layers, croquis, saved designs and a mobile workspace. It still shares no code or data with the live studio. The one exception is read-only: the built-in croquis pictures come from the same files.
 
