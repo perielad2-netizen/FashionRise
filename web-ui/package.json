@@ -15,6 +15,8 @@
     "cap:ios": "npm run cap:sync && npx cap open ios",
     "lint": "oxlint src",
     "preview": "vite preview",
+    "dev:canvas-v2": "vite --config vite.canvas-v2-preview.config.ts",
+    "build:canvas-v2-preview": "tsc -b && vite build --config vite.canvas-v2-preview.config.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "check:sw": "node scripts/assert-sw-access-safe.mjs"

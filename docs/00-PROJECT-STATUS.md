@@ -9,7 +9,18 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
+**Last updated:** 2027-01-01 01:12 Asia/Jerusalem — Canvas 2.0 private preview, not for merge
+
+
+## PRIVATE PREVIEW — Canvas 2.0 (2027-01-01 Asia/Jerusalem)
+
+Standalone Studio Lab development is frozen. Canvas 2.0 keeps the existing FashionRise canvas and adds the Studio Lab drawing performance approach plus Draw and Details brushes. See `docs/CANVAS-V2.md`.
+
+**Not merged. Not on the production canvas.** Production frontend remains the feed-preload release. `/studio-lab` stays on its own preview.
+
+**Preview:** `https://fashionrise.app/canvas-v2`, owner account only, isolated browser storage. Original canvas comparison: `/canvas-v2/baseline.html`.
+
+**Stop:** owner phone test and explicit approval before any further release step.
 
 
 ## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)

@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-canvas-v2
+dist-studio-lab
 *.local
 
 # Editor directories and files

@@ -1,0 +1,15 @@
+    # --- Canvas 2.0 private preview (begin) ---
+    # Every request goes to the gate, which serves files only to the allowed account.
+    location = /canvas-v2 {
+        proxy_pass http://127.0.0.1:8045;
+        proxy_set_header Host $host;
+        proxy_cache off;
+        client_max_body_size 1k;
+    }
+    location ^~ /canvas-v2/ {
+        proxy_pass http://127.0.0.1:8045;
+        proxy_set_header Host $host;
+        proxy_cache off;
+        client_max_body_size 1k;
+    }
+    # --- Canvas 2.0 private preview (end) ---

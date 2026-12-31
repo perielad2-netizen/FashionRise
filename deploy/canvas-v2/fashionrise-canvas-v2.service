@@ -1,0 +1,31 @@
+[Unit]
+Description=FashionRise Canvas 2.0 private preview
+After=network.target
+
+[Service]
+# The owner account id is the same one used by the Studio Lab preview.
+EnvironmentFile=/etc/fashionrise/studio-lab.env
+Environment=CANVAS_ROOT=/opt/fashionrise-canvas-v2/current/web
+Environment=CANVAS_PORT=8045
+ExecStart=/usr/bin/python3 -I -B /opt/fashionrise-canvas-v2/current/gate.py
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/fashionrise -/var/lib/fashionrise
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=192M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
