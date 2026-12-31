@@ -9,9 +9,11 @@ type Pending = { task: Task; resolve: (result: never) => void; reject: (error: E
 export class StudioWorker {
   private worker: Worker | null | undefined
   private nextId = 0
+  private disposed = false
   private readonly pending = new Map<number, Pending>()
   /** Kept only for the page's own thread, should the worker fail later. */
   private picture: FillPicture | null = null
+  private lastSwatch: Promise<unknown> = Promise.resolve()
 
   private start(): Worker | null {
     if (this.worker !== undefined) return this.worker
@@ -55,6 +57,7 @@ export class StudioWorker {
   }
 
   private run<T extends Task>(task: T): Promise<TaskResult<T>> {
+    if (this.disposed) return Promise.reject(new Error('The studio was closed.'))
     const worker = this.start()
     return new Promise((resolve, reject) => {
       const job = { task, resolve, reject }
@@ -67,8 +70,11 @@ export class StudioWorker {
 
   readonly makeFabric = (fabric: FabricId): Promise<FabricMap> => this.run({ kind: 'fabric', fabric })
 
+  /** One after the other, so that a fabric chosen meanwhile waits for one of them at most. */
   makeSwatch(fabric: FabricId, width: number, height: number): Promise<Uint8ClampedArray> {
-    return this.run({ kind: 'swatch', fabric, width, height })
+    const swatch = this.lastSwatch.then(() => this.run({ kind: 'swatch', fabric, width, height }))
+    this.lastSwatch = swatch.catch(() => undefined)
+    return swatch
   }
 
   /** The drawing that taps are answered from. Null frees it. */
@@ -89,6 +95,7 @@ export class StudioWorker {
 
   /** Nothing may wait for an answer that will not come. */
   dispose(): void {
+    this.disposed = true
     this.worker?.terminate()
     this.worker = null
     this.picture = null
