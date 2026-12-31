@@ -29,6 +29,8 @@ export const PAPER_COLOR = '#ffffff'
 export type Overlay = {
   preview: ShapeRecord[]
   box: Rect | null
+  /** Corner, side and rotate handles. A turned box uses its own corners. */
+  handles?: { x: number; y: number }[] | null
   points: { x: number; y: number; kind: 'anchor' | 'handle' }[]
   symmetry: { axis: 'vertical' | 'horizontal'; at: number } | null
 }
@@ -467,23 +469,33 @@ export class StudioRenderer {
     for (const shape of overlay.preview) drawShape(ctx, shape)
     if (overlay.box) {
       const { x, y, w, h } = overlay.box
+      const handles =
+        overlay.handles && overlay.handles.length >= 4
+          ? overlay.handles
+          : [
+              { x, y },
+              { x: x + w, y },
+              { x: x + w, y: y + h },
+              { x, y: y + h },
+              { x: x + w / 2, y },
+              { x: x + w / 2, y: y + h + 18 / placement.scale },
+            ]
       ctx.strokeStyle = '#d6337f'
       ctx.lineWidth = 1.5 / placement.scale
       ctx.setLineDash([5 / placement.scale, 4 / placement.scale])
-      ctx.strokeRect(x, y, w, h)
+      if (overlay.handles && overlay.handles.length >= 4) {
+        ctx.beginPath()
+        ctx.moveTo(handles[0]!.x, handles[0]!.y)
+        for (let i = 1; i < 4; i += 1) ctx.lineTo(handles[i]!.x, handles[i]!.y)
+        ctx.closePath()
+        ctx.stroke()
+      } else ctx.strokeRect(x, y, w, h)
       ctx.setLineDash([])
       const handle = 7 / placement.scale
       ctx.fillStyle = '#ffffff'
-      for (const [hx, hy] of [
-        [x, y],
-        [x + w, y],
-        [x + w, y + h],
-        [x, y + h],
-        [x + w / 2, y],
-        [x + w / 2, y + h + 18 / placement.scale],
-      ]) {
+      for (const spot of handles) {
         ctx.beginPath()
-        ctx.arc(hx!, hy!, handle, 0, Math.PI * 2)
+        ctx.arc(spot.x, spot.y, handle, 0, Math.PI * 2)
         ctx.fill()
         ctx.stroke()
       }

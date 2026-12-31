@@ -8,10 +8,16 @@ import {
   makeButtonRow,
   makePocket,
   makeStitch,
+  fitShape,
   flipShape,
+  isBoxed,
+  mapPoint,
   mirrorShape,
   moveShape,
+  resizeBoxed,
+  rotateAround,
   rotateShape,
+  scaleShape,
   shapeBounds,
   shapeFromDrag,
   transformShape,
@@ -75,6 +81,7 @@ export class DesignTool implements FingerTool {
   private previewLayer: string | null = null
   private originItems: LayerItem[] | null = null
   private originTiles: Map<number, HTMLCanvasElement> | null = null
+  private originBox: Rect | null = null
   private path: number[] = []
   private rowStart: Point | null = null
   private turnFrom = 0
@@ -120,6 +127,10 @@ export class DesignTool implements FingerTool {
   selectedShape(): ShapeRecord | null {
     this.doc = this.engine.document
     return this.selectedShapeNow()
+  }
+
+  busy(): boolean {
+    return this.originItems !== null || this.down !== null
   }
 
   cancelPending(): void {
@@ -237,6 +248,7 @@ export class DesignTool implements FingerTool {
     this.drag = 'none'
     this.preview = null
     this.originItems = null
+    this.originBox = null
   }
 
   cancel(): void {
@@ -248,6 +260,7 @@ export class DesignTool implements FingerTool {
     this.preview = null
     this.originItems = null
     this.originTiles = null
+    this.originBox = null
     this.paintOverlay()
   }
 
@@ -283,7 +296,7 @@ export class DesignTool implements FingerTool {
 
   private previewCreate(point: Point): void {
     const shape = this.shapeBetween(this.down!, point)
-    this.engine.showOverlay(this.overlay([shape, ...this.mirrored([shape])]))
+    this.engine.showOverlay({ ...this.overlay([shape, ...this.mirrored([shape])]), box: null, handles: null, points: [] })
   }
 
   private finishPlace(from: Point, to: Point): void {
@@ -391,29 +404,31 @@ export class DesignTool implements FingerTool {
 
   private startSelect(point: Point): boolean {
     const box = this.selectionBox()
-    if (box) {
-      const handle = this.hitHandle(box, point)
-      if (handle >= 0) {
-        this.drag = handle === 5 ? 'rotate' : 'resize'
-        this.handle = handle
-        if (this.drag === 'rotate') {
-          this.turnFrom = Math.atan2(point.y - (box.y + box.h / 2), point.x - (box.x + box.w / 2))
-          this.turnOrigin = this.selectedShapeNow()?.rotation ?? 0
-        }
+    const handle = box ? this.hitHandle(point) : -1
+    const shape = this.selectedShapeNow()
+    const points = shape && (shape.shape === 'bezier' || shape.points.length >= 4) ? controlPoints(shape) : []
+    const pointIndex = points.findIndex((p) => Math.hypot(p.x - point.x, p.y - point.y) <= HANDLE / this.scale())
+    if (pointIndex >= 0) {
+      const spot = points[pointIndex]!
+      const handleSpot = handle >= 0 ? this.handleSpots()[handle] : null
+      const pointDist = Math.hypot(spot.x - point.x, spot.y - point.y)
+      const handleDist = handleSpot ? Math.hypot(handleSpot.x - point.x, handleSpot.y - point.y) : Infinity
+      if (pointDist + 2 < handleDist) {
+        this.drag = 'point'
+        this.pointIndex = pointIndex
         this.beginPreview()
         return true
       }
     }
-    const shape = this.selectedShapeNow()
-    if (shape) {
-      const points = controlPoints(shape)
-      const index = points.findIndex((p) => Math.hypot(p.x - point.x, p.y - point.y) <= HANDLE / this.scale())
-      if (index >= 0 && (shape.shape === 'bezier' || shape.points.length >= 4)) {
-        this.drag = 'point'
-        this.pointIndex = index
-        this.beginPreview()
-        return true
+    if (box && handle >= 0) {
+      this.drag = handle === 5 ? 'rotate' : 'resize'
+      this.handle = handle
+      if (this.drag === 'rotate') {
+        this.turnFrom = Math.atan2(point.y - (box.y + box.h / 2), point.x - (box.x + box.w / 2))
+        this.turnOrigin = this.selectedShapeNow()?.rotation ?? 0
       }
+      this.beginPreview()
+      return true
     }
     if (this.state.selectMode !== 'tap') {
       this.drag = 'marquee'
@@ -446,6 +461,7 @@ export class DesignTool implements FingerTool {
       this.preview = null
       this.originItems = null
       this.originTiles = null
+      this.originBox = null
       this.paintOverlay()
       return
     }
@@ -455,6 +471,7 @@ export class DesignTool implements FingerTool {
     dirty = unionRect(dirty, boundsOfItems(this.preview))
     this.engine.commitPreview(layer.id, this.originItems, this.originTiles, dirty)
     this.originTiles = null
+    this.originBox = null
   }
 
   private previewTransform(point: Point): void {
@@ -487,17 +504,30 @@ export class DesignTool implements FingerTool {
   }
 
   private dragBox(shape: ShapeRecord, point: Point): ShapeRecord {
-    const box = this.selectionBox()
+    const box = this.originBox ?? this.selectionBox()
     if (!box || !this.down) return shape
     if (this.drag === 'rotate') {
       const cx = box.x + box.w / 2
       const cy = box.y + box.h / 2
       let delta = Math.atan2(point.y - cy, point.x - cx) - this.turnFrom
       if (this.state.snap) delta = snapAngle(this.turnOrigin + delta) - this.turnOrigin
-      if (shape.points.length >= 2 && shape.detail?.role !== 'button') return rotateShape(shape, delta)
+      const alone = this.editingOne()
+      if (!alone || alone.id !== shape.id || !isBoxed(shape)) return rotateAround(shape, delta, cx, cy)
       return { ...cloneShape(shape), rotation: this.turnOrigin + delta }
     }
-    if (shape.detail?.role === 'buttonRow') return this.dragRow(shape, point)
+    const alone = this.editingOne()
+    if (alone?.id === shape.id && shape.detail?.role === 'buttonRow') return this.dragRow(shape, point)
+    if (alone?.id === shape.id && isBoxed(shape)) {
+      return resizeBoxed(shape, this.handle, point, this.state.lockAspect)
+    }
+    if (alone?.id === shape.id) {
+      return this.resizePlain(shape, point)
+    }
+    const next = this.resizedBox(box, point)
+    return scaleShape(shape, box, next)
+  }
+
+  private resizePlain(shape: ShapeRecord, point: Point): ShapeRecord {
     let { x, y, w, h } = { x: shape.x, y: shape.y, w: shape.w, h: shape.h }
     const right = shape.x + shape.w
     const bottom = shape.y + shape.h
@@ -529,6 +559,31 @@ export class DesignTool implements FingerTool {
     return transformShape(shape, { x, y, w, h, rotation: shape.rotation })
   }
 
+  private resizedBox(box: Rect, point: Point): Rect {
+    let { x, y, w, h } = box
+    const right = box.x + box.w
+    const bottom = box.y + box.h
+    if (this.handle === 0 || this.handle === 3) {
+      x = point.x
+      w = right - point.x
+    }
+    if (this.handle === 1 || this.handle === 2) w = point.x - box.x
+    if (this.handle === 0 || this.handle === 1) {
+      y = point.y
+      h = bottom - point.y
+    }
+    if (this.handle === 2 || this.handle === 3) h = point.y - box.y
+    if (w < 0) {
+      x += w
+      w = -w
+    }
+    if (h < 0) {
+      y += h
+      h = -h
+    }
+    return { x, y, w: Math.max(4, w), h: Math.max(4, h) }
+  }
+
   private dragPoint(shape: ShapeRecord, point: Point): ShapeRecord {
     const next = cloneShape(shape)
     const anchors = Math.ceil(next.points.length / 2)
@@ -553,12 +608,14 @@ export class DesignTool implements FingerTool {
         next.handles[h] = point.x
         next.handles[h + 1] = point.y
       }
+      fitShape(next)
       return next
     }
     if (this.pointIndex < anchors) {
       next.points[this.pointIndex * 2] = point.x
       next.points[this.pointIndex * 2 + 1] = point.y
     }
+    fitShape(next)
     return next
   }
 
@@ -568,6 +625,7 @@ export class DesignTool implements FingerTool {
     this.previewLayer = layer.id
     this.originItems = layer.items
     this.originTiles = new Map(layer.tiles)
+    this.originBox = this.selectionBox()
     this.preview = layer.items
   }
 
@@ -582,7 +640,8 @@ export class DesignTool implements FingerTool {
     for (const layer of this.doc.layers) {
       if (!layer.visible || layer.locked || layer.fill) continue
       for (const item of layer.items) {
-        const box = item.kind === 'shape' ? shapeBounds(item) : item.kind === 'stroke' ? strokeBounds(item) : null
+        const box =
+          item.kind === 'shape' ? shapeBounds(item) : item.kind === 'stroke' ? strokeBounds(item) : item.kind === 'group' ? boundsOfItems(item.items) : null
         if (!box) continue
         if (this.state.selectMode === 'lasso') {
           if (pointInPoly(this.path, box.x + box.w / 2, box.y + box.h / 2)) ids.push(item.id)
@@ -601,11 +660,7 @@ export class DesignTool implements FingerTool {
       if (!layer.visible || layer.locked || layer.fill) continue
       for (let j = layer.items.length - 1; j >= 0; j--) {
         const item = layer.items[j]!
-        if (item.kind === 'shape' && hitShape(item, point.x, point.y, slop)) return item
-        if (item.kind === 'stroke' && hitStroke(item, point.x, point.y, slop)) return item
-        if (item.kind === 'group' && item.items.some((child) => child.kind === 'shape' && hitShape(child, point.x, point.y, slop))) {
-          return item
-        }
+        if (this.hits(item, point, slop)) return item
       }
     }
     return null
@@ -771,11 +826,37 @@ export class DesignTool implements FingerTool {
     }
     const diameter = shape.detail.diameter ?? 18
     const style = shape.detail.button ?? 'round'
-    const buttons = centers.map((center) =>
-      makeButton(center.x, center.y, diameter, style, this.look(), shape.detail?.thread === true, shape.detail?.garmentId ?? null),
-    )
-    const items = layer.items.flatMap((item) => (item.id === shape.id ? buttons : [item]))
-    if (this.engine.replaceItems(layer.id, items, boundsOfItems(items))) this.set({ selected: [buttons[nearest]!.id] })
+    const thread = shape.detail.thread === true
+    const garmentId = shape.detail.garmentId ?? null
+    const look = {
+      ...this.look(),
+      stroke: shape.stroke,
+      fill: shape.fill,
+      strokeWidth: shape.strokeWidth,
+      opacity: shape.opacity,
+      dash: shape.dash,
+    }
+    const detached = makeButton(centers[nearest]!.x, centers[nearest]!.y, diameter, style, look, thread, garmentId)
+    const kept = centers.filter((_, i) => i !== nearest)
+    const rest =
+      kept.length >= 2
+        ? [
+            makeButtonRow(
+              kept[0]!,
+              kept[kept.length - 1]!,
+              kept.length,
+              diameter,
+              style,
+              look,
+              shape.detail.curve ?? 0,
+              thread,
+              garmentId,
+            ),
+          ]
+        : kept.map((center) => makeButton(center.x, center.y, diameter, style, look, thread, garmentId))
+    const replacement = [...rest, detached]
+    const items = layer.items.flatMap((item) => (item.id === shape.id ? replacement : [item]))
+    if (this.engine.replaceItems(layer.id, items, boundsOfItems(items))) this.set({ selected: [detached.id] })
   }
 
   setStitch(patch: { stitchLength?: number; spacing?: number; stitchWidth?: number; offset?: number }): void {
@@ -810,7 +891,7 @@ export class DesignTool implements FingerTool {
         this.state.guides && this.state.symmetry !== 'off'
           ? { axis: this.state.symmetry, at: this.state.axis }
           : null
-      this.engine.showOverlay(guide ? { preview: [], box: null, points: [], symmetry: guide } : null)
+      this.engine.showOverlay(guide ? { preview: [], box: null, handles: null, points: [], symmetry: guide } : null)
       return
     }
     const preview: ShapeRecord[] = []
@@ -824,23 +905,23 @@ export class DesignTool implements FingerTool {
       preview.push(ghost)
     }
     if (marquee && this.down) preview.push(shapeFromDrag('rect', this.down, marquee, { ...this.look(), dash: 'dashed', fill: null }))
-    const items = this.preview ?? this.layerOf(this.state.selected[0] ?? '')?.items ?? []
-    const shapes = items.filter((item): item is ShapeRecord => item.kind === 'shape' && this.state.selected.includes(item.id))
+    const shapes = this.selectedShapes()
     this.engine.showOverlay(this.overlay(preview, shapes))
   }
 
   private overlay(preview: ShapeRecord[], selected: ShapeRecord[] = []): {
     preview: ShapeRecord[]
     box: Rect | null
+    handles: { x: number; y: number }[] | null
     points: { x: number; y: number; kind: 'anchor' | 'handle' }[]
     symmetry: { axis: 'vertical' | 'horizontal'; at: number } | null
   } {
-    let box: Rect | null = null
-    for (const shape of selected) box = unionRect(box, shapeBounds(shape))
+    const box = this.state.mode === 'select' ? this.selectionBox() : null
     const points = selected.length === 1 ? controlPoints(selected[0]!) : []
     return {
       preview,
       box,
+      handles: box ? this.handleSpots() : null,
       points,
       symmetry: this.state.guides && this.state.symmetry !== 'off' ? { axis: this.state.symmetry, at: this.state.axis } : null,
     }
@@ -868,9 +949,14 @@ export class DesignTool implements FingerTool {
   private selectedShapes(): ShapeRecord[] {
     const ids = new Set(this.state.selected)
     const found: ShapeRecord[] = []
+    const walk = (items: LayerItem[], inside: boolean) => {
+      for (const item of items) {
+        if (item.kind === 'group') walk(item.items, inside || ids.has(item.id))
+        else if (item.kind === 'shape' && (inside || ids.has(item.id))) found.push(item)
+      }
+    }
     for (const layer of this.doc.layers) {
-      const items = this.preview && layer.id === this.previewLayer ? this.preview : layer.items
-      for (const item of items) if (item.kind === 'shape' && ids.has(item.id)) found.push(item)
+      walk(this.preview && layer.id === this.previewLayer ? this.preview : layer.items, false)
     }
     return found
   }
@@ -880,18 +966,66 @@ export class DesignTool implements FingerTool {
     return shapes.length === 1 ? shapes[0]! : null
   }
 
+  /** The one shape the user picked, not a shape that only sits inside a group. */
+  private editingOne(): ShapeRecord | null {
+    const shape = this.selectedShapeNow()
+    return shape && this.state.selected.length === 1 && this.state.selected[0] === shape.id ? shape : null
+  }
+
   private previewItem(item: LayerItem, ids: Set<string>, dx: number, dy: number, point: Point): LayerItem {
     if (item.kind === 'group') {
-      if (ids.has(item.id) && this.drag === 'move') {
-        return { ...item, items: item.items.map((child) => this.moveDeep(child, dx, dy)) }
+      if (ids.has(item.id)) {
+        return { ...item, items: item.items.map((child) => this.transformDeep(child, dx, dy, point)) }
       }
       return { ...item, items: item.items.map((child) => this.previewItem(child, ids, dx, dy, point)) }
     }
     if (!ids.has(item.id)) return item
+    return this.transformDeep(item, dx, dy, point)
+  }
+
+  private transformDeep(item: LayerItem, dx: number, dy: number, point: Point): LayerItem {
+    if (item.kind === 'group') return { ...item, items: item.items.map((child) => this.transformDeep(child, dx, dy, point)) }
     if (this.drag === 'move') return this.snapMove(item, dx, dy)
-    if (item.kind !== 'shape') return item
+    if (item.kind === 'stroke') return this.transformStroke(item, point)
     if (this.drag === 'point') return this.dragPoint(item, point)
     return this.dragBox(item, point)
+  }
+
+  private transformStroke(stroke: StrokeRecord, point: Point): StrokeRecord {
+    const box = this.originBox
+    if (!box) return stroke
+    if (this.drag === 'rotate') {
+      const cx = box.x + box.w / 2
+      const cy = box.y + box.h / 2
+      let delta = Math.atan2(point.y - cy, point.x - cx) - this.turnFrom
+      if (this.state.snap) delta = snapAngle(this.turnOrigin + delta) - this.turnOrigin
+      const c = Math.cos(delta)
+      const s = Math.sin(delta)
+      const points = new Float32Array(stroke.points)
+      for (let i = 0; i < points.length; i += 4) {
+        const dx = points[i]! - cx
+        const dy = points[i + 1]! - cy
+        points[i] = cx + dx * c - dy * s
+        points[i + 1] = cy + dx * s + dy * c
+      }
+      return { ...stroke, points }
+    }
+    if (this.drag !== 'resize') return stroke
+    const next = this.resizedBox(box, point)
+    const sx = box.w === 0 ? 1 : next.w / box.w
+    const sy = box.h === 0 ? 1 : next.h / box.h
+    const points = new Float32Array(stroke.points)
+    for (let i = 0; i < points.length; i += 4) {
+      points[i] = next.x + (points[i]! - box.x) * sx
+      points[i + 1] = next.y + (points[i + 1]! - box.y) * sy
+    }
+    return { ...stroke, points }
+  }
+
+  private hits(item: LayerItem, point: Point, slop: number): boolean {
+    if (item.kind === 'shape') return hitShape(item, point.x, point.y, slop)
+    if (item.kind === 'stroke') return hitStroke(item, point.x, point.y, slop)
+    return item.items.some((child) => this.hits(child, point, slop))
   }
 
   private moveDeep(item: LayerItem, dx: number, dy: number): LayerItem {
@@ -969,17 +1103,35 @@ export class DesignTool implements FingerTool {
     return shape
   }
 
-  private hitHandle(box: Rect, point: Point): number {
-    const slop = HANDLE / this.scale()
-    const spots = [
-      [box.x, box.y],
-      [box.x + box.w, box.y],
-      [box.x + box.w, box.y + box.h],
-      [box.x, box.y + box.h],
-      [box.x + box.w / 2, box.y],
-      [box.x + box.w / 2, box.y + box.h + 18 / this.scale()],
+  private handleSpots(): { x: number; y: number }[] {
+    const box = this.originBox ?? this.selectionBox()
+    if (!box) return []
+    const shape = this.state.selected.length === 1 ? this.selectedShapeNow() : null
+    if (shape && isBoxed(shape) && (shape.rotation !== 0 || shape.flipX || shape.flipY)) {
+      const cx = shape.x + shape.w / 2
+      const cy = shape.y + shape.h / 2
+      return [
+        mapPoint(shape, shape.x, shape.y, cx, cy),
+        mapPoint(shape, shape.x + shape.w, shape.y, cx, cy),
+        mapPoint(shape, shape.x + shape.w, shape.y + shape.h, cx, cy),
+        mapPoint(shape, shape.x, shape.y + shape.h, cx, cy),
+        mapPoint(shape, cx, shape.y, cx, cy),
+        mapPoint(shape, cx, shape.y + shape.h + 18 / this.scale(), cx, cy),
+      ]
+    }
+    return [
+      { x: box.x, y: box.y },
+      { x: box.x + box.w, y: box.y },
+      { x: box.x + box.w, y: box.y + box.h },
+      { x: box.x, y: box.y + box.h },
+      { x: box.x + box.w / 2, y: box.y },
+      { x: box.x + box.w / 2, y: box.y + box.h + 18 / this.scale() },
     ]
-    return spots.findIndex(([x, y]) => Math.hypot(point.x - x!, point.y - y!) <= slop)
+  }
+
+  private hitHandle(point: Point): number {
+    const slop = HANDLE / this.scale()
+    return this.handleSpots().findIndex((spot) => Math.hypot(point.x - spot.x, point.y - spot.y) <= slop)
   }
 
   private layerOf(id: string): LabLayer | null {

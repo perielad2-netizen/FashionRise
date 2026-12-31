@@ -281,7 +281,8 @@ export class ArtworkDocument {
     // Same precision as a rebuild from the record, so both give identical pixels.
     const { before, after, keys } = this.paintStroke(layer, record, Float32Array.from(marks))
     if (keys.length === 0) return { rect: null, structural: false }
-    layer.items.push(record)
+    // A new list, so an earlier undo step that held the old list stays unchanged.
+    layer.items = [...layer.items, record]
     this.record({ kind: 'stroke', layer, record, keys, before, after })
     return { rect: marksBounds(style, marks), structural: false }
   }
@@ -296,14 +297,15 @@ export class ArtworkDocument {
     this.sharpen(layer)
     const keys = tilesIn(this, dirty)
     if (keys.length === 0 && items === layer.items) return false
-    const beforeItems = layer.items
+    const beforeItems = layer.items.slice()
+    const next = items.slice()
     const before: TileSnapshot = new Map()
     const after: TileSnapshot = new Map()
     const shared = new Set(this.layers.filter((l) => l !== layer).flatMap((l) => [...l.tiles.values()]))
     let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tiles.tileBytes)
     try {
       const only = new Set(keys)
-      const fresh = runToEnd(this.tiles.rebuild(items, only))
+      const fresh = runToEnd(this.tiles.rebuild(next, only))
       for (const key of keys) {
         const old = layer.tiles.get(key)
         const tile = fresh.get(key)
@@ -319,8 +321,8 @@ export class ArtworkDocument {
       throw error
     }
     restoreTiles(layer, after)
-    layer.items = items
-    this.record({ kind: 'items', layer, beforeItems, afterItems: items, keys, before, after })
+    layer.items = next
+    this.record({ kind: 'items', layer, beforeItems, afterItems: next, keys, before, after })
     return true
   }
 
@@ -361,11 +363,13 @@ export class ArtworkDocument {
     const keys = tilesIn(this, dirty)
     const before: TileSnapshot = new Map(keys.map((key) => [key, beforeTiles.get(key)]))
     const after: TileSnapshot = new Map(keys.map((key) => [key, layer.tiles.get(key)]))
+    const afterItems = layer.items.slice()
+    layer.items = afterItems
     this.record({
       kind: 'items',
       layer,
-      beforeItems,
-      afterItems: layer.items,
+      beforeItems: beforeItems.slice(),
+      afterItems,
       keys,
       before,
       after,
@@ -388,7 +392,7 @@ export class ArtworkDocument {
         // No history step holds these tiles yet, so they need no copy.
         this.tiles.paintStroke(tile, key, record, marks, indexes)
       }
-      layer.items.push(record)
+      layer.items = [...layer.items, record]
     }
     this.revision += 1
   }
@@ -874,7 +878,7 @@ export class ArtworkDocument {
   clearLayer(id: string): boolean {
     const layer = this.layer(id)
     if (!layer || layer.items.length === 0) return false
-    this.record({ kind: 'clear', layer, items: layer.items, tiles: layer.stale ? null : layer.tiles })
+    this.record({ kind: 'clear', layer, items: layer.items.slice(), tiles: layer.stale ? null : layer.tiles })
     layer.items = []
     layer.tiles = new Map()
     layer.stale = false
@@ -1008,7 +1012,7 @@ export class ArtworkDocument {
       case 'items': {
         if (entry.before) restoreTiles(entry.layer, entry.before)
         else this.rebuildTiles(entry.layer, entry.keys, entry.beforeItems)
-        entry.layer.items = entry.beforeItems
+        entry.layer.items = entry.beforeItems.slice()
         return this.changeForKeys(entry)
       }
     }
@@ -1037,7 +1041,7 @@ export class ArtworkDocument {
       case 'items':
         if (entry.after) restoreTiles(entry.layer, entry.after)
         else this.rebuildTiles(entry.layer, entry.keys, entry.afterItems)
-        entry.layer.items = entry.afterItems
+        entry.layer.items = entry.afterItems.slice()
         return this.changeForKeys(entry)
     }
   }

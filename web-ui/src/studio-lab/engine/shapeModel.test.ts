@@ -8,6 +8,8 @@ import {
   makeStitch,
   flipShape,
   mirrorShape,
+  mapPoint,
+  resizeBoxed,
   rotateShape,
   shapeBounds,
   shapeFromDrag,
@@ -59,6 +61,25 @@ describe('shapes', () => {
     expect(row.detail?.quantity).toBe(4)
   })
 
+  it('does not bring a later stroke back when an earlier shape is redone', () => {
+    const page = doc()
+    const pocket = makePocket('patch', 40, 50, 70, 80, style, null)
+    expect(page.replaceItems(page.activeLayer.id, [pocket], { x: 0, y: 0, w: 400, h: 400 })).toBe(true)
+    const ink = { brush: 'ink' as const, color: '#111111', size: 8, opacity: 1, hardness: 1, flow: 1, smoothing: 0, string: false }
+    const samples = [20, 20, 0.5, 80, 24, 0.5, 140, 30, 0.5]
+    const marks = [20, 20, 8, 1, 80, 24, 8, 1, 140, 30, 8, 1]
+    page.commitStroke(ink, samples, marks)
+    expect(page.activeLayer.items.map((item) => item.kind)).toEqual(['shape', 'stroke'])
+    page.undo()
+    expect(page.activeLayer.items.map((item) => item.kind)).toEqual(['shape'])
+    page.undo()
+    expect(page.activeLayer.items).toHaveLength(0)
+    page.redo()
+    expect(page.activeLayer.items.map((item) => item.kind)).toEqual(['shape'])
+    page.redo()
+    expect(page.activeLayer.items.map((item) => item.kind)).toEqual(['shape', 'stroke'])
+  })
+
   it('keeps a shape editable after undo, save and reload', () => {
     const page = doc()
     const pocket = makePocket('jeans', 40, 50, 70, 80, style, null)
@@ -76,6 +97,19 @@ describe('shapes', () => {
     const again = loaded.layers[0]!.items
     expect(again[0]).toMatchObject({ kind: 'shape', id: pocket.id, detail: { role: 'pocket', pocket: 'jeans' } })
     expect(hitShape(again[0] as typeof pocket, 70, 90, 2)).toBe(true)
+  })
+
+  it('resizes a turned rectangle from its own corner', () => {
+    const rect = shapeFromDrag('rect', { x: 40, y: 40 }, { x: 120, y: 80 }, style)
+    const turned = rotateShape(rect, Math.PI / 2)
+    const cx = turned.x + turned.w / 2
+    const cy = turned.y + turned.h / 2
+    const corner = mapPoint(turned, turned.x + turned.w, turned.y + turned.h, cx, cy)
+    const bigger = resizeBoxed(turned, 2, mapPoint(turned, turned.x + turned.w + 24, turned.y + turned.h + 16, cx, cy), false)
+    expect(bigger.rotation).toBeCloseTo(turned.rotation, 5)
+    expect(bigger.w).toBeGreaterThan(turned.w)
+    expect(bigger.h).toBeGreaterThan(turned.h)
+    expect(corner.x).not.toBe(turned.x + turned.w)
   })
 
   it('turns and flips a pocket by moving its points', () => {

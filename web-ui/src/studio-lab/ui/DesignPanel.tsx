@@ -324,7 +324,10 @@ function SizeFields(props: { tool: DesignTool }) {
           type="number"
           min={4}
           defaultValue={Math.round(shape.w)}
-          onBlur={(e) => props.tool.setNumber({ w: Number(e.target.value) })}
+          onBlur={(e) => {
+            const width = Number(e.target.value)
+            if (Number.isFinite(width) && Math.round(shape.w) !== Math.round(width)) props.tool.setNumber({ w: width })
+          }}
         />
       </label>
       <label className={styles.field}>
@@ -334,7 +337,10 @@ function SizeFields(props: { tool: DesignTool }) {
           type="number"
           min={4}
           defaultValue={Math.round(shape.h)}
-          onBlur={(e) => props.tool.setNumber({ h: Number(e.target.value) })}
+          onBlur={(e) => {
+            const height = Number(e.target.value)
+            if (Number.isFinite(height) && Math.round(shape.h) !== Math.round(height)) props.tool.setNumber({ h: height })
+          }}
         />
       </label>
       <label className={styles.field}>
@@ -343,7 +349,11 @@ function SizeFields(props: { tool: DesignTool }) {
           key={`${shape.id}-r-${Math.round((shape.rotation * 180) / Math.PI)}`}
           type="number"
           defaultValue={Math.round((shape.rotation * 180) / Math.PI)}
-          onBlur={(e) => props.tool.setNumber({ rotation: (Number(e.target.value) * Math.PI) / 180 })}
+          onBlur={(e) => {
+            const turn = Number(e.target.value)
+            const shown = Math.round((shape.rotation * 180) / Math.PI)
+            if (Number.isFinite(turn) && shown !== Math.round(turn)) props.tool.setNumber({ rotation: (turn * Math.PI) / 180 })
+          }}
         />
       </label>
     </>

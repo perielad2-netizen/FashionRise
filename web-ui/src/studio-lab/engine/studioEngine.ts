@@ -82,6 +82,8 @@ export type FingerTool = {
   move: (point: Point) => void
   end: () => void
   cancel: () => void
+  /** True while a drag is only a preview and has not become an undo step. */
+  busy?: () => boolean
 }
 
 type Covered = { top: number; right: number; bottom: number }
@@ -567,20 +569,26 @@ export class StudioEngine {
   undo(): void {
     // Mid-stroke, undo means "not this stroke" rather than removing the previous one too.
     if (this.builder) this.cancelStroke()
+    else if (this.tool?.busy?.()) this.tool.cancel()
     else this.historyStep(() => this.doc.undo())
   }
 
   redo(): void {
-    if (!this.builder) this.historyStep(() => this.doc.redo())
+    if (this.builder) return
+    if (this.tool?.busy?.()) this.tool.cancel()
+    else this.historyStep(() => this.doc.redo())
   }
 
   undoLayer(): void {
     if (this.builder) this.cancelStroke()
+    else if (this.tool?.busy?.()) this.tool.cancel()
     else this.historyStep(() => this.doc.undoLayer())
   }
 
   redoLayer(): void {
-    if (!this.builder) this.historyStep(() => this.doc.redoLayer())
+    if (this.builder) return
+    if (this.tool?.busy?.()) this.tool.cancel()
+    else this.historyStep(() => this.doc.redoLayer())
   }
 
   private historyStep(step: () => DocumentChange | null): void {

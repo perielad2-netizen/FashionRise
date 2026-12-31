@@ -332,6 +332,111 @@ export function transformShape(
   return copy
 }
 
+export function isBoxed(shape: ShapeRecord): boolean {
+  return shape.points.length < 2 || shape.detail?.role === 'button'
+}
+
+/** Resize a box from one handle. A turned box keeps the opposite corner in place. */
+export function resizeBoxed(
+  shape: ShapeRecord,
+  handle: number,
+  point: { x: number; y: number },
+  lockAspect: boolean,
+): ShapeRecord {
+  const cx = shape.x + shape.w / 2
+  const cy = shape.y + shape.h / 2
+  const local = unmapPoint(shape, point.x, point.y, cx, cy)
+  let { x, y, w, h } = shape
+  const right = shape.x + shape.w
+  const bottom = shape.y + shape.h
+  if (handle === 0 || handle === 3) {
+    x = local.x
+    w = right - local.x
+  }
+  if (handle === 1 || handle === 2) w = local.x - shape.x
+  if (handle === 0 || handle === 1) {
+    y = local.y
+    h = bottom - local.y
+  }
+  if (handle === 2 || handle === 3) h = local.y - shape.y
+  if (w < 0) {
+    x += w
+    w = -w
+  }
+  if (h < 0) {
+    y += h
+    h = -h
+  }
+  w = Math.max(4, w)
+  h = Math.max(4, h)
+  if (lockAspect || shape.shape === 'circle' || shape.shape === 'square') {
+    const side = Math.max(w, h)
+    w = side
+    h = side
+  }
+  const next = transformShape(shape, { x, y, w, h, rotation: shape.rotation })
+  const world = mapPoint(shape, x + w / 2, y + h / 2, cx, cy)
+  next.x = world.x - w / 2
+  next.y = world.y - h / 2
+  return next
+}
+
+/** Turn a shape around a point that may sit outside the shape. */
+export function rotateAround(shape: ShapeRecord, delta: number, cx: number, cy: number): ShapeRecord {
+  if (isBoxed(shape)) {
+    const copy = cloneShape(shape)
+    const sx = shape.x + shape.w / 2
+    const sy = shape.y + shape.h / 2
+    const c = Math.cos(delta)
+    const s = Math.sin(delta)
+    const dx = sx - cx
+    const dy = sy - cy
+    copy.x = cx + dx * c - dy * s - shape.w / 2
+    copy.y = cy + dx * s + dy * c - shape.h / 2
+    copy.rotation += delta
+    return copy
+  }
+  const copy = cloneShape(shape)
+  const c = Math.cos(delta)
+  const s = Math.sin(delta)
+  const turn = (x: number, y: number) => ({
+    x: cx + (x - cx) * c - (y - cy) * s,
+    y: cy + (x - cx) * s + (y - cy) * c,
+  })
+  copy.points = mapPairs(copy.points, turn)
+  copy.handles = mapPairs(copy.handles, turn)
+  fitShape(copy)
+  copy.rotation = 0
+  return copy
+}
+
+/** Scale a shape from one box into another. */
+export function scaleShape(shape: ShapeRecord, from: Rect, to: Rect): ShapeRecord {
+  const sx = from.w === 0 ? 1 : to.w / from.w
+  const sy = from.h === 0 ? 1 : to.h / from.h
+  const cx = shape.x + shape.w / 2
+  const cy = shape.y + shape.h / 2
+  const nx = to.x + (cx - from.x) * sx
+  const ny = to.y + (cy - from.y) * sy
+  const w = Math.max(4, shape.w * sx)
+  const h = Math.max(4, shape.h * sy)
+  return transformShape(shape, { x: nx - w / 2, y: ny - h / 2, w, h, rotation: shape.rotation })
+}
+
+export function fitShape(shape: ShapeRecord): void {
+  fitPoints(shape)
+  for (let i = 0; i < shape.handles.length; i += 2) {
+    const x = shape.handles[i]!
+    const y = shape.handles[i + 1]!
+    const right = Math.max(shape.x + shape.w, x)
+    const bottom = Math.max(shape.y + shape.h, y)
+    shape.x = Math.min(shape.x, x)
+    shape.y = Math.min(shape.y, y)
+    shape.w = Math.max(1, right - shape.x)
+    shape.h = Math.max(1, bottom - shape.y)
+  }
+}
+
 export function moveShape(shape: ShapeRecord, dx: number, dy: number): ShapeRecord {
   const copy = cloneShape(shape)
   copy.x += dx
@@ -342,7 +447,7 @@ export function moveShape(shape: ShapeRecord, dx: number, dy: number): ShapeReco
 }
 
 function boxed(shape: ShapeRecord): boolean {
-  return shape.points.length < 2 || shape.detail?.role === 'button'
+  return isBoxed(shape)
 }
 
 function fitPoints(shape: ShapeRecord): void {
