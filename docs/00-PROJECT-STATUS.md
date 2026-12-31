@@ -9,18 +9,18 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 — Studio Lab small circle fix tested locally. Private preview deployment pending.
+**Last updated:** 2027-01-01 — Studio Lab small circle fix deployed to the private preview. Owner phone test pending.
 
 ## EXPERIMENT — Studio Lab Phase 1B.3
 
 | Milestone | Status |
 | --- | --- |
-| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Deployed privately as build `f0b093fb`. Full preview build and Chromium checks passed. The owner had difficulty drawing small circles on the phone. |
-| Small circles | Tap for a hollow circle or drag for a row under Brushes → Details. Held freehand loops tolerate small gaps. Tested locally, awaiting private deployment. |
+| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Deployed privately as build `93977c19`. Full preview build and Chromium checks passed. |
+| Small circles | Tap for a hollow circle or drag for a row under Brushes → Details. Held freehand loops tolerate small gaps. Deployed as `93977c19`. Owner phone test pending. |
 
-Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Existing detail strokes need format 4. Only designs containing the new circle brush need format 5. The previous preview refuses these safely. Production is unchanged. Roll back the preview to Phase 1B.2 with build `c9cdbd46`; that build refuses format 4 and leaves those designs untouched.
+Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Existing detail strokes need format 4. Only designs containing the circle brush need format 5. Roll back the preview to `f0b093fb`; that build refuses format 5 and leaves those designs untouched. Production is unchanged.
 
-**Next** — Verify in the full checkout and deploy only to the private preview. Have the owner tap for a single circle and drag along a neckline on the Samsung. Stop for feedback. No main merge.
+**Next** — Owner taps for a single circle and drags along a neckline on the Samsung. Stop for feedback. No main merge.
 
 ---
 
