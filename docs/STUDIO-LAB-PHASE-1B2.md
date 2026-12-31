@@ -65,38 +65,46 @@ These runs used Chrome on a cloud machine with no phone graphics chip.
 - `scripts/studio-lab/shapes.mjs`: Apply keeps the garment open, a button row can be resized from the panel, shapes survive reload, and the toolbar stays within a 360×601 screen.
 - `scripts/studio-lab/acceptance.mjs`: drawing, layers, saving, newer-version refusal, export and turning the phone all passed.
 - `scripts/studio-lab/garments.mjs`: the Phase 1B.1 garment checks passed, including paint inside and export.
-- Access checks: `deploy/studio-lab/test_gate.py`, 23 passed.
+- Access checks: `deploy/studio-lab/test_gate.py`, 23 passed. The live preview still sends a visitor without the owner cookie to the gate page, and the lab script returns 404.
+- Built-in device test on this machine, one full run.
 - Acceptance outfit on this machine: off-shoulder blouse, cotton, four diagonal buttons, two pockets, double stitch, denim trousers, mirrored jeans pockets, button size and color, pocket move, undo, redo, reload, and export with and without the croquis. The shapes kept their ids.
 
-Drawing speed, one run, Studio Lab only:
+Built-in device test on this machine, one run, full speed. This is not a phone result. The display here runs at 60 Hz, so 60 FPS is the ceiling.
 
-| Scene | Full speed | Processor slowed 4× | Phase 1B.1, slowed 4×, 3 runs |
-| --- | --- | --- | --- |
-| Rapid strokes | 60 FPS | 58.9 FPS | 59.1 FPS |
-| 1,000-stroke artwork | 60 FPS | 59.6 FPS | 59.6 FPS |
+| Scene | Drawing | Memory |
+| --- | --- | --- |
+| Rapid strokes | 60 FPS | 92 MB |
+| Complex artwork | 60 FPS | 177 MB |
+| Large document, 4096×5461 | 60 FPS | 383 MB while drawing, 266 MB after a pause |
+| Garments and fabrics, complex | moving fabric 60 FPS | 225 MB |
+| Garments and fabrics, 4096×5461 | moving fabric 60 FPS | 424 MB |
+| 100, 500 and 1,000 shapes | 60 FPS | 147, 147 and 149 MB |
+| Button row and mirrored drawing | 60 FPS | 141 MB |
+| Moving a selection | 60 FPS | 186 MB |
+| Shapes over fabrics | 60 FPS | 148 MB |
+| 4K page with shapes | 60 FPS | 235 MB |
+| 4K page with garments, fabrics and shapes | 60 FPS | 222 MB |
 
-These two scenes match Phase 1B.1 on this machine. They are not phone measurements, and the other Phase 1B.1 scenes were not re-run.
+Pauses that stayed in the result:
 
-Shape timing on this machine, drawing with the test canvas, not a phone:
+- Zooming the large document: one pause, 157 ms.
+- Zooming garments on the complex page: one pause, 122 ms.
+- Zooming garments on the 4096×5461 page: two pauses, longest 237 ms.
+- Drawing on the 4K page with garments, fabrics and shapes: two pauses, longest 97 ms.
 
-| Work | Time |
-| --- | --- |
-| Place 100 shapes on 2048×2732 | 29 ms |
-| Place 500 shapes | 21 ms |
-| Place 1,000 shapes | 46 ms |
-| Hit-test 1,000 shapes | 1 ms |
-| Move 1,000 shapes | 34 ms |
-| Place 200 shapes on 4096×5461 | 61 ms |
-| Move 200 shapes on 4096×5461 | 64 ms |
-| Place one button row | 4 ms |
+Pages without garments use the same memory as the Phase 1B.1 machine figures for the large document (383 MB and 266 MB). Garment scenes also match Phase 1B.1 on this machine (225 MB and 424 MB). A page with 1,000 shapes stayed at 149 MB.
 
-These times are not frame rates. The phone frame rate for shapes, mirrored drawing and moving a selection is still unmeasured.
+The phone rise from Phase 1A to Phase 1B.1 was about 45 to 50 MB on every scene the owner measured. On this machine the same step appears when garments and fabrics are added: the complex page goes from 177 MB to 225 MB. Each fabric keeps a 1024×1024 map, smaller copies and a fold picture. Unused fabrics stay, up to four. That fits a kept cache better than a leak that grows with every stroke. It is not a phone measurement, and the Samsung figures were not taken again.
+
+Shape timing on the test canvas, not a browser frame rate: place 100 shapes in 29 ms, 1,000 shapes in 46 ms, move 1,000 shapes in 34 ms. The phone frame rate for these scenes is still unmeasured. The device test on the phone now includes them.
 
 ## What is not done
 
 - The full acceptance outfit has been drawn in a phone-sized browser, not by hand on the owner's phone.
 - Phase 1B.1 phone numbers are the latest real-device baseline. This phase has no new Samsung measurements.
-- The 4K pauses and the memory growth reported after Phase 1B.1 were not remeasured on the phone. Shape drawing rebuilds only the tiles it touches. That does not by itself explain the earlier memory rise from Phase 1A to Phase 1B.1.
+- The 4K pauses and the memory growth reported after Phase 1B.1 were not remeasured on the phone. On this machine those pauses are still present, and they are listed above.
+- Shape and detail choices are named buttons. They are not small pictures of each shape.
+- A pocket can change size, style and corners. Stitching is a separate tool, drawn on top of the pocket.
 - Moving a selection of freehand strokes moves the stroke and redraws it. Very soft brushes can look slightly different after a move.
 - A mirrored freehand stroke is a second stroke. Undo removes the pair together only when symmetry created both in the same step.
 - **Detach button** separates the whole row into individual buttons.

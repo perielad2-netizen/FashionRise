@@ -22,7 +22,7 @@
 
 **Deployed:** the preview build is recorded in [`docs/STUDIO-LAB-PHASE-1B2.md`](STUDIO-LAB-PHASE-1B2.md) after it is published. Roll back to Phase 1B.1 with `ln -sfn /opt/fashionrise-studio-lab/releases/9ea485aa /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with shapes and leaves them untouched.
 
-**Result on the test machine:** drawing stayed at about 60 FPS on the two scenes that were re-run. This is not a phone result. The 4K pauses and the memory figures from the Samsung have not been measured again.
+**Result on the test machine:** the built-in device test stayed at 60 FPS, including 1,000 shapes and a 4K page with garments, fabrics and shapes. Pauses of 97 to 237 ms remain on the 4K zoom and drawing scenes. Memory on pages without garments matches Phase 1B.1 on this machine. This is not a phone result. The Samsung 4K pauses and memory figures have not been measured again.
 
 **Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected.
 

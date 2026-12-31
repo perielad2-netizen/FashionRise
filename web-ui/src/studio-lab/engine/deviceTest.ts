@@ -444,16 +444,42 @@ export async function runGarmentScene(
   }
 }
 
+async function dressPage(engine: StudioEngine, page: Size): Promise<void> {
+  for (const [i, { shape, fabric }] of GARMENTS.slice(0, 2).entries()) {
+    const id = createId('garment')
+    const rings = [Float32Array.from(shape, (v, at) => v * (at % 2 ? page.height : page.width))]
+    const fill: LayerFill = {
+      color: '#7fa6cf',
+      lining: false,
+      fabric: {
+        ...{ source: { kind: 'builtin', id: fabric }, repeat: 'straight', tint: null },
+        ...{ scale: 1, angle: 0, opacity: 1, x: page.width / 2, y: page.height / 2 },
+      },
+    }
+    engine.showDraft({ id, name: `Garment ${i + 1}`, rings, material: null }, { fill, above: null })
+    engine.editGarments((d) => d.keepDraft())
+  }
+  await engine.fabricsReady()
+}
+
 async function runShapeScene(
   engine: StudioEngine,
   label: string,
   page: Size,
   count: number,
   details = false,
+  strokes = 0,
+  dressed = false,
 ): Promise<ShapeTestResult> {
   const doc = engine.createDocument(page)
+  if (strokes > 0) await fillWithStress(doc, strokes, 2)
   const previous = engine.openDocument(doc)
   try {
+    if (dressed) {
+      await dressPage(engine, page)
+      const ink = doc.layers.filter((layer) => !layer.fill).at(-1)
+      if (ink) engine.selectLayer(ink.id)
+    }
     const shapes: ShapeRecord[] = []
     const cols = Math.ceil(Math.sqrt(count))
     for (let i = 0; i < count; i += 1) {
@@ -467,7 +493,8 @@ async function runShapeScene(
       )
     }
     const started = performance.now()
-    doc.replaceItems(doc.activeLayer.id, shapes, { x: 0, y: 0, w: page.width, h: page.height })
+    const pageBounds = { x: 0, y: 0, w: page.width, h: page.height }
+    doc.replaceItems(doc.activeLayer.id, [...doc.activeLayer.items, ...shapes], pageBounds)
     const placeMs = performance.now() - started
     engine.refresh()
     await untilSteady(engine)
@@ -476,7 +503,8 @@ async function runShapeScene(
     engine.symmetry = null
     const moveStart = performance.now()
     const moved = shapes.map((shape) => moveShape(shape, 6, 4))
-    doc.replaceItems(doc.activeLayer.id, moved, boundsOfItems([...shapes, ...moved]))
+    const kept = doc.activeLayer.items.filter((item) => item.kind !== 'shape')
+    doc.replaceItems(doc.activeLayer.id, [...kept, ...moved], boundsOfItems([...shapes, ...moved]))
     const moveMs = performance.now() - moveStart
     return { label, placeMs, draw, moveMs, memoryMb: totalMemory(engine) }
   } finally {
@@ -522,7 +550,12 @@ export async function runDeviceTest(
     }
     onProgress('Button row, mirror and a 4K page')
     test.shapes.push(await runShapeScene(engine, 'Button row and mirrored drawing', { width: 2048, height: 2732 }, 24, true))
+    test.shapes.push(await runShapeScene(engine, 'Moving a selection', { width: 2048, height: 2732 }, 80, false, 200))
+    test.shapes.push(await runShapeScene(engine, 'Shapes over fabrics', { width: 2048, height: 2732 }, 40, true, 0, true))
     test.shapes.push(await runShapeScene(engine, '4K page with shapes', { width: 4096, height: 5461 }, 200))
+    test.shapes.push(
+      await runShapeScene(engine, '4K page with garments, fabrics and shapes', { width: 4096, height: 5461 }, 120, true, 80, true),
+    )
     return test
   } finally {
     for (const id of Object.values(BRUSHES).map((b) => b.id)) {
