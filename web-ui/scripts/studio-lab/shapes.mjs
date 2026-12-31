@@ -14,7 +14,7 @@ const PHONE = DEVICES.phone
 const PAGE = { width: 2048, height: 2732 }
 const SCREEN = PHONE.viewport
 const PANEL = { top: 62, height: SCREEN.height * 0.6 - 62 }
-const ART = '/opt/cursor/artifacts'
+const ART = process.env.STUDIO_LAB_ARTIFACTS || '/tmp/studio-lab-artifacts'
 
 function onScreen([x, y], room = { top: 0, height: SCREEN.height }) {
   const scale = 0.94 * Math.min(SCREEN.width / PAGE.width, room.height / PAGE.height)
@@ -105,21 +105,25 @@ const steps = {
   },
 
   async 'shapes, a button row and a pocket stay editable after save'() {
+    await press('Export and tools')
     await press('Shapes and details')
     await press('Square')
     await drag([700, 1080], [980, 1260])
     await page.getByRole('heading', { name: 'Selection' }).waitFor()
     await press('Duplicate')
+    await press('Export and tools')
     await press('Shapes and details')
     await press('Button row')
     await tapPage([900, 700])
     await tapPage([1040, 860])
     await page.getByRole('heading', { name: 'Selection' }).waitFor()
     await page.getByRole('slider', { name: 'Size', exact: true }).waitFor()
+    await press('Export and tools')
     await press('Shapes and details')
     await press('Pocket')
     await press('Jeans')
     await drag([860, 1280], [1040, 1460])
+    await press('Export and tools')
     await press('Shapes and details')
     await press('Stitch')
     await tapPage([880, 1260])
@@ -145,6 +149,7 @@ const steps = {
       shapes.length,
       'every shape comes back after reload',
     )
+    await press('Export and tools')
     await press('Select')
     await tapPage([840, 1170])
     await page.getByRole('heading', { name: 'Selection' }).waitFor()

@@ -3,6 +3,7 @@ import type { ShapeRecord } from './shapeModel'
 export type { ShapeRecord }
 
 export type BrushId =
+  | import('./details').Detail
   | 'pencil'
   | 'fineliner'
   | 'ink'

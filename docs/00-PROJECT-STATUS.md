@@ -9,10 +9,21 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-31 08:50 Asia/Jerusalem — Studio Lab Phase 1B.2 preview updated to build `c9cdbd46` after shape-edit fixes; #611 not merged · KISS
+**Last updated:** 2026-12-31 — Studio Lab precision drawing implemented on the preview branch. Deployment and owner phone test pending.
 
+## EXPERIMENT — Studio Lab Phase 1B.3
 
-## EXPERIMENT — FashionRise Pro Studio, Phase 1B.2 private preview (2026-12-31 Asia/Jerusalem)
+| Milestone | Status |
+| --- | --- |
+| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Implemented and checked in local Chromium. The last confirmed private deployment remains Phase 1B.2. |
+
+Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Designs containing detail strokes need format 4.
+
+**Next:** Deploy only the private preview after the full build check. Owner tries a button, a lace motif and a stitched seam on the Samsung. Stop for feedback. No main merge.
+
+---
+
+## ARCHIVE — FashionRise Pro Studio, Phase 1B.2 private preview (2026-12-31 Asia/Jerusalem)
 
 **What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
 

@@ -1,3 +1,4 @@
+import { DETAILS, isDetail, type Detail } from './details'
 import type { BrushId, StrokeStyle } from './types'
 
 /** What the user adjusts. `stabilization` becomes a string length when a stroke starts. */
@@ -46,7 +47,21 @@ const defaults = (
   ...patch,
 })
 
+function detailBrush(id: Detail): BrushDefinition {
+  const [name, size, spacing] = DETAILS[id]
+  return {
+    id, name, use: 'Draw along the seam.', operation: 'source-over',
+    radius: () => 1, dab: () => 1, spacing, speedResponse: 0,
+    // A stitch can extend back one complete interval plus its width.
+    reach: Math.max(1.2, spacing * 2 + 1), sizeRange: [3, 160],
+    defaults: defaults(size, { smoothing: 0.5 }), adjusts: [],
+  }
+}
+export const DETAIL_BRUSHES = (Object.keys(DETAILS) as Detail[]).map(detailBrush)
+const detailMap = Object.fromEntries(DETAIL_BRUSHES.map(b => [b.id, b])) as Record<Detail, BrushDefinition>
+
 export const BRUSHES: Record<BrushId, BrushDefinition> = {
+  ...detailMap,
   pencil: {
     id: 'pencil',
     name: 'Graphite pencil',
@@ -160,7 +175,7 @@ export const DRAWING_BRUSHES: BrushDefinition[] = [
 /** Crisp brushes fill one outline; grainy and soft ones lay down many dabs. */
 export function usesDabs({ brush, hardness }: Pick<StrokeStyle, 'brush' | 'hardness'>): boolean {
   if (brush === 'eraser') return hardness < 1
-  return brush === 'pencil' || brush === 'charcoal' || brush === 'airbrush'
+  return isDetail(brush) || brush === 'pencil' || brush === 'charcoal' || brush === 'airbrush'
 }
 
 export function defaultStyle(brush: BrushId, color: string): StrokeStyle {

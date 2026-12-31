@@ -8,8 +8,7 @@ import {
   Minimize2,
   MoreHorizontal,
   PaintBucket,
-  Shapes,
-  SquareDashedMousePointer,
+  ScanSearch,
   PersonStanding,
   Redo2,
   Undo2,
@@ -38,6 +37,7 @@ import { ProjectsScreen } from './ProjectsScreen'
 import styles from './studio.module.css'
 import { InputTestPanel, PerfPanel, ReportDialog } from './TestPanels'
 
+const PRECISION_HINT = 'Precision on · Drag slowly, hold to snap'
 type Panel = 'brush' | 'color' | 'layers' | 'croquis' | 'menu' | 'projects' | null
 
 const NO_SESSION: SessionState = { project: null, save: 'unsaved', problem: null, reference: null, projects: [] }
@@ -62,6 +62,7 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
   const [immersive, setImmersive] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [showPerf, setShowPerf] = useState(false)
+  const [precision, setPrecision] = useState(false)
   const erasing = state.brush === 'eraser'
   const [lastBrush, setLastBrush] = useState<BrushId>(erasing ? 'ink' : state.brush)
   if (!erasing && lastBrush !== state.brush) setLastBrush(state.brush)
@@ -91,6 +92,9 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
   )
   const tests = useDeviceTests({ engine, input }, run, setBusy)
   const testing = tests.aside !== null
+  useEffect(() => {
+    input.precision = precision && !testing && drawing.mode === 'off' && !filling
+  }, [input, precision, testing, drawing.mode, filling])
 
   useEffect(() => {
     if (!session) {
@@ -219,7 +223,7 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
           <div className={styles.dock} hidden={filling} role="toolbar" aria-label="Drawing tools">
             <IconButton
               label={BRUSHES[erasing ? lastBrush : state.brush].name}
-              active={!erasing}
+              active={!erasing && drawing.mode === 'off'}
               expanded={panel === 'brush' && !erasing}
               onClick={() => pickTool(false)}
             >
@@ -227,11 +231,25 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
             </IconButton>
             <IconButton
               label="Eraser"
-              active={erasing}
+              active={erasing && drawing.mode === 'off'}
               expanded={panel === 'brush' && erasing}
               onClick={() => pickTool(true)}
             >
               <Eraser />
+            </IconButton>
+            <IconButton
+              label="Precision pen"
+              active={precision && drawing.mode === 'off'}
+              onClick={() => {
+                design.close()
+                close()
+                const enable = !precision || drawing.mode !== 'off'
+                if (enable && erasing) engine.setStyle({ brush: lastBrush })
+                setPrecision(enable)
+                engine.setNotice(enable ? PRECISION_HINT : null)
+              }}
+            >
+              <ScanSearch />
             </IconButton>
             <IconButton label="Color" expanded={panel === 'color'} onClick={() => toggle('color')}>
               <span className={styles.colorDot} style={{ background: state.color }} />
@@ -245,28 +263,6 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
               }}
             >
               <PaintBucket />
-            </IconButton>
-            <IconButton
-              label="Shapes and details"
-              active={drawing.mode === 'shape'}
-              onClick={() => {
-                setPanel(null)
-                if (drawing.mode === 'shape') design.close()
-                else design.open('shape')
-              }}
-            >
-              <Shapes />
-            </IconButton>
-            <IconButton
-              label="Select"
-              active={drawing.mode === 'select'}
-              onClick={() => {
-                setPanel(null)
-                if (drawing.mode === 'select') design.close()
-                else design.open('select')
-              }}
-            >
-              <SquareDashedMousePointer />
             </IconButton>
             <IconButton label="Layers" expanded={panel === 'layers'} onClick={() => toggle('layers')}>
               <Layers />
@@ -357,6 +353,10 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
       ) : null}
       {panel === 'menu' ? (
         <MenuSheet
+          onAdvanced={(mode) => {
+            close()
+            design.open(mode)
+          }}
           hasReference={saved.reference?.visible === true}
           hasReport={tests.hasReport}
           showPerf={showPerf}
@@ -413,7 +413,7 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
           </button>
         </div>
       ) : null}
-      {state.notice ? (
+      {state.notice && !(panel && state.notice === PRECISION_HINT) ? (
         <div className={styles.notice} role="status">
           {state.notice}
         </div>

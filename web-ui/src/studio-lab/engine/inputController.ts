@@ -1,4 +1,6 @@
 import { BRUSHES } from './brushes'
+import { Loupe } from './loupe'
+import { finePoint, HOLD_MS } from './precision'
 import { FingerDynamics } from './fingerDynamics'
 import { recordEngineWork } from './interruptions'
 import type { InputSource, StudioEngine } from './studioEngine'
@@ -50,6 +52,31 @@ export class InputController {
   private waitForLift = false
   private readonly dynamics = new FingerDynamics()
   private twisted = 0
+  precision = false
+  private origin: Point | null = null
+  private loupe?: Loupe
+  private hold?: ReturnType<typeof setTimeout>
+  private anchor: Point | null = null
+  private snapped = false
+
+  private stopAssist(): void {
+    clearTimeout(this.hold)
+    this.anchor = this.origin = null
+    this.snapped = false
+    this.loupe?.hide()
+  }
+
+  private assist(finger: Point, tip: Point): void {
+    if (this.origin) this.loupe?.show(finger, tip, this.rect)
+    if (this.snapped || !['ink', 'pencil', 'fineliner'].includes(this.engine.brush)) return
+    if (this.anchor && Math.hypot(finger.x - this.anchor.x, finger.y - this.anchor.y) < 3) return
+    this.anchor = finger
+    clearTimeout(this.hold)
+    this.hold = setTimeout(() => {
+      this.snapped = this.engine.trySnap(this.origin ? 3 : 14)
+      if (this.snapped && this.origin) this.loupe?.show(finger, tip, this.rect)
+    }, HOLD_MS)
+  }
 
   constructor(element: HTMLElement, engine: StudioEngine) {
     this.element = element
@@ -79,6 +106,7 @@ export class InputController {
 
   dispose(): void {
     this.reset()
+    this.loupe?.dispose()
     this.abort.abort()
   }
 
@@ -145,6 +173,11 @@ export class InputController {
     if (this.engine.beginStroke(point, pressure, event.timeStamp, sourceOf(event), tilt)) {
       this.drawingPointer = event.pointerId
       this.drawingType = event.pointerType
+      if (this.precision) {
+        this.origin = at
+        this.loupe ??= new Loupe(this.element, this.engine)
+        this.loupe.show(at, at, this.rect)
+      }
     }
   }
 
@@ -172,10 +205,18 @@ export class InputController {
       // The browser merges fast input into one event per frame; the merged samples
       // are what keep quick curves round. Unavailable outside secure contexts.
       const merged = event.getCoalescedEvents?.() ?? []
+      if (this.snapped && this.anchor) {
+        const finger = this.local(event)
+        if (touch) touch.at = finger
+        if (Math.hypot(finger.x - this.anchor.x, finger.y - this.anchor.y) < 8) return
+        this.engine.resumeFreehand()
+        this.snapped = false
+      }
       const startedAt = performance.now()
       const response = BRUSHES[this.engine.brush].speedResponse
       for (const sample of merged.length > 0 ? merged : [event]) {
-        const at = this.local(sample)
+        const raw = this.local(sample)
+        const at = this.origin ? finePoint(this.origin, raw) : raw
         const time = sample.timeStamp || event.timeStamp
         const [pressure, tilt] =
           event.pointerType === 'pen'
@@ -183,6 +224,8 @@ export class InputController {
             : [this.dynamics.move(at, time, response), 0]
         this.engine.addSample(this.engine.cssToDocument(at), pressure, time, tilt)
       }
+      const finger = this.local(event)
+      this.assist(finger, this.origin ? finePoint(this.origin, finger) : finger)
       recordEngineWork(startedAt)
       // A second finger may land next, and the gesture starts from where this one is now.
       if (touch) touch.at = this.local(event)
@@ -223,6 +266,7 @@ export class InputController {
   }
 
   private finishStroke(event: PointerEvent): void {
+    this.stopAssist()
     this.drawingPointer = null
     if (this.usingTool) this.engine.tool?.end()
     else this.engine.endStroke(event.timeStamp)
@@ -230,6 +274,7 @@ export class InputController {
   }
 
   private cancelDrawing(): void {
+    this.stopAssist()
     this.drawingPointer = null
     if (this.usingTool) this.engine.tool?.cancel()
     else this.engine.cancelStroke()

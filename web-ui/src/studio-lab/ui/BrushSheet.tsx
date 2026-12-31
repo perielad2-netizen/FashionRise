@@ -1,11 +1,12 @@
 import { RotateCcw } from 'lucide-react'
-import { useEffect, useRef } from 'react'
-import { BRUSHES, DRAWING_BRUSHES, type BrushDefinition, type BrushSettings } from '../engine/brushes'
+import { useEffect, useRef, useState } from 'react'
+import { BRUSHES, DETAIL_BRUSHES, DRAWING_BRUSHES, type BrushDefinition, type BrushSettings } from '../engine/brushes'
+import { isDetail } from '../engine/details'
 import { drawBrushPreview } from '../engine/brushPreview'
 import type { EngineState, StudioEngine } from '../engine/studioEngine'
 import { createDomCanvas } from '../engine/types'
 import { isLight } from './color'
-import { IconButton, RangeRow, Sheet } from './controls'
+import { IconButton, RangeRow, Segments, Sheet } from './controls'
 import { sizeAt, sliderAt } from './brushSize'
 import styles from './studio.module.css'
 
@@ -13,6 +14,8 @@ export function BrushSheet(props: { engine: StudioEngine; state: EngineState; on
   const { engine, state } = props
   const brush = BRUSHES[state.brush]
   const erasing = brush.id === 'eraser'
+  const [tab, setTab] = useState<'draw' | 'details'>(isDetail(brush.id) ? 'details' : 'draw')
+  const details = !erasing && tab === 'details'
   return (
     <Sheet
       title={erasing ? 'Eraser' : 'Brushes'}
@@ -26,23 +29,30 @@ export function BrushSheet(props: { engine: StudioEngine; state: EngineState; on
         </IconButton>
       }
     >
+      {!erasing && (
+        <Segments<'draw' | 'details'>
+          label="Brush group" value={tab} options={[[ 'draw', 'Draw' ], [ 'details', 'Details' ]]}
+          onChange={setTab}
+        />
+      )}
       {erasing ? (
         <div className={styles.brushList}>
           <BrushCard {...{ engine, state, brush }} />
         </div>
       ) : (
         <div className={styles.brushList} role="radiogroup" aria-label="Brush">
-          {DRAWING_BRUSHES.map((b) => (
-            <BrushCard key={b.id} {...{ engine, state, brush: b }} />
+          {(details ? DETAIL_BRUSHES : DRAWING_BRUSHES).map((b) => (
+            <BrushCard onPick={details ? props.onClose : undefined} key={b.id} {...{ engine, state, brush: b }} />
           ))}
         </div>
       )}
-      <BrushSettingsPanel {...{ engine, state, brush }} />
+      {details ? <p>Draw a seam in one stroke. Use the side slider to change its size.</p> :
+        <BrushSettingsPanel {...{ engine, state, brush }} />}
     </Sheet>
   )
 }
 
-function BrushCard({ engine, state, brush }: { engine: StudioEngine; state: EngineState; brush: BrushDefinition }) {
+function BrushCard({ engine, state, brush, onPick }: { onPick?: () => void; engine: StudioEngine; state: EngineState; brush: BrushDefinition }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const settings = state.settings[brush.id]
   const { color } = state
@@ -58,7 +68,7 @@ function BrushCard({ engine, state, brush }: { engine: StudioEngine; state: Engi
       brush.id,
       brush.id === 'eraser' ? '#8c93a8' : color,
       settings,
-      engine.cssScale * ratio,
+      (isDetail(brush.id) ? Math.max(0.48, engine.cssScale) : engine.cssScale) * ratio,
     )
   }, [engine, brush, color, settings])
   return (
@@ -67,11 +77,14 @@ function BrushCard({ engine, state, brush }: { engine: StudioEngine; state: Engi
       className={styles.brushCard}
       role="radio"
       aria-checked={state.brush === brush.id}
-      onClick={() => engine.setStyle({ brush: brush.id })}
+      onClick={() => {
+        engine.setStyle({ brush: brush.id })
+        onPick?.()
+      }}
     >
       <canvas ref={ref} data-dark={isLight(color) && brush.id !== 'eraser'} />
       <strong>{brush.name}</strong>
-      <small>{brush.use}</small>
+      {!isDetail(brush.id) && <small>{brush.use}</small>}
     </button>
   )
 }

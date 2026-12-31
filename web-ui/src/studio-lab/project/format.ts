@@ -1,5 +1,6 @@
 import type { ArtworkDocument, LayerData, LayerProperties, Reference } from '../engine/artworkDocument'
 import { MAX_DOCUMENT_EDGE } from '../engine/artworkDocument'
+import { isDetail } from '../engine/details'
 import { BRUSHES } from '../engine/brushes'
 import { readShape, saveShape, type ShapeRecord } from '../engine/shapeModel'
 import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion, type LayerFill, type LayerItem, type Rect, type Repeat, type StrokeRecord } from '../engine/types'
@@ -11,7 +12,8 @@ import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion,
  */
 export const FORMAT = 'fashionrise-studio'
 /** Newest version this editor reads. */
-export const FORMAT_VERSION = 3
+export const FORMAT_VERSION = 4
+const SHAPE_VERSION = 3
 /** Written for drawings without garments, so that nothing about them changes. */
 const PLAIN_VERSION = 1
 /** Garments without editable shapes stay on version 2. */
@@ -21,7 +23,7 @@ export const SIDES = ['front', 'back'] as const
 export type SideId = (typeof SIDES)[number]
 
 export type SavedItem =
-  | { type: 'stroke'; id: string }
+  | { type: 'stroke'; id: string; detail?: true }
   | ({ type: 'shape' } & Omit<ShapeRecord, 'kind'>)
   | {
       type: 'group'
@@ -82,7 +84,7 @@ const isBlend = (value: unknown): value is BlendMode =>
 // --- Writing -----------------------------------------------------------------
 
 function saveItem(item: LayerItem): SavedItem {
-  if (item.kind === 'stroke') return { type: 'stroke', id: item.id }
+  if (item.kind === 'stroke') return { type: 'stroke', id: item.id, ...(isDetail(item.brush) && { detail: true as const }) }
   if (item.kind === 'shape') return saveShape(item) as SavedItem
   const { id, items, opacity, blend, clipped } = item
   return { type: 'group', id, items: items.map(saveItem), opacity, blend, clipped }
@@ -115,14 +117,15 @@ export function saveSide(doc: ArtworkDocument, stored?: SavedSide): SavedSide {
   }
 }
 
-function hasShapes(side: SavedSide): boolean {
+function hasItem(side: SavedSide, matches: (i: SavedItem) => boolean): boolean {
   const walk = (items: SavedItem[]): boolean =>
-    items.some((i) => i.type === 'shape' || (i.type === 'group' && walk(i.items)))
+    items.some((i) => matches(i) || (i.type === 'group' && walk(i.items)))
   return side.layers.some((l) => walk(l.items))
 }
 
 export const versionFor = (sides: Record<SideId, SavedSide>): number => {
-  if (SIDES.some((s) => hasShapes(sides[s]))) return FORMAT_VERSION
+  if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'stroke' && !!i.detail))) return FORMAT_VERSION
+  if (SIDES.some((s) => hasItem(sides[s], i => i.type === 'shape'))) return SHAPE_VERSION
   if (SIDES.some((s) => sides[s].regions)) return GARMENT_VERSION
   return PLAIN_VERSION
 }

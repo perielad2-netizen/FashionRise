@@ -1,3 +1,4 @@
+import { paintDetails, isDetail } from './details'
 import { BRUSHES, usesDabs } from './brushes'
 import { BrushTextures, hash, STAMP_VARIANTS, type GrainKind } from './brushTextures'
 import { MARK_STRIDE } from './strokeBuilder'
@@ -32,14 +33,16 @@ export class BrushPainter {
     style: StrokeStyle,
     marks: Marks,
     unit: number,
-    options: { from?: number; indexes?: number[]; offset?: number } = {},
+    options: { from?: number; indexes?: number[]; offset?: number; previous?: Marks } = {},
   ): void {
     const { from = 0, indexes, offset = 0 } = options
     const count = indexes ? indexes.length : marks.length / MARK_STRIDE - from
     if (count <= 0) return
     const indexAt = indexes ? (n: number) => indexes[n]! : (n: number) => from + n
     ctx.setTransform(at.scale, 0, 0, at.scale, at.tx, at.ty)
-    if (!usesDabs(style)) this.fillLine(ctx, style, marks, count, indexAt)
+    if (isDetail(style.brush)) {
+      paintDetails(ctx, style.brush, style.color, marks, count, indexAt, options.previous)
+    } else if (!usesDabs(style)) this.fillLine(ctx, style, marks, count, indexAt)
     else if (style.brush === 'pencil' || style.brush === 'charcoal') {
       this.grainDabs(ctx, at, style, marks, unit, count, indexAt, offset)
     } else this.softDabs(ctx, style, marks, count, indexAt, offset)

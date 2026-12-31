@@ -1,4 +1,4 @@
-import { Activity, ClipboardCopy, FileImage, Gauge, Hand, Image, Maximize } from 'lucide-react'
+import { Activity, Shapes, SquareDashedMousePointer, ClipboardCopy, FileImage, Gauge, Hand, Image, Maximize } from 'lucide-react'
 import { useState } from 'react'
 import { Sheet, Switch } from './controls'
 import styles from './studio.module.css'
@@ -8,6 +8,7 @@ export function MenuSheet(props: {
   hasReport: boolean
   showPerf: boolean
   onExport: (options: { paper: boolean; reference: boolean }) => void
+  onAdvanced: (mode: 'shape' | 'select') => void
   onFit: () => void
   onFingers: () => void
   onDeviceTest: () => void
@@ -36,6 +37,13 @@ export function MenuSheet(props: {
       </button>
       <button type="button" className={styles.wide} onClick={props.onFingers}>
         <Hand /> Draw with fingers again after using a pen
+      </button>
+      <h3>Advanced tools</h3>
+      <button type="button" className={styles.wide} onClick={() => props.onAdvanced('shape')}>
+        <Shapes /> Shapes and details
+      </button>
+      <button type="button" className={styles.wide} onClick={() => props.onAdvanced('select')}>
+        <SquareDashedMousePointer /> Select
       </button>
       <h3>Test this device</h3>
       <button type="button" className={styles.wide} onClick={props.onDeviceTest}>

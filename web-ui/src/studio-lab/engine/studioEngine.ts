@@ -20,6 +20,7 @@ import { marksForRecord } from './strokeBuilder'
 import { marksBounds } from './strokeRaster'
 import { insideRings, ringsBounds, type Rings } from './shapes'
 import { fillScale, type FillPicture } from './smartFill'
+import { recognize } from './precision'
 import { StrokeBuilder } from './strokeBuilder'
 import { StudioWorker } from './studioWorker'
 import { runFor } from './tilePainter'
@@ -154,6 +155,7 @@ export class StudioEngine {
   private state: EngineState
   private notice: string | null = null
   private builder: StrokeBuilder | null = null
+  private freehand: { builder: StrokeBuilder; style: StrokeStyle } | null = null
   /** The current stroke needed a new layer inside a garment. */
   private madeLayer = false
   /** Style the current stroke started with; later style changes apply to the next one. */
@@ -510,7 +512,54 @@ export class StudioEngine {
     this.schedule()
   }
 
+  drawLoupe(ctx: CanvasRenderingContext2D, tip: Point): void {
+    this.renderer.drawLoupe(ctx, this.cssToDocument(tip))
+  }
+
+  /** Replace only the in-flight geometry. Pinch/cancel still drops it, and a
+   * release makes one ordinary stroke with the usual layer, mask and history. */
+  trySnap(minCss: number): boolean {
+    const { builder, strokeStyle } = this
+    if (!builder || !strokeStyle || this.freehand || builder.samples.length > 4096 * 4) return false
+    const points: Point[] = []
+    for (let i = 0; i < builder.samples.length; i += 4) {
+      points.push({ x: builder.samples[i], y: builder.samples[i + 1] })
+    }
+    const path = recognize(points, minCss / this.cssScale)
+    if (!path) return false
+    const style = { ...strokeStyle, smoothing: 0, string: 0 }
+    const replacement = new StrokeBuilder(style)
+    for (const [i, p] of path.entries()) {
+      // A point just before each corner limits quadratic rounding to a fraction of a pixel.
+      if (path.length === 5 && i > 0) {
+        const prev = path[i - 1]
+        const length = Math.hypot(prev.x - p.x, prev.y - p.y)
+        const t = Math.min(0.5, 0.4 / length)
+        replacement.push(p.x + t * (prev.x - p.x), p.y + t * (prev.y - p.y), 0.5)
+      }
+      replacement.push(p.x, p.y, 0.5)
+    }
+    this.freehand = { builder, style: strokeStyle }
+    this.renderer.cancelStroke()
+    this.strokeStyle = style
+    this.builder = replacement
+    this.renderer.beginStroke(replacement, style)
+    this.schedule()
+    return true
+  }
+
+  resumeFreehand(): void {
+    if (!this.freehand) return
+    this.renderer.cancelStroke()
+    this.builder = this.freehand.builder
+    this.strokeStyle = this.freehand.style
+    this.freehand = null
+    this.renderer.beginStroke(this.builder, this.strokeStyle)
+    this.schedule()
+  }
+
   endStroke(releasedAt?: number): void {
+    this.freehand = null
     const { builder, strokeStyle } = this
     if (!builder || !strokeStyle) return
     const startedAt = performance.now()
@@ -544,6 +593,7 @@ export class StudioEngine {
   }
 
   cancelStroke(): void {
+    this.freehand = null
     if (!this.builder) return
     this.builder = null
     this.renderer.cancelStroke()

@@ -378,6 +378,10 @@ describe('StudioEngine rendering', () => {
     ['ink', 0.002],
     ['fineliner', 0.002],
     ['marker', 0.004],
+    ['zigzag', 0.01],
+    ['twin', 0.01],
+    ['lace', 0.01],
+    ['pearl', 0.01],
     ['eraser', 0.002],
     ['airbrush', 0.002],
     // Grain is sampled at another size on screen than in the artwork.

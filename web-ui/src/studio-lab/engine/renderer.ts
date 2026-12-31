@@ -21,7 +21,8 @@ import {
   type Rect,
   type StrokeStyle,
 } from './types'
-import { rotate, type Size } from './viewport'
+import { MAGNIFICATION } from './precision'
+import { rotate, type Point, type Size } from './viewport'
 
 const WORKSPACE_COLOR = '#171b2b'
 export const PAPER_COLOR = '#ffffff'
@@ -324,6 +325,22 @@ export class StudioRenderer {
 
   // --- Live stroke ---------------------------------------------------------
 
+  drawLoupe(ctx: CanvasRenderingContext2D, point: Point): void {
+    const { scale, tx, ty } = this.placement
+    const c = ctx.canvas.width / 2
+    const zoom = MAGNIFICATION * 2 * this.view.scale / (this.pixelRatio * scale)
+    const radius = Math.ceil(Math.SQRT2 * c / zoom)
+    ctx.fillStyle = '#222539'
+    ctx.fillRect(0, 0, c * 2, c * 2)
+    ctx.save()
+    ctx.translate(c, c)
+    ctx.rotate(this.view.angle)
+    ctx.scale(zoom, zoom)
+    ctx.drawImage(this.canvas, point.x * scale + tx - radius, point.y * scale + ty - radius,
+      radius * 2, radius * 2, -radius, -radius, radius * 2, radius * 2)
+    ctx.restore()
+  }
+
   beginStroke(builder: StrokeBuilder, style: StrokeStyle): void {
     this.prepareCaches()
     this.clearInk()
@@ -395,7 +412,7 @@ export class StudioRenderer {
       strokeCtx.clearRect(x, y, w, h)
       strokeCtx.drawImage(this.ink, x, y, w, h, x, y, w, h)
       const offset = live.builder.marks.length / MARK_STRIDE
-      this.painter.paint(strokeCtx, this.placement, style, tail, this.unit, { offset })
+      this.painter.paint(strokeCtx, this.placement, style, tail, this.unit, { offset, previous: live.builder.marks })
       this.painter.finish(strokeCtx, this.placement, style, this.unit, area)
       strokeCtx.restore()
 

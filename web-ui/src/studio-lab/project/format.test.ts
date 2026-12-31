@@ -128,8 +128,17 @@ describe('checking a manifest', () => {
     expect(readManifest(manifest({ technical }))).toMatchObject({ technical })
   })
 
+  it('only raises the version for detail brushes and restores their samples', () => {
+    const doc = documentWith(layer('a', [{ ...stroke('d'), brush: 'lace' }]))
+    const front = saveSide(doc)
+    const back = saveSide(documentWith(layer('b', [])))
+    expect(versionFor({ front, back })).toBe(4)
+    expect(versionFor({ front: back, back: front })).toBe(4)
+    expect(loadSide(front, savedStrokes(doc)).layers[0].items).toEqual(doc.layers[0].items)
+  })
+
   it('refuses a newer version', () => {
-    expect(() => readManifest(manifest({ version: 4 }))).toThrow(/newer version/)
+    expect(() => readManifest(manifest({ version: 5 }))).toThrow(/newer version/)
   })
 
   it.each([
