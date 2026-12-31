@@ -666,6 +666,7 @@
 .downloadToastInfo,
 .downloadToastError {
   flex: 1 1 100%;
+  order: -3;
   margin: 0;
   padding: 10px 14px;
   border-radius: 999px;
@@ -742,6 +743,23 @@
   color: #fff !important;
   font-weight: 700;
   box-shadow: 0 10px 24px rgba(214, 51, 132, 0.28);
+}
+
+.savedNote {
+  flex: 1 1 100%;
+  order: -2;
+  margin: 0;
+  color: #bbf7d0;
+  font-size: 0.88rem;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.publish {
+  flex: 1 1 100%;
+  width: 100%;
+  order: -1;
 }
 
 .error {

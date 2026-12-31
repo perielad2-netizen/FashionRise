@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 import { ColorAndMaterialsPanel } from '@/shell/components/ColorAndMaterialsPanel'
-import { MagicLookPanel } from '@/shell/components/MagicLookPanel'
+import { MagicLookPanel, type MagicResultMode } from '@/shell/components/MagicLookPanel'
 import { solidStyle, type FillStyle } from '@/lib/fills'
+
+type LabResultKind = 'magic' | 'try_on' | 'dual'
 
 /** DEV-only harness for WEB-V4F visual checks (picker + Magic modal contain). */
 export function V4fUiLabPage() {
@@ -9,8 +11,13 @@ export function V4fUiLabPage() {
   const [fillStyle, setFillStyle] = useState<FillStyle>(() => solidStyle('#C2185B'))
   const [eyedropper, setEyedropper] = useState(false)
   const [magicOpen, setMagicOpen] = useState(false)
+  const [kind, setKind] = useState<LabResultKind>('magic')
+  const [dualSide, setDualSide] = useState<'front' | 'back'>('front')
+  const [publishedItemId, setPublishedItemId] = useState<string | null>(null)
   const lookObjectUrl = useMemo(() => makePortraitLookUrl(), [])
   const sketchObjectUrl = useMemo(() => makeSketchUrl(), [])
+  const photoObjectUrl = useMemo(() => makePhotoUrl(), [])
+  const resultMode: MagicResultMode = kind === 'try_on' ? 'try_on' : 'fashion'
 
   return (
     <div
@@ -44,22 +51,36 @@ export function V4fUiLabPage() {
         />
       </div>
       <div>
-        <button
-          type="button"
-          style={{
-            minHeight: 40,
-            padding: '0 14px',
-            borderRadius: 12,
-            border: '1px solid rgba(255,255,255,0.16)',
-            background: 'rgba(236,72,153,0.25)',
-            color: '#fff',
-            cursor: 'pointer',
-            marginBottom: 12,
-          }}
-          onClick={() => setMagicOpen(true)}
-        >
-          Open Your Look modal
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+          {(
+            [
+              ['magic', 'Magic result'],
+              ['try_on', 'Try On Person result'],
+              ['dual', 'Front / Back Magic result'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              style={{
+                minHeight: 40,
+                padding: '0 14px',
+                borderRadius: 12,
+                border: '1px solid rgba(255,255,255,0.16)',
+                background: kind === id ? 'rgba(236,72,153,0.45)' : 'rgba(236,72,153,0.18)',
+                color: '#fff',
+                cursor: 'pointer',
+              }}
+              onClick={() => {
+                setKind(id)
+                setPublishedItemId(null)
+                setMagicOpen(true)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <p style={{ color: 'rgba(244,239,232,0.7)', fontSize: 13 }}>
           Current Studio color: {color} · fill {fillStyle.kind}
         </p>
@@ -67,22 +88,74 @@ export function V4fUiLabPage() {
           <MagicLookPanel
             open={magicOpen}
             phase="ready"
-            result={{
-              jobId: 'lab',
-              status: 'completed',
-              summary: 'Lab preview look for contain-fit verification.',
-              bullets: ['Hat visible', 'Shoes visible', 'Full 2:3 frame'],
-              hasImage: true,
-            }}
-            lookObjectUrl={lookObjectUrl}
-            sketchObjectUrl={sketchObjectUrl}
+            resultMode={resultMode}
+            result={
+              kind === 'dual'
+                ? null
+                : {
+                    jobId: 'lab',
+                    status: 'completed',
+                    summary:
+                      kind === 'try_on'
+                        ? 'Lab try-on preview'
+                        : 'Lab preview look for contain-fit verification.',
+                    bullets: ['Hat visible', 'Shoes visible', 'Full 2:3 frame'],
+                    hasImage: true,
+                  }
+            }
+            lookObjectUrl={kind === 'dual' ? null : lookObjectUrl}
+            sketchObjectUrl={kind === 'dual' ? null : sketchObjectUrl}
+            originalPhotoUrl={kind === 'try_on' ? photoObjectUrl : null}
             error={null}
             canRecover={false}
+            dual={
+              kind === 'dual'
+                ? {
+                    operationId: 'lab-dual',
+                    viewSide: dualSide,
+                    onViewSide: setDualSide,
+                    front: {
+                      phase: 'ready',
+                      result: {
+                        jobId: 'lab-front',
+                        status: 'completed',
+                        summary: 'Front look',
+                        bullets: [],
+                        hasImage: true,
+                      },
+                      lookObjectUrl,
+                      sketchObjectUrl,
+                      error: null,
+                      canRetry: false,
+                    },
+                    back: {
+                      phase: 'ready',
+                      result: {
+                        jobId: 'lab-back',
+                        status: 'completed',
+                        summary: 'Back look',
+                        bullets: [],
+                        hasImage: true,
+                      },
+                      lookObjectUrl,
+                      sketchObjectUrl,
+                      error: null,
+                      canRetry: false,
+                    },
+                    onRetrySide: () => undefined,
+                    onDownloadSide: () => undefined,
+                  }
+                : null
+            }
             onClose={() => setMagicOpen(false)}
             onCancel={() => setMagicOpen(false)}
             onDownload={() => undefined}
             onRecover={() => undefined}
             onBackToSketch={() => setMagicOpen(false)}
+            savedToMyLooks
+            publishedItemId={publishedItemId}
+            onPublish={() => setPublishedItemId('lab-item')}
+            onViewOnFashionRise={() => setMagicOpen(false)}
           />
         </div>
       </div>
@@ -131,5 +204,23 @@ function makeSketchUrl(): string {
   ctx.fillStyle = '#333'
   ctx.textAlign = 'center'
   ctx.fillText('Sketch', 384, 580)
+  return canvas.toDataURL('image/png')
+}
+
+function makePhotoUrl(): string {
+  const canvas = document.createElement('canvas')
+  canvas.width = 768
+  canvas.height = 1152
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#d8c4b0'
+  ctx.fillRect(0, 0, 768, 1152)
+  ctx.fillStyle = '#5b4638'
+  ctx.beginPath()
+  ctx.ellipse(384, 240, 90, 120, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#f4efe8'
+  ctx.font = '42px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.fillText('Photo', 384, 620)
   return canvas.toDataURL('image/png')
 }

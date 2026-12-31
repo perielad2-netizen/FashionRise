@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Share2, X } from 'lucide-react'
+import { ConfirmDialog } from '@/components/studio/ConfirmDialog'
+import { LegalConsentField } from '@/components/LegalConsentField'
+import {
+  PUBLIC_PUBLISH_FULL_TERMS_INTRO,
+  PUBLIC_PUBLISH_FULL_TERMS_POINTS,
+} from '@/lib/publicPublishConsent'
+import { RUNWAY_SHARE_CHECKBOX_LABEL } from '@/lib/runwayShareConsent'
 import { requestShare, type SharePayload } from '@/lib/sharePromo'
 import type { MagicLookResult } from '@/services/ai/aiJobTypes'
 import type { TryOnExperimentVerdict } from '@/services/ai/magicApi'
@@ -63,6 +70,11 @@ type Props = {
   onRecover: () => void
   onBackToSketch: () => void
   onViewInMyLooks?: () => void
+  /** Confirmed My Looks record for this result. Publish stays hidden until this is true. */
+  savedToMyLooks?: boolean
+  publishedItemId?: string | null
+  onPublish?: () => void | Promise<void>
+  onViewOnFashionRise?: () => void
 }
 
 function sideStatusLabel(side: MagicSidePanelState): string {
@@ -96,8 +108,13 @@ export function MagicLookPanel({
   onDownload,
   onRecover,
   onBackToSketch,
-  onViewInMyLooks,
+  onViewInMyLooks: _onViewInMyLooks,
+  savedToMyLooks = false,
+  publishedItemId = null,
+  onPublish,
+  onViewOnFashionRise,
 }: Props) {
+  void _onViewInMyLooks
   void _onCancel
   const [compareSketch, setCompareSketch] = useState(false)
   const [tryOnCompare, setTryOnCompare] = useState<TryOnCompareMode>('result')
@@ -107,6 +124,10 @@ export function MagicLookPanel({
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null)
   const [downloadNoticeTone, setDownloadNoticeTone] = useState<'ok' | 'info' | 'error'>('ok')
   const downloadNoticeTimer = useRef<number | null>(null)
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
+  const [publishAgreed, setPublishAgreed] = useState(false)
+  const [publishBusy, setPublishBusy] = useState(false)
+  const [publishError, setPublishError] = useState<string | null>(null)
 
   useEffect(() => {
     return () => {
@@ -121,6 +142,10 @@ export function MagicLookPanel({
       setDownloadNotice(null)
       setTryOnCompare('result')
       setCompareSketch(false)
+      setPublishConfirmOpen(false)
+      setPublishAgreed(false)
+      setPublishBusy(false)
+      setPublishError(null)
       if (downloadNoticeTimer.current != null) {
         window.clearTimeout(downloadNoticeTimer.current)
         downloadNoticeTimer.current = null
@@ -213,12 +238,15 @@ export function MagicLookPanel({
   const experimentBlocksLooks = Boolean(activeResult?.experimentMeta?.experiment)
   const canViewInLooks =
     phase === 'ready' &&
-    Boolean(onViewInMyLooks) &&
     !structureRejected &&
     !experimentBlocksLooks &&
     (dualActive
       ? Boolean(dual?.front.lookObjectUrl || dual?.back.lookObjectUrl)
       : Boolean(lookObjectUrl))
+  const canPublish =
+    canViewInLooks &&
+    savedToMyLooks &&
+    Boolean(publishedItemId ? onViewOnFashionRise : onPublish)
   const compareLabel = comparing ? 'Show look' : 'Compare sketch'
   const lookSharePayload: SharePayload = {
     kind: 'look',
@@ -250,6 +278,21 @@ export function MagicLookPanel({
     setTryOnCompare(next)
   }
   // Labels describe the *next* action (cycle button), not the current mode.
+  const confirmPublish = () => {
+    if (!publishAgreed || publishBusy || !onPublish) return
+    setPublishBusy(true)
+    setPublishError(null)
+    void Promise.resolve(onPublish())
+      .then(() => {
+        setPublishConfirmOpen(false)
+        setPublishAgreed(false)
+      })
+      .catch((err: unknown) => {
+        setPublishError(err instanceof Error && err.message ? err.message : 'Could not publish this look.')
+      })
+      .finally(() => setPublishBusy(false))
+  }
+  const downloadLabel = downloadBusy ? 'Saving…' : 'Download'
   const tryOnCompareLabel =
     tryOnCompare === 'result'
       ? originalPhotoUrl
@@ -569,55 +612,72 @@ export function MagicLookPanel({
               {downloadBusy ? 'Saving image…' : downloadNotice}
             </p>
           ) : null}
-          {phase === 'ready' && dualActive && dual ? (
+          {phase === 'ready' && (dualActive ? Boolean(dual) : Boolean(lookObjectUrl)) ? (
             <>
-              <button
-                type="button"
-                onClick={() => setCompareSketch((v) => !v)}
-                disabled={!activeSketchUrl || downloadBusy}
-              >
-                {comparing ? 'Show look' : 'Compare sketch'}
-              </button>
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={() => {
-                  void runDownload(() => dual.onDownloadSide(activeSide))
-                }}
-                disabled={!activeLookUrl || downloadBusy}
-                data-testid="magic-download-side"
-              >
-                {downloadBusy ? 'Saving…' : `Download ${activeSide}`}
-              </button>
+              {canPublish ? (
+                <p className={styles.savedNote} data-testid="magic-saved-look">
+                  ✓ Automatically saved to My Looks
+                </p>
+              ) : null}
+              {canPublish && publishedItemId ? (
+                <button
+                  type="button"
+                  className={`${styles.primary} ${styles.publish}`}
+                  onClick={onViewOnFashionRise}
+                  disabled={downloadBusy || publishBusy}
+                  data-testid="magic-view-fashionrise"
+                >
+                  ✓ View on FashionRise
+                </button>
+              ) : null}
+              {canPublish && !publishedItemId ? (
+                <button
+                  type="button"
+                  className={`${styles.primary} ${styles.publish}`}
+                  onClick={() => {
+                    setPublishError(null)
+                    setPublishAgreed(false)
+                    setPublishConfirmOpen(true)
+                  }}
+                  disabled={downloadBusy || publishBusy}
+                  data-testid="magic-publish"
+                >
+                  ✨ Publish to FashionRise
+                </button>
+              ) : null}
+              {dualActive && dual ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void runDownload(() => dual.onDownloadSide(activeSide))
+                  }}
+                  disabled={!activeLookUrl || downloadBusy}
+                  data-testid="magic-download-side"
+                >
+                  {downloadLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void runDownload(onDownload)
+                  }}
+                  disabled={downloadBusy}
+                  data-testid="magic-download"
+                >
+                  {downloadLabel}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onShareLook}
-                disabled={!activeLookUrl || downloadBusy}
+                disabled={(dualActive && !activeLookUrl) || downloadBusy}
                 data-testid="magic-share-look"
                 title="Share look — pick WhatsApp, Instagram, Facebook, or another app"
               >
                 <Share2 size={14} aria-hidden style={{ marginInlineEnd: 6, verticalAlign: '-2px' }} />
                 Share
               </button>
-              {canViewInLooks ? (
-                <button type="button" onClick={onViewInMyLooks} disabled={downloadBusy}>
-                  View in My Looks
-                </button>
-              ) : null}
-              {dual.front.canRetry ? (
-                <button type="button" onClick={() => dual.onRetrySide('front')} disabled={downloadBusy}>
-                  Retry front
-                </button>
-              ) : null}
-              {dual.back.canRetry ? (
-                <button type="button" onClick={() => dual.onRetrySide('back')} disabled={downloadBusy}>
-                  Retry back
-                </button>
-              ) : null}
-            </>
-          ) : null}
-          {phase === 'ready' && !dualActive && lookObjectUrl ? (
-            <>
               {tryOn ? (
                 <button
                   type="button"
@@ -630,39 +690,19 @@ export function MagicLookPanel({
                 <button
                   type="button"
                   onClick={() => setCompareSketch((v) => !v)}
-                  disabled={!sketchObjectUrl || downloadBusy}
+                  disabled={!activeSketchUrl || downloadBusy}
                 >
-                  {compareLabel}
+                  {dualActive ? (comparing ? 'Show look' : 'Compare sketch') : compareLabel}
                 </button>
               )}
-              <button
-                type="button"
-                className={styles.primary}
-                onClick={() => {
-                  void runDownload(onDownload)
-                }}
-                disabled={downloadBusy}
-                data-testid="magic-download"
-              >
-                {downloadBusy
-                  ? 'Saving…'
-                  : tryOn
-                    ? 'Download preview'
-                    : 'Download look'}
-              </button>
-              <button
-                type="button"
-                onClick={onShareLook}
-                disabled={downloadBusy}
-                data-testid="magic-share-look"
-                title="Share look — pick WhatsApp, Instagram, Facebook, or another app"
-              >
-                <Share2 size={14} aria-hidden style={{ marginInlineEnd: 6, verticalAlign: '-2px' }} />
-                Share
-              </button>
-              {canViewInLooks ? (
-                <button type="button" onClick={onViewInMyLooks} disabled={downloadBusy}>
-                  {tryOn ? 'Save in My Looks' : 'View in My Looks'}
+              {dualActive && dual?.front.canRetry ? (
+                <button type="button" onClick={() => dual.onRetrySide('front')} disabled={downloadBusy}>
+                  Retry front
+                </button>
+              ) : null}
+              {dualActive && dual?.back.canRetry ? (
+                <button type="button" onClick={() => dual.onRetrySide('back')} disabled={downloadBusy}>
+                  Retry back
                 </button>
               ) : null}
             </>
@@ -685,6 +725,59 @@ export function MagicLookPanel({
         onClose={() => setShareOpen(false)}
         payload={lookSharePayload}
       />
+      {publishConfirmOpen ? (
+        <ConfirmDialog
+          title="Publish to FashionRise"
+          busy={publishBusy}
+          scrollable
+          onEscape={() => {
+            if (!publishBusy) {
+              setPublishConfirmOpen(false)
+              setPublishAgreed(false)
+              setPublishError(null)
+            }
+          }}
+          actions={[
+            {
+              label: 'Cancel',
+              variant: 'ghost',
+              onClick: () => {
+                if (publishBusy) return
+                setPublishConfirmOpen(false)
+                setPublishAgreed(false)
+                setPublishError(null)
+              },
+            },
+            {
+              label: 'Publish',
+              variant: 'primary',
+              disabled: !publishAgreed || publishBusy,
+              onClick: confirmPublish,
+            },
+          ]}
+        >
+          <p>
+            Publishing makes this look visible to other FashionRise users on the Runway community
+            feed. This is separate from private Create Model upload — upload consent does not
+            authorize public publishing.
+          </p>
+          <LegalConsentField
+            checked={publishAgreed}
+            onCheckedChange={setPublishAgreed}
+            disabled={publishBusy}
+            shortLabel={RUNWAY_SHARE_CHECKBOX_LABEL}
+            intro={PUBLIC_PUBLISH_FULL_TERMS_INTRO}
+            points={PUBLIC_PUBLISH_FULL_TERMS_POINTS}
+            checkboxTestId="runway-share-consent"
+            termsTestId="runway-share-terms"
+          />
+          {publishError ? (
+            <p className={styles.error} role="alert">
+              {publishError}
+            </p>
+          ) : null}
+        </ConfirmDialog>
+      ) : null}
     </div>
   )
 }

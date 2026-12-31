@@ -287,6 +287,9 @@ export function StudioPage() {
             onOpenLooks={(lookId) =>
               navigate(lookId ? `${MY_LOOKS_PATH}?look=${encodeURIComponent(lookId)}` : MY_LOOKS_PATH)
             }
+            onOpenFashionRise={(itemId) =>
+              navigate(`${FASHIONRISE_PATH}?item=${encodeURIComponent(itemId)}`)
+            }
           />
         )}
       </FashionRiseAppShell>
