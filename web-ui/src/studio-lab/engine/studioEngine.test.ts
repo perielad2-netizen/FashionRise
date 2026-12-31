@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArtworkDocument } from './artworkDocument'
 import { InputController } from './inputController'
 import { StudioEngine } from './studioEngine'
-import { createTestCanvas, largestDifference, pixels, rgbaAt } from './testCanvas'
+import { createTestCanvas, largestDifference, layerPixels, onScreen, pixels, rgbaAt } from './testCanvas'
 
 const WIDTH = 360
 const HEIGHT = 420
@@ -41,6 +41,12 @@ function stroke(engine: StudioEngine, points: [number, number][], finish = true)
   flushFrames()
   if (finish) engine.endStroke()
   flushFrames()
+}
+
+function pointsOf(doc: ArtworkDocument): Float32Array {
+  const [item] = doc.activeLayer.items
+  if (item?.kind !== 'stroke') throw new Error('expected a stroke')
+  return item.points
 }
 
 const diagonal = (offset: number): [number, number][] =>
@@ -92,12 +98,12 @@ describe('StudioEngine rendering', () => {
     stroke(engine, diagonal(-60))
     check()
     engine.selectLayer(doc.layers[1]!.id)
-    engine.setLayerOpacity(doc.layers[1]!.id, 0.7)
-    engine.setLayerOpacity(doc.layers[2]!.id, 0.4)
+    engine.updateLayer(doc.layers[1]!.id, { opacity: 0.7 })
+    engine.updateLayer(doc.layers[2]!.id, { opacity: 0.4 })
     flushFrames()
     stroke(engine, diagonal(20))
     check()
-    engine.setStyle({ tool: 'eraser', opacity: 1 })
+    engine.setStyle({ brush: 'eraser' })
     stroke(engine, diagonal(35))
     check()
     engine.undo()
@@ -119,14 +125,18 @@ describe('StudioEngine rendering', () => {
     if (zoom !== 1) engine.zoomBy(zoom)
     flushFrames()
 
+    const painted = pixels(canvas)
     engine.setNavigating(true)
     engine.zoomBy(0.8)
     engine.panBy(-60, -90)
     flushFrames()
-    const during = pixels(canvas)
+    const during = onScreen(canvas, '#171b2b')
+    // The point of the technique: the gesture itself paints nothing.
+    expect(largestDifference(pixels(canvas), painted)).toBe(0)
     engine.setNavigating(false)
     flushFrames()
     const after = pixels(canvas)
+    expect(largestDifference(onScreen(canvas, '#171b2b'), after)).toBe(0)
 
     expect(shareDiffering(during, after)).toBeLessThan(0.02)
     engine.zoomBy(1.0001)
@@ -146,7 +156,143 @@ describe('StudioEngine rendering', () => {
     engine.panBy(1, 0)
     engine.panBy(-1, 0)
     flushFrames()
-    expect(largestDifference(pixels(canvas), blank)).toBe(0)
+    expect(largestDifference(onScreen(canvas, '#171b2b'), blank)).toBe(0)
+  })
+
+  it('does not show old artwork when a second gesture follows an edit', () => {
+    const { canvas, engine } = setup()
+    engine.setStyle({ color: '#cc3366', size: 60 })
+    engine.zoomBy(2.5)
+    const zoomOut = () => {
+      engine.setNavigating(true)
+      engine.zoomBy(0.4)
+      flushFrames()
+      const during = onScreen(canvas, '#171b2b')
+      engine.setNavigating(false)
+      flushFrames()
+      expect(shareDiffering(during, pixels(canvas))).toBeLessThan(0.02)
+      engine.zoomBy(2.5)
+      flushFrames()
+    }
+    zoomOut()
+    stroke(engine, diagonal(10))
+    zoomOut()
+    engine.undo()
+    zoomOut()
+    engine.redo()
+    zoomOut()
+  })
+
+  it('leaves partial repaints identical to a full one with blending and clipping', () => {
+    const { canvas, engine, doc } = setup()
+    const check = () => {
+      flushFrames()
+      const incremental = pixels(canvas)
+      // Scaling a clipped part of a tile can round a few edge pixels differently.
+      expect(largestDifference(incremental, repainted(engine, canvas))).toBeLessThanOrEqual(8)
+    }
+    engine.setStyle({ color: '#ddaa66', size: 90 })
+    stroke(engine, diagonal(20))
+    engine.addLayer()
+    engine.updateLayer(doc.activeLayerId, { clipped: true, blend: 'multiply' })
+    engine.setStyle({ color: '#6688cc', size: 40 })
+    stroke(engine, diagonal(50))
+    check()
+    engine.addLayer()
+    engine.updateLayer(doc.activeLayerId, { clipped: true, opacity: 0.6 })
+    stroke(engine, diagonal(-10))
+    check()
+    engine.addLayer()
+    engine.updateLayer(doc.activeLayerId, { blend: 'screen' })
+    stroke(engine, diagonal(-60))
+    check()
+    // Draw on the base, under everything that is clipped to it or blends with it.
+    engine.selectLayer(doc.layers[0]!.id)
+    engine.setStyle({ color: '#aa3355', size: 30 })
+    stroke(engine, diagonal(90))
+    check()
+    engine.undoLayer()
+    check()
+  })
+
+  it('shows clipped paint only on the layer below, live and committed', () => {
+    const { canvas, engine, doc } = setup()
+    engine.setStyle({ color: '#ff0000', size: 40 })
+    stroke(engine, [[40, 200], [120, 200], [150, 200]])
+    engine.addLayer()
+    engine.updateLayer(doc.activeLayerId, { clipped: true })
+    engine.setStyle({ color: '#0000ff', size: 20 })
+    const view = engine.getView()
+    const at = (x: number) =>
+      rgbaAt(pixels(canvas), WIDTH, Math.round(x * view.scale + view.tx), Math.round(200 * view.scale + view.ty))
+    stroke(engine, [[60, 200], [160, 200], [280, 200]], false)
+    expect(at(100)).toEqual([0, 0, 255, 255])
+    expect(at(230)).toEqual([255, 255, 255, 255])
+    engine.endStroke()
+    expect(at(100)).toEqual([0, 0, 255, 255])
+    expect(at(230)).toEqual([255, 255, 255, 255])
+  })
+
+  it('draws under the finger when the page is turned, and resets', () => {
+    const { canvas, engine, doc } = setup()
+    engine.rotateTo(0.6)
+    flushFrames()
+    expect(engine.getState().angle).toBe(34)
+    const finger = { x: 170, y: 230 }
+    const place = engine.cssToDocument(finger)
+    engine.setStyle({ color: '#ff0000', size: 40 })
+    stroke(engine, [[place.x, place.y], [place.x + 1, place.y]])
+    const seen = onScreen(canvas, '#171b2b')
+    expect(rgbaAt(seen, canvas.width, finger.x, finger.y)).toEqual([255, 0, 0, 255])
+    expect(doc.strokeCount).toBe(1)
+    engine.fit()
+    flushFrames()
+    expect(engine.getState().angle).toBe(0)
+    expect([canvas.width, canvas.height]).toEqual([WIDTH, HEIGHT])
+  })
+
+  it('keeps the middle of the screen in place when an angle snaps to upright', () => {
+    const { engine } = setup()
+    engine.zoomBy(8)
+    const middle = { x: WIDTH / 2, y: HEIGHT / 2 }
+    const before = engine.cssToDocument(middle)
+    engine.rotateTo((3.5 * Math.PI) / 180)
+    const after = engine.cssToDocument(middle)
+    expect(engine.getState().angle).toBe(0)
+    expect(Math.hypot(after.x - before.x, after.y - before.y)).toBeLessThan(1)
+  })
+
+  it('keeps the reference out of the artwork and of exports that leave it out', () => {
+    const { canvas, engine, doc } = setup()
+    const image = createTestCanvas(10, 10)
+    image.getContext('2d')!.fillRect(0, 0, 10, 10)
+    doc.setReference({
+      source: { kind: 'croquis', id: 'x' },
+      image,
+      rect: { x: 100, y: 100, w: 100, h: 200 },
+      opacity: 0.5,
+      visible: true,
+    })
+    engine.refresh()
+    flushFrames()
+    const view = engine.getView()
+    const x = Math.round(150 * view.scale + view.tx)
+    const y = Math.round(200 * view.scale + view.ty)
+    expect(rgbaAt(pixels(canvas), WIDTH, x, y)[0]).toBeCloseTo(128, -1)
+    engine.setStyle({ color: '#ff0000', size: 60 })
+    stroke(engine, [[140, 200], [160, 200]])
+    expect(rgbaAt(pixels(canvas), WIDTH, x, y)).toEqual([255, 0, 0, 255])
+    expect(rgbaAt(layerPixels(doc), 300, 150, 280)[3]).toBe(0)
+  })
+
+  it('refuses to draw on or clear a locked layer', () => {
+    const { doc, engine } = setup()
+    stroke(engine, diagonal(10))
+    engine.updateLayer(doc.activeLayerId, { locked: true })
+    expect(engine.beginStroke({ x: 10, y: 10 }, 0.5, 0)).toBe(false)
+    expect(engine.getState().notice).toMatch(/locked/)
+    engine.clearLayer(doc.activeLayerId)
+    expect(doc.strokeCount).toBe(1)
   })
 
   it('undo during a stroke drops only that stroke', () => {
@@ -228,14 +374,27 @@ describe('StudioEngine rendering', () => {
     expect(engine.getState().canUndo).toBe(false)
   })
 
-  it.each(['pen', 'eraser'] as const)('previews a live %s stroke as it will be committed', (tool) => {
+  it.each([
+    ['ink', 0.002],
+    ['fineliner', 0.002],
+    ['marker', 0.004],
+    ['zigzag', 0.01],
+    ['twin', 0.01],
+    ['lace', 0.01],
+    ['pearl', 0.01],
+    ['eraser', 0.002],
+    ['airbrush', 0.002],
+    // Grain is sampled at another size on screen than in the artwork.
+    ['pencil', 0.02],
+    ['charcoal', 0.03],
+  ] as const)('previews a live %s stroke as it will be committed', (brush, tolerance) => {
     const { canvas, doc, engine } = setup()
     engine.setStyle({ color: '#224488', size: 60 })
     stroke(engine, diagonal(10))
     engine.addLayer()
     stroke(engine, diagonal(-40))
     engine.selectLayer(doc.layers[0]!.id)
-    engine.setLayerOpacity(doc.layers[0]!.id, 0.4)
+    engine.updateLayer(doc.layers[0]!.id, { opacity: 0.4 })
     flushFrames()
 
     // Sharp corners leave the provisional tail far from the smoothed line.
@@ -243,7 +402,7 @@ describe('StudioEngine rendering', () => {
       20 + i * 11,
       i % 2 ? 80 : 300,
     ])
-    engine.setStyle({ tool, color: '#dd2222', size: 12, opacity: 0.6 })
+    engine.setStyle({ brush, color: '#dd2222', size: 12, opacity: 0.6 })
     engine.beginStroke({ x: 20, y: 300 }, 0.5, 0)
     for (const [x, y] of zigzag) {
       engine.addSample({ x, y }, 0.5, 0)
@@ -253,7 +412,7 @@ describe('StudioEngine rendering', () => {
     engine.endStroke()
     const committed = pixels(canvas)
 
-    expect(shareDiffering(live, committed)).toBeLessThan(0.002)
+    expect(shareDiffering(live, committed)).toBeLessThan(tolerance)
   })
 
   it('removes every trace of a cancelled stroke', () => {
@@ -267,13 +426,34 @@ describe('StudioEngine rendering', () => {
     expect(largestDifference(pixels(canvas), before)).toBe(0)
   })
 
+  it('leaves no layer behind when the first stroke on a color is cancelled', () => {
+    const { canvas, doc, engine } = setup()
+    const ring = new Float32Array([20, 20, 200, 20, 200, 300, 20, 300])
+    const region = { id: 'skirt', name: 'Skirt', material: null, rings: [ring] }
+    engine.showDraft(region, { fill: { color: '#2040c0', fabric: null, lining: false }, above: null })
+    engine.editGarments((d) => d.keepDraft())
+    doc.activeLayerId = doc.fillLayer('skirt')!.id
+    flushFrames()
+    const before = pixels(canvas)
+    const { layers } = doc
+    stroke(engine, diagonal(30), false)
+    expect(doc.layers).toHaveLength(layers.length + 1)
+    engine.cancelStroke()
+    flushFrames()
+    expect(doc.layers).toEqual(layers)
+    expect(doc.activeLayerId).toBe(doc.fillLayer('skirt')!.id)
+    expect(largestDifference(pixels(canvas), before)).toBe(0)
+    stroke(engine, diagonal(30))
+    expect(doc.layers).toHaveLength(layers.length + 1)
+  })
+
   it('keeps the style a stroke started with', () => {
     const { doc, engine } = setup()
     engine.setStyle({ color: '#ff0000' })
     stroke(engine, diagonal(10), false)
-    engine.setStyle({ color: '#0000ff', tool: 'eraser' })
+    engine.setStyle({ color: '#0000ff', brush: 'eraser' })
     engine.endStroke()
-    expect(doc.activeLayer.strokes[0]).toMatchObject({ color: '#ff0000', tool: 'pen' })
+    expect(doc.activeLayer.items[0]).toMatchObject({ color: '#ff0000', brush: 'ink' })
   })
 
   it('notifies the UI once per stroke, never per sample', () => {
@@ -288,7 +468,7 @@ describe('StudioEngine rendering', () => {
 
   it('explains why a hidden layer cannot be drawn on', () => {
     const { doc, engine } = setup()
-    engine.setLayerVisible(doc.activeLayerId, false)
+    engine.updateLayer(doc.activeLayerId, { visible: false })
     expect(engine.beginStroke({ x: 10, y: 10 }, 0.5, 0)).toBe(false)
     expect(engine.getState().notice).toMatch(/hidden/)
   })
@@ -322,9 +502,12 @@ function pointerEvent(type: string, p: FakePointer): Event {
 }
 
 describe('InputController', () => {
+  let lastElement: HTMLElement | null = null
+
   function setupInput() {
     const base = setup()
     const element = document.createElement('div')
+    lastElement = element
     const input = new InputController(element, base.engine)
     const fire = (type: string, p: FakePointer) => {
       element.dispatchEvent(pointerEvent(type, p))
@@ -346,8 +529,8 @@ describe('InputController', () => {
       ],
     })
     fire('pointerup', { x: 160, y: 100 })
-    expect(doc.activeLayer.strokes).toHaveLength(1)
-    expect(doc.activeLayer.strokes[0]!.points).toHaveLength(12)
+    expect(doc.activeLayer.items).toHaveLength(1)
+    expect(pointsOf(doc)).toHaveLength(16)
   })
 
   it('cancels the stroke and zooms when a second finger lands', () => {
@@ -369,6 +552,17 @@ describe('InputController', () => {
     expect(doc.strokeCount).toBe(1)
   })
 
+  it('starts a zoom from where the drawing finger is, not from where it began', () => {
+    const { engine, fire } = setupInput()
+    fire('pointerdown', { pointerId: 1, x: 100, y: 200 })
+    fire('pointermove', { pointerId: 1, x: 220, y: 200 })
+    fire('pointerdown', { pointerId: 2, x: 320, y: 200 })
+    const before = engine.getView()
+    fire('pointermove', { pointerId: 1, x: 221, y: 200 })
+    expect(engine.getView().scale / before.scale).toBeCloseTo(0.99, 1)
+    expect(Math.abs(engine.getView().tx - before.tx)).toBeLessThan(5)
+  })
+
   it('records pen pressure and stops fingers from drawing afterwards', () => {
     const { doc, engine, fire } = setupInput()
     fire('pointerdown', { pointerId: 9, x: 200, y: 300 })
@@ -378,9 +572,9 @@ describe('InputController', () => {
     fire('pointerup', { pointerId: 1, pointerType: 'pen', x: 150, y: 120, pressure: 0 })
     fire('pointerup', { pointerId: 9, x: 220, y: 320 })
     expect(doc.strokeCount).toBe(1)
-    const points = doc.activeLayer.strokes[0]!.points
+    const points = pointsOf(doc)
     expect(points[2]).toBeCloseTo(0.1)
-    expect(points[5]).toBeCloseTo(0.9)
+    expect(points[6]).toBeCloseTo(0.9)
 
     const before = engine.getView()
     fire('pointerdown', { pointerId: 10, x: 200, y: 200 })
@@ -388,6 +582,51 @@ describe('InputController', () => {
     fire('pointerup', { pointerId: 10, x: 230, y: 210 })
     expect(doc.strokeCount).toBe(1)
     expect(engine.getView().tx).toBeCloseTo(before.tx + 30)
+  })
+
+  it('turns the page only after a clear twist, and snaps to upright', () => {
+    const { engine, fire } = setupInput()
+    const twistTo = (degrees: number) => {
+      const r = (degrees * Math.PI) / 180
+      fire('pointerdown', { pointerId: 1, x: 180, y: 200 })
+      fire('pointerdown', { pointerId: 2, x: 280, y: 200 })
+      for (let i = 1; i <= 10; i += 1) {
+        const a = (r * i) / 10
+        fire('pointermove', { pointerId: 2, x: 180 + 100 * Math.cos(a), y: 200 + 100 * Math.sin(a) })
+      }
+      fire('pointerup', { pointerId: 1, x: 180, y: 200 })
+      fire('pointerup', { pointerId: 2, x: 180, y: 200 })
+    }
+    twistTo(8)
+    expect(engine.getView().angle).toBe(0)
+    twistTo(45)
+    expect(engine.getState().angle).toBeGreaterThan(25)
+    twistTo(-engine.getState().angle - 12)
+    expect(engine.getState().angle).toBeLessThan(5)
+  })
+
+  it('makes quick finger strokes lighter than slow ones', () => {
+    const { doc } = setupInput()
+    const line = (msPerStep: number) => {
+      let time = 0
+      const at = (x: number, type: string) => {
+        const event = pointerEvent(type, { x, y: 200 })
+        Object.defineProperty(event, 'timeStamp', { value: (time += msPerStep) })
+        return event
+      }
+      return at
+    }
+    const pressures = [2, 60].map((step) => {
+      const at = line(step)
+      const element = lastElement!
+      element.dispatchEvent(at(80, 'pointerdown'))
+      for (let x = 90; x <= 250; x += 10) element.dispatchEvent(at(x, 'pointermove'))
+      element.dispatchEvent(at(250, 'pointerup'))
+      const item = doc.activeLayer.items.at(-1)!
+      return item.kind === 'stroke' ? item.points.at(-2)! : 0
+    })
+    expect(pressures[0]).toBeLessThan(0.3)
+    expect(pressures[1]).toBeGreaterThan(0.6)
   })
 
   it.each(['pointercancel', 'lostpointercapture'])('discards the stroke on %s', (type) => {
@@ -418,5 +657,37 @@ describe('InputController', () => {
     fire('pointermove', { pointerType: 'mouse', x: 200, y: 120, buttons: 0 })
     expect(engine.isDrawing).toBe(false)
     expect(doc.strokeCount).toBe(1)
+  })
+
+  it('measures finger, pen and zoom separately, from release to painted frame', async () => {
+    const { engine, fire } = setupInput()
+    const line = (pointerType: string, pointerId: number) => {
+      fire('pointerdown', { pointerId, pointerType, x: 100, y: 100, pressure: 0.2 })
+      fire('pointermove', { pointerId, pointerType, x: 150, y: 120, pressure: 0.8 })
+      flushFrames()
+      fire('pointerup', { pointerId, pointerType, x: 150, y: 120 })
+    }
+    line('touch', 1)
+    fire('pointerdown', { pointerId: 2, x: 100, y: 200 })
+    fire('pointerdown', { pointerId: 3, x: 200, y: 200 })
+    fire('pointermove', { pointerId: 3, x: 260, y: 200 })
+    flushFrames()
+    fire('pointerup', { pointerId: 2, x: 100, y: 200 })
+    fire('pointerup', { pointerId: 3, x: 260, y: 200 })
+    line('pen', 4)
+
+    const { touch, pen, mouse, zoom } = engine.realInput
+    await vi.waitFor(() => {
+      flushFrames()
+      expect(touch.snapshot().strokeRelease.count).toBe(1)
+      expect(pen.snapshot().strokeRelease.count).toBe(1)
+      expect(zoom.snapshot().navigationRelease.count).toBe(1)
+    })
+    expect(mouse.snapshot().strokeRelease.count).toBe(0)
+    expect(pen.snapshot().pressure!.min).toBeCloseTo(0.2)
+    expect(pen.snapshot().pressure!.max).toBeCloseTo(0.8)
+
+    engine.resetRealInput()
+    expect(engine.realInput.touch.snapshot().strokeRelease.count).toBe(0)
   })
 })

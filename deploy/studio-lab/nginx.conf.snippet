@@ -1,0 +1,15 @@
+    # --- Studio Lab private preview (begin) ---
+    # Every request goes to the gate, which serves files only to the allowed account.
+    location = /studio-lab {
+        proxy_pass http://127.0.0.1:8044;
+        proxy_set_header Host $host;
+        proxy_cache off;
+        client_max_body_size 1k;
+    }
+    location ^~ /studio-lab/ {
+        proxy_pass http://127.0.0.1:8044;
+        proxy_set_header Host $host;
+        proxy_cache off;
+        client_max_body_size 1k;
+    }
+    # --- Studio Lab private preview (end) ---

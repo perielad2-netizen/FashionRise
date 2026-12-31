@@ -9,20 +9,58 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-30 20:00 Asia/Jerusalem — Studio Lab Phase 0 prototype ready for owner GO / NO-GO (not merged, not deployed) · KISS
+**Last updated:** 2027-01-01 — Studio Lab small circle fix deployed to the private preview. Owner phone test pending.
 
+## EXPERIMENT — Studio Lab Phase 1B.3
 
-## EXPERIMENT — FashionRise Pro Studio, Phase 0 (2026-12-30 Asia/Jerusalem)
+| Milestone | Status |
+| --- | --- |
+| [Freehand precision and detail brushes](STUDIO-LAB-PHASE-1B3.md) | Deployed privately as build `93977c19`. Full preview build and Chromium checks passed. |
+| Small circles | Tap for a hollow circle or drag for a row under Brushes → Details. Held freehand loops tolerate small gaps. Deployed as `93977c19`. Owner phone test pending. |
 
-**What:** isolated prototype of a professional 2D illustration engine at `/studio-lab`, on branch `cursor/studio-lab-phase0-77c6`. Run with `cd web-ui && npm run dev:studio-lab`.
+Precision replaces the Shapes and Selection shortcuts. Existing objects remain editable through Advanced tools in the menu. Existing detail strokes need format 4. Only designs containing the circle brush need format 5. Roll back the preview to `f0b093fb`; that build refuses format 5 and leaves those designs untouched. Production is unchanged.
 
-**Result:** on a cloud machine slowed 4×, drawing on a 1,000-stroke artwork ran at 58.7 FPS against 20.8 FPS for the current engine. Pinch zoom reached only 25 FPS there. **No real phone or tablet has been tested.**
+**Next** — Owner taps for a single circle and drags along a neckline on the Samsung. Stop for feedback. No main merge.
 
-**Isolation:** off by default and absent from production and native builds. The live drawing engine, user workflows, database and backend are unchanged. No paid AI calls.
+---
 
-**Next:** owner runs "Test this device" on a phone and tablet, then decides GO / NO-GO. Do not start Phase 1 before that.
+## ARCHIVE — FashionRise Pro Studio, Phase 1B.2 private preview (2026-12-31 Asia/Jerusalem)
 
-**Details:** [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
+**What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
+
+**Accepted:** the owner accepted Phase 1B.1 after Samsung testing. Phone baseline from build `9ea485aa`: finger drawing 117 FPS, two-finger zoom 113 FPS, median input latency 5 ms.
+
+**New in 1B.2:** Apply keeps the garment open for color and fabric. Editable shapes, buttons, button rows, pockets and stitching. Selection, mirror drawing and a movable symmetry line. Designs with shapes are saved as format version 3. Older designs still open.
+
+**Deployed:** build `c9cdbd46` in `/opt/fashionrise-studio-lab`. The previous preview build was `57589ae5`. The live app, API, database and nginx config are unchanged. Roll back to Phase 1B.1 with `ln -sfn /opt/fashionrise-studio-lab/releases/9ea485aa /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with shapes and leaves them untouched.
+
+**Follow-up before the phone test:** later reviews found edits that could rewrite a selected detail, edit the hidden side, move the wrong buttons, or draw a curve from the wrong handle. Those cases are fixed in `c9cdbd46`. Reload the preview before testing.
+
+**Result on the test machine:** the built-in device test stayed at 60 FPS, including 1,000 shapes and a 4K page with garments, fabrics and shapes. Pauses of 95 to 235 ms remain on the 4K zoom and drawing scenes. Memory on pages without garments matches Phase 1B.1 on this machine. This is not a phone result. The Samsung 4K pauses and memory figures have not been measured again.
+
+**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected.
+
+**Next:** owner tests Phase 1B.2 on the phone, sends the device report and approves or not. Stop here until that approval.
+
+**Details:** [`docs/STUDIO-LAB-PHASE-1B2.md`](STUDIO-LAB-PHASE-1B2.md) · earlier: [`docs/STUDIO-LAB-PHASE-1B1.md`](STUDIO-LAB-PHASE-1B1.md), [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md), [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
+
+---
+
+## ARCHIVE — FashionRise Pro Studio, Phase 1B.1 private preview (2026-12-31 Asia/Jerusalem)
+
+**What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
+
+**New in 1B.1:** smart fill with a preview, editable garments, ten fabrics plus your own pictures, painting inside a garment, recovered copies for damaged designs, and safe merges.
+
+**Pauses the owner measured on the Samsung (510, 629 and 1311 ms):** a likely cause was found and fixed on the test machine. Later Samsung testing of build `9ea485aa` is the accepted Phase 1B.1 baseline.
+
+**Deployed then:** build `9ea485aa` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab`. The live app (`cf26c46d`), API, database and nginx config are unchanged. No native builds, migrations or paid AI calls.
+
+**Result:** drawing is as fast as in Phase 1A on the test machine. Moving a fabric is below target there when slowed down (35 FPS). The owner later accepted this phase after testing on the Samsung.
+
+**Roll back to Phase 1A:** `ln -sfn /opt/fashionrise-studio-lab/releases/848773c1 /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with garments and leaves them untouched.
+
+**Details:** [`docs/STUDIO-LAB-PHASE-1B1.md`](STUDIO-LAB-PHASE-1B1.md) · earlier: [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md), [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
 
 ---
 

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:studio-lab": "vite --config vite.studio-lab.config.ts",
+    "build:studio-lab-preview": "tsc -b && vite build --config vite.studio-lab-preview.config.ts",
     "build": "tsc -b && vite build && node scripts/assert-sw-access-safe.mjs && node scripts/assert-prod-api-base.mjs && node scripts/assert-prod-vite-flags.mjs",
     "build:native": "node scripts/build-native.mjs",
     "check:ios-appicon": "node scripts/assert-ios-appicon.mjs",

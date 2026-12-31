@@ -1,0 +1,23 @@
+/** Drawing and garment colours to start from. */
+export const PALETTE = [
+  ['Ink', '#1a1a1f'],
+  ['Graphite', '#6b7385'],
+  ['Silver', '#c3c8d4'],
+  ['White', '#ffffff'],
+  ['Ivory', '#f4ead7'],
+  ['Skin light', '#f3cdb4'],
+  ['Skin medium', '#c98d67'],
+  ['Skin deep', '#7a4a30'],
+  ['Blush', '#f3b8c8'],
+  ['Rose', '#d63384'],
+  ['Scarlet', '#c8202f'],
+  ['Burgundy', '#6d1a36'],
+  ['Camel', '#a97142'],
+  ['Gold', '#d4a437'],
+  ['Olive', '#6b6b34'],
+  ['Emerald', '#1f7a5a'],
+  ['Denim', '#456b95'],
+  ['Navy', '#1f3a68'],
+  ['Lilac', '#b7a2d8'],
+  ['Violet', '#5b3a8c'],
+] as const
