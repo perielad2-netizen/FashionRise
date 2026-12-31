@@ -1,6 +1,7 @@
 import type { ArtworkDocument, LayerData, LayerProperties, Reference } from '../engine/artworkDocument'
 import { MAX_DOCUMENT_EDGE } from '../engine/artworkDocument'
 import { BRUSHES } from '../engine/brushes'
+import { readShape, saveShape, type ShapeRecord } from '../engine/shapeModel'
 import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion, type LayerFill, type LayerItem, type Rect, type Repeat, type StrokeRecord } from '../engine/types'
 
 /**
@@ -10,15 +11,18 @@ import { FABRIC_IDS, REPEATS, type BlendMode, type FabricId, type GarmentRegion,
  */
 export const FORMAT = 'fashionrise-studio'
 /** Newest version this editor reads. */
-export const FORMAT_VERSION = 2
+export const FORMAT_VERSION = 3
 /** Written for drawings without garments, so that nothing about them changes. */
 const PLAIN_VERSION = 1
+/** Garments without editable shapes stay on version 2. */
+const GARMENT_VERSION = 2
 
 export const SIDES = ['front', 'back'] as const
 export type SideId = (typeof SIDES)[number]
 
 export type SavedItem =
   | { type: 'stroke'; id: string }
+  | ({ type: 'shape' } & Omit<ShapeRecord, 'kind'>)
   | {
       type: 'group'
       id: string
@@ -79,6 +83,7 @@ const isBlend = (value: unknown): value is BlendMode =>
 
 function saveItem(item: LayerItem): SavedItem {
   if (item.kind === 'stroke') return { type: 'stroke', id: item.id }
+  if (item.kind === 'shape') return saveShape(item) as SavedItem
   const { id, items, opacity, blend, clipped } = item
   return { type: 'group', id, items: items.map(saveItem), opacity, blend, clipped }
 }
@@ -110,8 +115,17 @@ export function saveSide(doc: ArtworkDocument, stored?: SavedSide): SavedSide {
   }
 }
 
-export const versionFor = (sides: Record<SideId, SavedSide>): number =>
-  SIDES.some((s) => sides[s].regions) ? FORMAT_VERSION : PLAIN_VERSION
+function hasShapes(side: SavedSide): boolean {
+  const walk = (items: SavedItem[]): boolean =>
+    items.some((i) => i.type === 'shape' || (i.type === 'group' && walk(i.items)))
+  return side.layers.some((l) => walk(l.items))
+}
+
+export const versionFor = (sides: Record<SideId, SavedSide>): number => {
+  if (SIDES.some((s) => hasShapes(sides[s]))) return FORMAT_VERSION
+  if (SIDES.some((s) => sides[s].regions)) return GARMENT_VERSION
+  return PLAIN_VERSION
+}
 
 /** Uploaded pictures that a side shows. */
 export function assetsOf(side: SavedSide): string[] {
@@ -121,14 +135,14 @@ export function assetsOf(side: SavedSide): string[] {
 
 export function strokeIdsOf(side: SavedSide): string[] {
   const idsIn = (items: SavedItem[]): string[] =>
-    items.flatMap((i) => (i.type === 'group' ? idsIn(i.items) : [i.id]))
+    items.flatMap((i) => (i.type === 'group' ? idsIn(i.items) : i.type === 'stroke' ? [i.id] : []))
   return side.layers.flatMap((l) => idsIn(l.items))
 }
 
 export function* strokesIn(items: Iterable<LayerItem>): Generator<StrokeRecord> {
   for (const item of items) {
     if (item.kind === 'stroke') yield item
-    else yield* strokesIn(item.items)
+    else if (item.kind === 'group') yield* strokesIn(item.items)
   }
 }
 
@@ -224,6 +238,10 @@ function checkItems(items: unknown): void {
   for (const item of items as unknown[]) {
     if (!isObject(item) || typeof item.id !== 'string') throw damaged('artwork')
     if (item.type === 'stroke') continue
+    if (item.type === 'shape') {
+      if (!readShape(item)) throw damaged('artwork')
+      continue
+    }
     if (item.type !== 'group' || !isShare(item.opacity) || !isBlend(item.blend)) throw damaged('artwork')
     checkItems(item.items)
   }
@@ -255,6 +273,11 @@ export function loadSide(side: SavedSide, strokes: ReadonlyMap<string, SavedStro
     if (item.type === 'group') {
       const { id, opacity, blend, clipped } = item
       return { kind: 'group', id, items: loadItems(item.items), opacity, blend, clipped: clipped === true }
+    }
+    if (item.type === 'shape') {
+      const shape = readShape(item)
+      if (!shape) missing += 1
+      return shape
     }
     const stroke = loaded.get(item.id) ?? readStroke(strokes.get(item.id))
     if (stroke) loaded.set(item.id, stroke)

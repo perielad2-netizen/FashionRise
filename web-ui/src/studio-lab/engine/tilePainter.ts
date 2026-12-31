@@ -3,6 +3,8 @@ import type { BrushPainter } from './brushPainter'
 import { GraphicsQueue } from './graphicsQueue'
 import { marksForRecord } from './strokeBuilder'
 import { bucketMarks, marksBounds, tileCol, tileKey, tileRow, type Marks } from './strokeRaster'
+import { drawShape } from './shapeDraw'
+import { shapeBounds, type ShapeRecord } from './shapeModel'
 import {
   context2d,
   freeCanvas,
@@ -41,7 +43,11 @@ function boundsOf(record: StrokeRecord, marks?: Marks): Rect {
 }
 
 export function countStrokes(items: LayerItem[]): number {
-  return items.reduce((sum, i) => sum + (i.kind === 'group' ? countStrokes(i.items) : 1), 0)
+  return items.reduce((sum, i) => sum + (i.kind === 'group' ? countStrokes(i.items) : i.kind === 'stroke' ? 1 : 0), 0)
+}
+
+export function countShapes(items: LayerItem[]): number {
+  return items.reduce((sum, i) => sum + (i.kind === 'group' ? countShapes(i.items) : i.kind === 'shape' ? 1 : 0), 0)
 }
 
 /** Paints vector items into tiles, and owns the spare tiles. */
@@ -82,6 +88,27 @@ export class TilePainter {
   recycle(tile: HTMLCanvasElement): void {
     if (tile.width === this.grid.tileSize && this.pool.length < MAX_POOLED_TILES) this.pool.push(tile)
     else freeCanvas(tile)
+  }
+
+  paintShape(tile: HTMLCanvasElement, key: number, shape: ShapeRecord): void {
+    const { tileSize } = this.grid
+    this.queue.painted(tile)
+    const ctx = context2d(tile)
+    resetContext(ctx)
+    ctx.translate(-tileCol(key) * tileSize, -tileRow(key) * tileSize)
+    drawShape(ctx, shape)
+  }
+
+  keysFor(bounds: Rect): number[] {
+    const { tileSize, cols, rows } = this.grid
+    const c0 = Math.max(0, Math.floor(bounds.x / tileSize))
+    const r0 = Math.max(0, Math.floor(bounds.y / tileSize))
+    const c1 = Math.min(cols - 1, Math.floor((bounds.x + bounds.w) / tileSize))
+    const r1 = Math.min(rows - 1, Math.floor((bounds.y + bounds.h) / tileSize))
+    const keys: number[] = []
+    if (c1 < c0 || r1 < r0) return keys
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) keys.push(tileKey(c, r))
+    return keys
   }
 
   /** A quarter of the memory; good enough wherever tiles are shown at half size or less. */
@@ -178,6 +205,18 @@ export class TilePainter {
             if (target) this.composeGroup(target, source, item)
             this.recycle(source)
           }
+          continue
+        }
+        if (item.kind === 'shape') {
+          const bounds = shapeBounds(item)
+          if (wanted && !intersectRect(bounds, wanted)) continue
+          for (const key of this.keysFor(bounds)) {
+            if (only && !only.has(key)) continue
+            let tile = tiles.get(key)
+            if (!tile) tiles.set(key, (tile = this.acquire()))
+            this.paintShape(tile, key, item)
+          }
+          yield
           continue
         }
         if (wanted && boundsCache.has(item) && !intersectRect(boundsOf(item), wanted)) continue

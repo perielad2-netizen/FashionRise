@@ -9,28 +9,42 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-31 02:12 Asia/Jerusalem — Studio Lab Phase 1B.1 (garment coloring and fabrics) live in the owner-only preview, waiting for a real-device test; #611 not merged · KISS
+**Last updated:** 2026-12-31 07:55 Asia/Jerusalem — Studio Lab Phase 1B.2 (shapes, fashion details, selection and symmetry) ready for the owner's phone test; #611 not merged · KISS
 
 
-## EXPERIMENT — FashionRise Pro Studio, Phase 1B.1 private preview (2026-12-31 Asia/Jerusalem)
+## EXPERIMENT — FashionRise Pro Studio, Phase 1B.2 private preview (2026-12-31 Asia/Jerusalem)
+
+**What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
+
+**Accepted:** the owner accepted Phase 1B.1 after Samsung testing. Phone baseline from build `9ea485aa`: finger drawing 117 FPS, two-finger zoom 113 FPS, median input latency 5 ms.
+
+**New in 1B.2:** Apply keeps the garment open for color and fabric. Editable shapes, buttons, button rows, pockets and stitching. Selection, mirror drawing and a movable symmetry line. Designs with shapes are saved as format version 3. Older designs still open.
+
+**Deployed:** the preview build is recorded in [`docs/STUDIO-LAB-PHASE-1B2.md`](STUDIO-LAB-PHASE-1B2.md) after it is published. Roll back to Phase 1B.1 with `ln -sfn /opt/fashionrise-studio-lab/releases/9ea485aa /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with shapes and leaves them untouched.
+
+**Result on the test machine:** drawing stayed at about 60 FPS on the two scenes that were re-run. This is not a phone result. The 4K pauses and the memory figures from the Samsung have not been measured again.
+
+**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected.
+
+**Next:** owner tests Phase 1B.2 on the phone, sends the device report and approves or not. Stop here until that approval.
+
+**Details:** [`docs/STUDIO-LAB-PHASE-1B2.md`](STUDIO-LAB-PHASE-1B2.md) · earlier: [`docs/STUDIO-LAB-PHASE-1B1.md`](STUDIO-LAB-PHASE-1B1.md), [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md), [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
+
+---
+
+## ARCHIVE — FashionRise Pro Studio, Phase 1B.1 private preview (2026-12-31 Asia/Jerusalem)
 
 **What:** isolated drawing studio at `https://fashionrise.app/studio-lab`, for the owner's account only. Branch `cursor/studio-lab-preview-77c6`, stacked on [#611](https://github.com/perielad2-netizen/FashionRise/pull/611). Neither is merged.
 
 **New in 1B.1:** smart fill with a preview, editable garments, ten fabrics plus your own pictures, painting inside a garment, recovered copies for damaged designs, and safe merges.
 
-**Pauses the owner measured on the Samsung (510, 629 and 1311 ms):** a likely cause was found and fixed on the test machine. It is not confirmed on the phone.
+**Pauses the owner measured on the Samsung (510, 629 and 1311 ms):** a likely cause was found and fixed on the test machine. Later Samsung testing of build `9ea485aa` is the accepted Phase 1B.1 baseline.
 
-**Deployed:** build `9ea485aa` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab`. The live app (`cf26c46d`), API, database and nginx config are unchanged. No native builds, migrations or paid AI calls.
+**Deployed then:** build `9ea485aa` in `/opt/fashionrise-studio-lab`, service `fashionrise-studio-lab`. The live app (`cf26c46d`), API, database and nginx config are unchanged. No native builds, migrations or paid AI calls.
 
-**Result:** drawing is as fast as in Phase 1A on the test machine. Moving a fabric is below target there when slowed down (35 FPS). **Phase 1B.1 has not been tested on a real phone or tablet.**
+**Result:** drawing is as fast as in Phase 1A on the test machine. Moving a fabric is below target there when slowed down (35 FPS). The owner later accepted this phase after testing on the Samsung.
 
 **Roll back to Phase 1A:** `ln -sfn /opt/fashionrise-studio-lab/releases/848773c1 /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with garments and leaves them untouched.
-
-**Turn it off:** `systemctl disable --now fashionrise-studio-lab`. The rest of the site is unaffected.
-
-**Next:** owner tests on a phone, sends the device report and approves or not. Do not start another phase before that.
-
-**Owner idea for a later phase (Dec 30, not part of 1B.1):** a shape tool with circles, lines, rectangles and triangles, so pockets, buttons and similar details come out exact instead of being drawn by hand. Remembered only; do not build it until the owner asks.
 
 **Details:** [`docs/STUDIO-LAB-PHASE-1B1.md`](STUDIO-LAB-PHASE-1B1.md) · earlier: [`docs/STUDIO-LAB-PHASE-1A.md`](STUDIO-LAB-PHASE-1A.md), [`docs/STUDIO-LAB-PHASE-0.md`](STUDIO-LAB-PHASE-0.md)
 

@@ -155,9 +155,65 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  max-width: calc(100% - 12px);
   height: var(--dock);
   padding: 0 4px;
+  z-index: 3;
+  overflow-x: auto;
   transform: translateX(-50%);
+  scrollbar-width: none;
+}
+
+.design {
+  position: absolute;
+  right: 0;
+  z-index: 2;
+  bottom: calc(var(--dock) + var(--bottom) + 8px);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 560px;
+  max-height: min(42dvh, 360px);
+  margin: 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.designHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 12px 0 16px;
+}
+
+.designHead h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.designBody {
+  padding: 0 10px 12px;
+  overflow-y: auto;
+}
+
+.hint {
+  margin: 6px 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.switchLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 4px;
 }
 
 .icon {
@@ -729,8 +785,8 @@
   white-space: nowrap;
 }
 
-.garmentHead > .icon:first-child {
-  margin-left: -10px;
+.garmentHead > :first-child {
+  margin-left: -6px;
 }
 
 .garmentHead .primary {
@@ -1419,7 +1475,20 @@
     flex-direction: column;
     width: var(--dock);
     height: auto;
+    max-height: calc(100dvh - var(--top) - var(--bottom) - 8px);
     padding: 4px 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    transform: translateY(-50%);
+  }
+
+  .design {
+    top: 50%;
+    right: calc(var(--right) + var(--dock) + 8px);
+    bottom: auto;
+    left: auto;
+    width: min(330px, 44vw);
+    max-height: calc(100dvh - var(--top) - var(--bottom));
     transform: translateY(-50%);
   }
 

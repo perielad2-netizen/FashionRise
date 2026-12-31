@@ -196,6 +196,15 @@ export function buildReport(
       )
     }
     for (const result of test.garments) lines.push(...garmentLines(result))
+    for (const result of test.shapes ?? []) {
+      lines.push(
+        result.label,
+        `  Placed in ${Math.round(result.placeMs)} ms`,
+        ...frames('Drawing', result.draw),
+        `  Moving the shapes: ${Math.round(result.moveMs)} ms`,
+        `  Memory: ${result.memoryMb} MB`,
+      )
+    }
   } else lines.push('Not tested yet')
   lines.push(
     '',

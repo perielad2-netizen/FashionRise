@@ -536,7 +536,10 @@ export class GarmentTool implements FingerTool {
       this.engine.explainLayerLimit()
       return
     }
+    const rings = selected.rings
     this.close()
+    // The outline stays, so it is clear which garment the next stroke is limited to.
+    this.engine.focusGarment(rings)
     if (this.engine.brush === 'eraser') this.engine.setStyle({ brush: 'pencil' })
   }
 }

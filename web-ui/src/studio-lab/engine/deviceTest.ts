@@ -2,7 +2,9 @@ import { BRUSHES } from './brushes'
 import { distribution, PerfMonitor, type Distribution, type PerfSnapshot } from './perfMonitor'
 import { fillWithStress, seededRandom, wanderingPath } from './stressScene'
 import type { StudioEngine } from './studioEngine'
-import { createId, type BrushId, type FabricId, type LayerFill } from './types'
+import { DEFAULT_SHAPE_STYLE, makeButtonRow, moveShape, shapeFromDrag } from './shapeModel'
+import { boundsOfItems } from './artworkDocument'
+import { createId, type BrushId, type FabricId, type LayerFill, type ShapeRecord } from './types'
 import type { Point, Size } from './viewport'
 
 export type DeviceTestScene = {
@@ -70,6 +72,15 @@ export type DeviceTest = {
   scenes: (DeviceTestResult | DeviceTestFailure)[]
   brushes: BrushTestResult[]
   garments: (GarmentTestResult | DeviceTestFailure)[]
+  shapes: ShapeTestResult[]
+}
+
+export type ShapeTestResult = {
+  label: string
+  placeMs: number
+  draw: PerfSnapshot
+  moveMs: number
+  memoryMb: number
 }
 
 export type DeviceTestFailure = { scene: DeviceTestScene; error: string }
@@ -433,6 +444,47 @@ export async function runGarmentScene(
   }
 }
 
+async function runShapeScene(
+  engine: StudioEngine,
+  label: string,
+  page: Size,
+  count: number,
+  details = false,
+): Promise<ShapeTestResult> {
+  const doc = engine.createDocument(page)
+  const previous = engine.openDocument(doc)
+  try {
+    const shapes: ShapeRecord[] = []
+    const cols = Math.ceil(Math.sqrt(count))
+    for (let i = 0; i < count; i += 1) {
+      const x = 40 + (i % cols) * ((page.width - 80) / cols)
+      const y = 40 + Math.floor(i / cols) * ((page.height - 80) / cols)
+      shapes.push(shapeFromDrag('circle', { x, y }, { x: x + 28, y: y + 28 }, DEFAULT_SHAPE_STYLE))
+    }
+    if (details) {
+      shapes.push(
+        makeButtonRow({ x: 200, y: 400 }, { x: 900, y: 700 }, 8, 22, 'fourHole', DEFAULT_SHAPE_STYLE, 40, true, null),
+      )
+    }
+    const started = performance.now()
+    doc.replaceItems(doc.activeLayer.id, shapes, { x: 0, y: 0, w: page.width, h: page.height })
+    const placeMs = performance.now() - started
+    engine.refresh()
+    await untilSteady(engine)
+    if (details) engine.symmetry = { axis: 'vertical', at: page.width / 2 }
+    const draw = await drawSome(engine, page, page.width / 2048)
+    engine.symmetry = null
+    const moveStart = performance.now()
+    const moved = shapes.map((shape) => moveShape(shape, 6, 4))
+    doc.replaceItems(doc.activeLayer.id, moved, boundsOfItems([...shapes, ...moved]))
+    const moveMs = performance.now() - moveStart
+    return { label, placeMs, draw, moveMs, memoryMb: totalMemory(engine) }
+  } finally {
+    engine.symmetry = null
+    engine.openDocument(previous).dispose()
+  }
+}
+
 /** Runs everything on temporary documents, then restores the user's brush. */
 export async function runDeviceTest(
   engine: StudioEngine,
@@ -440,7 +492,7 @@ export async function runDeviceTest(
   onProgress: (label: string) => void,
 ): Promise<DeviceTest> {
   const { brush, color, settings } = engine.getState()
-  const test: DeviceTest = { scenes: [], brushes: [], garments: [] }
+  const test: DeviceTest = { scenes: [], brushes: [], garments: [], shapes: [] }
   engine.setTesting(true)
   try {
     for (const scene of DEVICE_TEST_SCENES) {
@@ -464,6 +516,13 @@ export async function runDeviceTest(
         test.garments.push({ scene, error: error instanceof Error ? error.message : 'Failed' })
       }
     }
+    for (const count of [100, 500, 1000]) {
+      onProgress(`${count} shapes`)
+      test.shapes.push(await runShapeScene(engine, `${count} shapes`, { width: 2048, height: 2732 }, count))
+    }
+    onProgress('Button row, mirror and a 4K page')
+    test.shapes.push(await runShapeScene(engine, 'Button row and mirrored drawing', { width: 2048, height: 2732 }, 24, true))
+    test.shapes.push(await runShapeScene(engine, '4K page with shapes', { width: 4096, height: 5461 }, 200))
     return test
   } finally {
     for (const id of Object.values(BRUSHES).map((b) => b.id)) {

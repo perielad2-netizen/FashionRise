@@ -4,6 +4,7 @@ import { recordActivity } from './interruptions'
 import { LayerCompositor } from './layerCompositor'
 import { marksForRecord } from './strokeBuilder'
 import { marksBounds, tileCol, tileKey, tileRow, type Marks } from './strokeRaster'
+import { shapeBounds } from './shapeModel'
 import { countStrokes, runToEnd, runFor, TilePainter, tilesIn, type TileMap } from './tilePainter'
 import {
   createDomCanvas,
@@ -17,6 +18,7 @@ import {
   type LayerFill,
   type LayerItem,
   type Rect,
+  unionRect,
   type StrokeRecord,
   type StrokeStyle,
 } from './types'
@@ -124,7 +126,17 @@ type LayersEntry = {
   regionsAfter: GarmentRegion[]
 }
 
-type HistoryEntry = StrokeEntry | ClearEntry | PropertyEntry | LayersEntry
+type ItemsEntry = {
+  kind: 'items'
+  layer: LabLayer
+  beforeItems: LayerItem[]
+  afterItems: LayerItem[]
+  keys: number[]
+  before: TileSnapshot | null
+  after: TileSnapshot | null
+}
+
+type HistoryEntry = StrokeEntry | ClearEntry | PropertyEntry | LayersEntry | ItemsEntry
 
 export type DocumentOptions = {
   width: number
@@ -272,6 +284,93 @@ export class ArtworkDocument {
     layer.items.push(record)
     this.record({ kind: 'stroke', layer, record, keys, before, after })
     return { rect: marksBounds(style, marks), structural: false }
+  }
+
+  /**
+   * Replace a layer's items and rebuild only the tiles that changed.
+   * One call is one undo step. Shapes stay vectors; tiles are rebuilt from them.
+   */
+  replaceItems(layerId: string, items: LayerItem[], dirty: Rect | null): boolean {
+    const layer = this.layer(layerId)
+    if (!layer || layer.locked || layer.fill || !dirty) return false
+    this.sharpen(layer)
+    const keys = tilesIn(this, dirty)
+    if (keys.length === 0 && items === layer.items) return false
+    const beforeItems = layer.items
+    const before: TileSnapshot = new Map()
+    const after: TileSnapshot = new Map()
+    const shared = new Set(this.layers.filter((l) => l !== layer).flatMap((l) => [...l.tiles.values()]))
+    let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tiles.tileBytes)
+    try {
+      const only = new Set(keys)
+      const fresh = runToEnd(this.tiles.rebuild(items, only))
+      for (const key of keys) {
+        const old = layer.tiles.get(key)
+        const tile = fresh.get(key)
+        if (tile && (!old || shared.has(old)) && (available -= 1) < 0) throw new Error(MEMORY_LIMIT)
+        before.set(key, old)
+        after.set(key, tile)
+      }
+      for (const tile of fresh.values()) {
+        if (![...after.values()].includes(tile)) this.tiles.recycle(tile)
+      }
+    } catch (error) {
+      for (const tile of after.values()) if (tile) this.tiles.recycle(tile)
+      throw error
+    }
+    restoreTiles(layer, after)
+    layer.items = items
+    this.record({ kind: 'items', layer, beforeItems, afterItems: items, keys, before, after })
+    return true
+  }
+
+  /** Show items without an undo step, so a drag can follow the finger. */
+  previewItems(layerId: string, items: LayerItem[], dirty: Rect | null, keep?: TileMap): boolean {
+    const layer = this.layer(layerId)
+    if (!layer || layer.locked || layer.fill || !dirty) return false
+    this.sharpen(layer)
+    const keys = tilesIn(this, dirty)
+    const fresh = runToEnd(this.tiles.rebuild(items, new Set(keys)))
+    const next: TileSnapshot = new Map(keys.map((key) => [key, fresh.get(key)]))
+    const kept = new Set(keep?.values() ?? [])
+    const dropped = keys
+      .map((key) => layer.tiles.get(key))
+      .filter((tile): tile is HTMLCanvasElement => !!tile && !kept.has(tile))
+    restoreTiles(layer, next)
+    layer.items = items
+    this.releaseTiles(dropped)
+    this.revision += 1
+    return true
+  }
+
+  /** Put a layer back to the tiles it had before a preview. */
+  restorePreview(layerId: string, items: LayerItem[], tiles: TileMap): void {
+    const layer = this.layer(layerId)
+    if (!layer) return
+    const dropped = [...layer.tiles.values()].filter((tile) => ![...tiles.values()].includes(tile))
+    layer.tiles = new Map(tiles)
+    layer.items = items
+    this.releaseTiles(dropped)
+    this.revision += 1
+  }
+
+  /** Turn the preview now on screen into one undo step. */
+  commitPreview(layerId: string, beforeItems: LayerItem[], beforeTiles: TileMap, dirty: Rect | null): boolean {
+    const layer = this.layer(layerId)
+    if (!layer || !dirty) return false
+    const keys = tilesIn(this, dirty)
+    const before: TileSnapshot = new Map(keys.map((key) => [key, beforeTiles.get(key)]))
+    const after: TileSnapshot = new Map(keys.map((key) => [key, layer.tiles.get(key)]))
+    this.record({
+      kind: 'items',
+      layer,
+      beforeItems,
+      afterItems: layer.items,
+      keys,
+      before,
+      after,
+    })
+    return true
   }
 
   /** Bulk-load strokes with no undo steps. Only valid before any edit is recorded. */
@@ -906,6 +1005,12 @@ export class ArtworkDocument {
         entry.layer.items = items
         return this.changeForKeys(entry)
       }
+      case 'items': {
+        if (entry.before) restoreTiles(entry.layer, entry.before)
+        else this.rebuildTiles(entry.layer, entry.keys, entry.beforeItems)
+        entry.layer.items = entry.beforeItems
+        return this.changeForKeys(entry)
+      }
     }
   }
 
@@ -929,11 +1034,16 @@ export class ArtworkDocument {
         else this.paintStroke(entry.layer, entry.record, marksForRecord(entry.record))
         entry.layer.items = [...entry.layer.items, entry.record]
         return this.changeForKeys(entry)
+      case 'items':
+        if (entry.after) restoreTiles(entry.layer, entry.after)
+        else this.rebuildTiles(entry.layer, entry.keys, entry.afterItems)
+        entry.layer.items = entry.afterItems
+        return this.changeForKeys(entry)
     }
   }
 
   /** The changed layer may not be the active one, whose neighbours are cached. */
-  private changeForKeys(entry: StrokeEntry): DocumentChange {
+  private changeForKeys(entry: StrokeEntry | ItemsEntry): DocumentChange {
     if (entry.layer !== this.activeLayer) return { rect: null, structural: true }
     const cols = entry.keys.map(tileCol)
     const rows = entry.keys.map(tileRow)
@@ -990,7 +1100,7 @@ export class ArtworkDocument {
     for (const entry of entries) {
       if (bytes <= limit) break
       const tiles = ownTiles(entry)
-      if (entry.kind === 'stroke') {
+      if (entry.kind === 'stroke' || entry.kind === 'items') {
         entry.before = null
         entry.after = null
       } else if (entry.kind === 'clear') {
@@ -1172,10 +1282,20 @@ function restoreTiles(layer: LabLayer, snapshot: TileSnapshot): void {
 /** Tiles referenced by the step itself, not through a layer it mentions. */
 function ownTiles(entry: HistoryEntry): HTMLCanvasElement[] {
   if (entry.kind === 'clear') return [...(entry.tiles?.values() ?? [])]
-  if (entry.kind !== 'stroke') return []
+  if (entry.kind !== 'stroke' && entry.kind !== 'items') return []
   return [...(entry.before?.values() ?? []), ...(entry.after?.values() ?? [])].filter(
     (t): t is HTMLCanvasElement => t !== undefined,
   )
+}
+
+export function boundsOfItems(items: LayerItem[]): Rect | null {
+  let area: Rect | null = null
+  for (const item of items) {
+    if (item.kind === 'group') area = unionRect(area, boundsOfItems(item.items))
+    else if (item.kind === 'shape') area = unionRect(area, shapeBounds(item))
+    else area = unionRect(area, marksBounds(item, marksForRecord(item)))
+  }
+  return area
 }
 
 function heldTiles(entry: HistoryEntry): HTMLCanvasElement[] {

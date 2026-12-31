@@ -91,7 +91,15 @@ export function GarmentPanel(props: {
             <IconButton label="Cancel changes" onClick={() => tool.discard()}>
               <X />
             </IconButton>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={() => tool.close()}
+            >
+              Done
+            </button>
+          )}
           <h2>{state.finding ? 'Finding the area…' : title}</h2>
           {garment && !draft ? (
             <IconButton label="New garment" onClick={() => tool.startAnother()}>
@@ -114,11 +122,7 @@ export function GarmentPanel(props: {
             >
               <Check /> Apply
             </button>
-          ) : (
-            <button type="button" className={styles.primary} onClick={() => tool.close()}>
-              Done
-            </button>
-          )}
+          ) : null}
         </div>
         {collapsed ? null : (
           <div className={styles.garmentBody}>

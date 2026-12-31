@@ -1,3 +1,7 @@
+import type { ShapeRecord } from './shapeModel'
+
+export type { ShapeRecord }
+
 export type BrushId =
   | 'pencil'
   | 'fineliner'
@@ -46,7 +50,7 @@ export type GroupRecord = {
   clipped: boolean
 }
 
-export type LayerItem = StrokeRecord | GroupRecord
+export type LayerItem = StrokeRecord | GroupRecord | ShapeRecord
 
 export const FABRIC_IDS = [
   'cotton', 'linen', 'denim', 'knit', 'silk', 'satin', 'velvet', 'leather', 'lace', 'chiffon',

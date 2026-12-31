@@ -296,11 +296,11 @@ const steps = {
         db.close()
         return { was, technical: project.technical }
       }, version)
-    await change(3)
+    await change(4)
     await press('Designs')
     await press('Open Untitled design')
     await notice('newer version')
-    assert.equal((await change(1)).was, 3, 'untouched')
+    assert.equal((await change(1)).was, 4, 'untouched')
     await press('Open Untitled design')
     await touch.stroke(line(100, 300, 200, 400))
     await saved()

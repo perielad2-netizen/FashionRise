@@ -1,6 +1,6 @@
 # Studio Lab — Phase 1B.1 (garment coloring and fabrics)
 
-**Status:** live at `https://fashionrise.app/studio-lab` for the owner's account only, build `9ea485aa` (2026-12-31, Asia/Jerusalem). Not merged, not part of the FashionRise app or any native build. **Not tested on a real phone yet. No further phase has started.**
+**Status:** accepted by the owner after Samsung testing of build `9ea485aa` (2026-12-31, Asia/Jerusalem). Not merged, not part of the FashionRise app or any native build. Phase 1B.2 continues in the same private preview.
 
 This builds on [Phase 1A](STUDIO-LAB-PHASE-1A.md). Existing designs open as before.
 

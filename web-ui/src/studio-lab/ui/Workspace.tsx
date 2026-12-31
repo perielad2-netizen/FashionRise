@@ -8,6 +8,8 @@ import {
   Minimize2,
   MoreHorizontal,
   PaintBucket,
+  Shapes,
+  SquareDashedMousePointer,
   PersonStanding,
   Redo2,
   Undo2,
@@ -28,6 +30,7 @@ import { nudgeSize, sizeAt, sliderAt } from './brushSize'
 import { ColorSheet } from './ColorSheet'
 import { IconButton, QuickSlider } from './controls'
 import { CroquisSheet } from './CroquisSheet'
+import { DesignPanel } from './DesignPanel'
 import { GarmentPanel } from './GarmentPanel'
 import { LayersSheet } from './LayersSheet'
 import { MenuSheet } from './MenuSheet'
@@ -48,11 +51,12 @@ const SAVE_TEXT: Record<SaveStatus, string> = {
 }
 const NOTICE_MS = 5000
 
-export function Workspace({ engine, input, session, garments }: Studio) {
+export function Workspace({ engine, input, session, garments, design }: Studio) {
   const state = useSyncExternalStore(engine.subscribe, engine.getState)
   const { subscribe, getState } = session ?? noSession
   const saved = useSyncExternalStore(subscribe, getState)
   const garment = useSyncExternalStore(garments.subscribe, garments.getState)
+  const drawing = useSyncExternalStore(design.subscribe, design.getState)
   const filling = garment.open
   const [panel, setPanel] = useState<Panel>(null)
   const [immersive, setImmersive] = useState(false)
@@ -123,10 +127,11 @@ export function Workspace({ engine, input, session, garments }: Studio) {
   /** The first tap picks the tool, a tap on the picked tool opens its settings. */
   const pickTool = useCallback(
     (eraser: boolean) => {
+      design.close()
       if (eraser === (engine.brush === 'eraser')) setPanel((p) => (p === 'brush' ? null : 'brush'))
       else engine.setStyle({ brush: eraser ? 'eraser' : lastBrush })
     },
-    [engine, lastBrush],
+    [engine, lastBrush, design],
   )
 
   const setFullscreen = useCallback((on: boolean) => {
@@ -209,6 +214,7 @@ export function Workspace({ engine, input, session, garments }: Studio) {
           </header>
 
           {filling ? <GarmentPanel tool={garments} {...{ engine, session, state }} run={start} /> : null}
+          {!filling ? <DesignPanel tool={design} state={drawing} engine={engine} /> : null}
 
           <div className={styles.dock} hidden={filling} role="toolbar" aria-label="Drawing tools">
             <IconButton
@@ -234,10 +240,33 @@ export function Workspace({ engine, input, session, garments }: Studio) {
               label="Fill garments"
               onClick={() => {
                 setPanel(null)
+                design.close()
                 garments.open()
               }}
             >
               <PaintBucket />
+            </IconButton>
+            <IconButton
+              label="Shapes and details"
+              active={drawing.mode === 'shape'}
+              onClick={() => {
+                setPanel(null)
+                if (drawing.mode === 'shape') design.close()
+                else design.open('shape')
+              }}
+            >
+              <Shapes />
+            </IconButton>
+            <IconButton
+              label="Select"
+              active={drawing.mode === 'select'}
+              onClick={() => {
+                setPanel(null)
+                if (drawing.mode === 'select') design.close()
+                else design.open('select')
+              }}
+            >
+              <SquareDashedMousePointer />
             </IconButton>
             <IconButton label="Layers" expanded={panel === 'layers'} onClick={() => toggle('layers')}>
               <Layers />
@@ -271,7 +300,7 @@ export function Workspace({ engine, input, session, garments }: Studio) {
               aria-label={`Stop painting inside ${inside.name}`}
               onClick={() => engine.leaveGarment()}
             >
-              Inside {inside.name} <X />
+              Painting inside {inside.name} only <X />
             </button>
           ) : null}
 

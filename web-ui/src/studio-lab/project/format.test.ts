@@ -129,7 +129,7 @@ describe('checking a manifest', () => {
   })
 
   it('refuses a newer version', () => {
-    expect(() => readManifest(manifest({ version: 3 }))).toThrow(/newer version/)
+    expect(() => readManifest(manifest({ version: 4 }))).toThrow(/newer version/)
   })
 
   it.each([

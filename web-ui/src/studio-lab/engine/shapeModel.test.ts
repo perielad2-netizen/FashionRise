@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { ArtworkDocument } from './artworkDocument'
+import { hitShape } from './shapeDraw'
+import {
+  buttonCenters,
+  makeButtonRow,
+  makePocket,
+  makeStitch,
+  flipShape,
+  mirrorShape,
+  rotateShape,
+  shapeFromDrag,
+  DEFAULT_SHAPE_STYLE,
+} from './shapeModel'
+import { loadSide, readManifest, saveSide, versionFor } from '../project/format'
+import { createTestCanvas } from './testCanvas'
+
+const style = DEFAULT_SHAPE_STYLE
+
+function doc() {
+  return new ArtworkDocument({ width: 400, height: 400, createCanvas: createTestCanvas })
+}
+
+describe('shapes', () => {
+  it('makes a square from a drag without a modifier', () => {
+    const square = shapeFromDrag('square', { x: 10, y: 10 }, { x: 40, y: 20 }, style)
+    expect(square.w).toBe(square.h)
+    expect(square.w).toBe(30)
+  })
+
+  it('spaces a button row evenly, including a diagonal', () => {
+    const row = makeButtonRow({ x: 0, y: 0 }, { x: 90, y: 30 }, 4, 16, 'fourHole', style, 0, false, 'blouse')
+    const centers = buttonCenters(row)
+    expect(centers).toHaveLength(4)
+    const gap = Math.hypot(centers[1]!.x - centers[0]!.x, centers[1]!.y - centers[0]!.y)
+    const next = Math.hypot(centers[2]!.x - centers[1]!.x, centers[2]!.y - centers[1]!.y)
+    expect(next).toBeCloseTo(gap, 5)
+    expect(row.detail?.garmentId).toBe('blouse')
+    expect(row.detail?.quantity).toBe(4)
+  })
+
+  it('keeps a shape editable after undo, save and reload', () => {
+    const page = doc()
+    const pocket = makePocket('jeans', 40, 50, 70, 80, style, null)
+    const stitch = makeStitch([40, 40, 120, 48, 160, 90], 'double', style, null)
+    expect(page.replaceItems(page.activeLayer.id, [pocket, stitch], { x: 0, y: 0, w: 400, h: 400 })).toBe(true)
+    expect(page.activeLayer.items).toHaveLength(2)
+    page.undo()
+    expect(page.activeLayer.items).toHaveLength(0)
+    page.redo()
+    expect(page.activeLayer.items.map((i) => i.id)).toEqual([pocket.id, stitch.id])
+
+    const side = saveSide(page)
+    expect(versionFor({ front: side, back: side })).toBe(3)
+    const loaded = loadSide(side, new Map())
+    const again = loaded.layers[0]!.items
+    expect(again[0]).toMatchObject({ kind: 'shape', id: pocket.id, detail: { role: 'pocket', pocket: 'jeans' } })
+    expect(hitShape(again[0] as typeof pocket, 70, 90, 2)).toBe(true)
+  })
+
+  it('turns and flips a pocket by moving its points', () => {
+    const pocket = makePocket('patch', 20, 30, 40, 20, style, null)
+    const turned = rotateShape(pocket, Math.PI / 2)
+    expect(turned.points[0]).toBeCloseTo(50, 5)
+    expect(turned.points[1]).toBeCloseTo(20, 5)
+    const flipped = flipShape(pocket, 'horizontal')
+    expect(flipped.points[0]).toBeCloseTo(60, 5)
+    expect(flipped.id).toBe(pocket.id)
+  })
+
+  it('mirrors a pocket across a movable axis', () => {
+    const pocket = makePocket('patch', 20, 30, 40, 50, style, null)
+    const copy = mirrorShape(pocket, 'vertical', 100)
+    expect(copy.id).not.toBe(pocket.id)
+    expect(copy.x).toBeCloseTo(140, 5)
+    expect(copy.detail?.role).toBe('pocket')
+  })
+
+  it('still opens a drawing saved before shapes existed', () => {
+    const plain = {
+      format: 'fashionrise-studio',
+      version: 1,
+      id: 'p',
+      name: 'Old',
+      createdAt: 1,
+      updatedAt: 1,
+      canvas: { width: 400, height: 400 },
+      activeSide: 'front',
+      sides: {
+        front: {
+          layers: [{ id: 'l', name: 'Lines', visible: true, locked: false, opacity: 1, blend: 'normal', clipped: false, items: [] }],
+          activeLayerId: 'l',
+          reference: null,
+        },
+        back: {
+          layers: [{ id: 'b', name: 'Lines', visible: true, locked: false, opacity: 1, blend: 'normal', clipped: false, items: [] }],
+          activeLayerId: 'b',
+          reference: null,
+        },
+      },
+    }
+    expect(readManifest(plain).version).toBe(1)
+  })
+})

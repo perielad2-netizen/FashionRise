@@ -15,7 +15,9 @@ import { GraphicsQueue } from './graphicsQueue'
 import { recordActivity, recordEngineWork, watchInterruptions } from './interruptions'
 import { afterNextPaint, PerfMonitor } from './perfMonitor'
 import { groupLayers } from './layerCompositor'
-import { StudioRenderer } from './renderer'
+import { StudioRenderer, type Overlay } from './renderer'
+import { marksForRecord } from './strokeBuilder'
+import { marksBounds } from './strokeRaster'
 import { insideRings, ringsBounds, type Rings } from './shapes'
 import { fillScale, type FillPicture } from './smartFill'
 import { StrokeBuilder } from './strokeBuilder'
@@ -26,14 +28,17 @@ import {
   createDomCanvas,
   freeCanvas,
   resetContext,
+  createId,
   unionRect,
   type BrushId,
   type CanvasFactory,
   type GarmentRegion,
   type LabView,
   type LayerFill,
+  type LayerItem,
   type Repeat,
   type Rect,
+  type StrokeRecord,
   type StrokeStyle,
 } from './types'
 import {
@@ -132,6 +137,8 @@ export class StudioEngine {
   brush: BrushId = 'ink'
   /** Null while fingers draw. */
   tool: FingerTool | null = null
+  /** When set, each finished stroke is also drawn on the other side of the axis. */
+  symmetry: { axis: 'vertical' | 'horizontal'; at: number } | null = null
 
   private color = '#1a1a1f'
   private testing = false
@@ -510,11 +517,16 @@ export class StudioEngine {
     const liveArea = this.renderer.endStroke()
     let change: DocumentChange = { rect: null, structural: false }
     try {
-      change = this.doc.commitStroke(strokeStyle, builder.samples, builder.marks)
+      if (this.symmetry && strokeStyle.brush !== 'eraser') {
+        change = this.commitMirroredStroke(strokeStyle, builder.samples)
+      } else {
+        change = this.doc.commitStroke(strokeStyle, builder.samples, builder.marks)
+      }
     } catch (error) {
       this.setNotice(error instanceof Error ? error.message : 'The stroke could not be saved.')
     }
     this.renderer.renderDocumentRect(change.rect, liveArea)
+    if (this.renderer.overlay) this.renderer.renderAll()
     const commitMs = performance.now() - startedAt
     recordEngineWork(startedAt)
     const { samples, firstAt, lastAt, pressure } = this.strokeInput
@@ -609,6 +621,7 @@ export class StudioEngine {
     const layer = this.doc.layers.filter((l) => !l.fill && !l.regionId && l.visible && !l.locked).at(-1)
     if (layer) this.selectLayer(layer.id)
     else this.addLayer()
+    this.focusGarment(null)
   }
 
   addLayer(): void {
@@ -672,6 +685,46 @@ export class StudioEngine {
     this.renderer.outline = rings
     this.doc.focusId = layerId
     this.repaintLayers()
+  }
+
+  /** Show handles, a shape preview or a symmetry guide. They are not part of the drawing. */
+  showOverlay(overlay: Overlay | null): void {
+    this.renderer.overlay = overlay
+    this.renderer.renderAll()
+  }
+
+  /** Replace what a layer holds. One call is one undo step. */
+  replaceItems(layerId: string, items: LayerItem[], dirty: Rect | null): boolean {
+    return this.edit(() => this.doc.replaceItems(layerId, items, dirty))
+  }
+
+  previewItems(layerId: string, items: LayerItem[], dirty: Rect | null, keep?: Map<number, HTMLCanvasElement>): void {
+    if (!this.doc.previewItems(layerId, items, dirty, keep)) return
+    this.repaintLayers()
+  }
+
+  restorePreview(layerId: string, items: LayerItem[], tiles: Map<number, HTMLCanvasElement>): void {
+    this.doc.restorePreview(layerId, items, tiles)
+    this.repaintLayers()
+  }
+
+  commitPreview(layerId: string, beforeItems: LayerItem[], beforeTiles: Map<number, HTMLCanvasElement>, dirty: Rect | null): void {
+    if (!this.doc.commitPreview(layerId, beforeItems, beforeTiles, dirty)) return
+    this.publish()
+  }
+
+  private commitMirroredStroke(style: StrokeStyle, samples: number[]): DocumentChange {
+    const layer = this.doc.activeLayer
+    const first = strokeRecord(style, samples)
+    const second = strokeRecord(style, mirrorSamples(samples, this.symmetry!))
+    const dirty = unionRect(
+      marksBounds(first, marksForRecord(first)),
+      marksBounds(second, marksForRecord(second)),
+    )
+    if (!this.doc.replaceItems(layer.id, [...layer.items, first, second], dirty)) {
+      return { rect: null, structural: false }
+    }
+    return { rect: dirty, structural: false }
   }
 
   /** Change a colour or fabric. Only the garment itself is repainted, so this can follow a finger. */
@@ -993,6 +1046,8 @@ export class StudioEngine {
   }
 
   /** Whether saving or other background work may run now without disturbing drawing. */
+
+
   get isBusy(): boolean {
     return this.builder !== null || this.navigating
   }
@@ -1019,4 +1074,26 @@ export class StudioEngine {
 
 function emptyStrokeInput(): StrokeInput {
   return { samples: 0, firstAt: 0, lastAt: 0, pressure: { min: 1, max: 0 } }
+}
+
+function strokeRecord(style: StrokeStyle, samples: number[]): StrokeRecord {
+  const { brush, color, size, opacity, hardness, flow, smoothing, string } = style
+  return {
+    kind: 'stroke',
+    id: createId('s'),
+    ...{ brush, color, size, opacity, hardness, flow, smoothing, string },
+    points: Float32Array.from(samples),
+  }
+}
+
+function mirrorSamples(
+  samples: number[],
+  symmetry: { axis: 'vertical' | 'horizontal'; at: number },
+): number[] {
+  const next = samples.slice()
+  for (let i = 0; i < next.length; i += 4) {
+    if (symmetry.axis === 'vertical') next[i] = symmetry.at * 2 - next[i]!
+    else next[i + 1] = symmetry.at * 2 - next[i + 1]!
+  }
+  return next
 }

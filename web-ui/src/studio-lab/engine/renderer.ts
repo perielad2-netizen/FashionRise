@@ -3,6 +3,8 @@ import { BRUSHES } from './brushes'
 import type { BrushPainter } from './brushPainter'
 import type { FabricLibrary } from './fabricLibrary'
 import { canFlatten, drawTiles, groupLayers, hasContent, LayerCompositor } from './layerCompositor'
+import { drawShape } from './shapeDraw'
+import type { ShapeRecord } from './shapeModel'
 import { ringsBounds, traceRings, type Rings } from './shapes'
 import { MARK_STRIDE, type StrokeBuilder } from './strokeBuilder'
 import { marksBounds } from './strokeRaster'
@@ -23,6 +25,13 @@ import { rotate, type Size } from './viewport'
 
 const WORKSPACE_COLOR = '#171b2b'
 export const PAPER_COLOR = '#ffffff'
+
+export type Overlay = {
+  preview: ShapeRecord[]
+  box: Rect | null
+  points: { x: number; y: number; kind: 'anchor' | 'handle' }[]
+  symmetry: { axis: 'vertical' | 'horizontal'; at: number } | null
+}
 
 type LiveStroke = {
   builder: StrokeBuilder
@@ -47,6 +56,8 @@ export class StudioRenderer {
   view: LabView = { scale: 1, tx: 0, ty: 0, angle: 0 }
   /** The garment being worked on. Drawn on the screen only. */
   outline: Rings | null = null
+  /** Shape preview, selection and guides. Never part of the artwork. */
+  overlay: Overlay | null = null
 
   private readonly ctx: CanvasRenderingContext2D
   private readonly createCanvas: CanvasFactory
@@ -215,6 +226,7 @@ export class StudioRenderer {
     this.paintBackdrop(this.ctx, this.placement)
     this.drawLayers(this.ctx, this.placement, this.doc.shownLayers)
     this.drawOutline()
+    this.drawOverlay()
   }
 
   // --- Navigation ----------------------------------------------------------
@@ -409,6 +421,7 @@ export class StudioRenderer {
       this.compositor.draw(ctx, this.doc, this.placement, this.blendedAbove, area)
     }
     this.drawOutline(area)
+    this.drawOverlay()
   }
 
   private drawOutline(area = this.paperArea(this.placement)): void {
@@ -426,6 +439,64 @@ export class StudioRenderer {
     ctx.lineWidth = 1.5 * this.pixelRatio
     ctx.strokeStyle = '#d6337f'
     ctx.stroke()
+    ctx.restore()
+  }
+
+  private drawOverlay(): void {
+    const overlay = this.overlay
+    if (!overlay) return
+    const { ctx, placement } = this
+    const px = this.pixelRatio
+    ctx.save()
+    ctx.setTransform(placement.scale, 0, 0, placement.scale, placement.tx, placement.ty)
+    if (overlay.symmetry) {
+      ctx.beginPath()
+      if (overlay.symmetry.axis === 'vertical') {
+        ctx.moveTo(overlay.symmetry.at, 0)
+        ctx.lineTo(overlay.symmetry.at, this.doc.height)
+      } else {
+        ctx.moveTo(0, overlay.symmetry.at)
+        ctx.lineTo(this.doc.width, overlay.symmetry.at)
+      }
+      ctx.strokeStyle = 'rgba(214, 51, 127, 0.9)'
+      ctx.lineWidth = (1.5 * px) / placement.scale
+      ctx.setLineDash([(6 * px) / placement.scale, (5 * px) / placement.scale])
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+    for (const shape of overlay.preview) drawShape(ctx, shape)
+    if (overlay.box) {
+      const { x, y, w, h } = overlay.box
+      ctx.strokeStyle = '#d6337f'
+      ctx.lineWidth = 1.5 / placement.scale
+      ctx.setLineDash([5 / placement.scale, 4 / placement.scale])
+      ctx.strokeRect(x, y, w, h)
+      ctx.setLineDash([])
+      const handle = 7 / placement.scale
+      ctx.fillStyle = '#ffffff'
+      for (const [hx, hy] of [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h],
+        [x + w / 2, y],
+        [x + w / 2, y + h + 18 / placement.scale],
+      ]) {
+        ctx.beginPath()
+        ctx.arc(hx!, hy!, handle, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+      }
+    }
+    for (const point of overlay.points) {
+      ctx.beginPath()
+      ctx.arc(point.x, point.y, (point.kind === 'handle' ? 5 : 6) / placement.scale, 0, Math.PI * 2)
+      ctx.fillStyle = point.kind === 'handle' ? '#ffd0e4' : '#ffffff'
+      ctx.fill()
+      ctx.strokeStyle = '#d6337f'
+      ctx.lineWidth = 1.5 / placement.scale
+      ctx.stroke()
+    }
     ctx.restore()
   }
 
