@@ -1,6 +1,6 @@
 # Studio Lab — Phase 1B.2 (precision drawing and fashion details)
 
-**Status:** ready for the owner's phone test. Private preview build `016b7327` at `https://fashionrise.app/studio-lab`. Not merged, and not part of the FashionRise app or any native build. Roll back to Phase 1B.1 with build `9ea485aa`.
+**Status:** ready for the owner's phone test. Private preview build `7ee40dc5` at `https://fashionrise.app/studio-lab`. Not merged, and not part of the FashionRise app or any native build. Roll back to Phase 1B.1 with build `9ea485aa`.
 
 This builds on [Phase 1B.1](STUDIO-LAB-PHASE-1B1.md), which the owner accepted after testing on a Samsung phone. Designs from Phase 1A and Phase 1B.1 still open. A design that uses the new shapes is saved as format version 3. An older studio refuses that version and leaves the design untouched.
 
