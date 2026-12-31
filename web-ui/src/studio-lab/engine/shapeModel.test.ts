@@ -9,6 +9,7 @@ import {
   flipShape,
   mirrorShape,
   rotateShape,
+  shapeBounds,
   shapeFromDrag,
   DEFAULT_SHAPE_STYLE,
 } from './shapeModel'
@@ -26,6 +27,25 @@ describe('shapes', () => {
     const square = shapeFromDrag('square', { x: 10, y: 10 }, { x: 40, y: 20 }, style)
     expect(square.w).toBe(square.h)
     expect(square.w).toBe(30)
+  })
+
+  it('keeps a whole button inside the row bounds, including a curve', () => {
+    const row = makeButtonRow({ x: 40, y: 80 }, { x: 200, y: 80 }, 4, 24, 'round', style, 40, false, null)
+    const bounds = shapeBounds(row)
+    for (const center of buttonCenters(row)) {
+      expect(center.y - 12).toBeGreaterThanOrEqual(bounds.y)
+      expect(center.y + 12).toBeLessThanOrEqual(bounds.y + bounds.h)
+      expect(hitShape(row, center.x, center.y - 10, 1)).toBe(true)
+    }
+    expect(bounds.h).toBeGreaterThan(24)
+  })
+
+  it('covers a line after it is turned', () => {
+    const line = shapeFromDrag('line', { x: 40, y: 40 }, { x: 120, y: 40 }, style)
+    const turned = rotateShape(line, Math.PI / 2)
+    const bounds = shapeBounds(turned)
+    expect(bounds.h).toBeGreaterThan(70)
+    expect(bounds.w).toBeLessThan(12)
   })
 
   it('spaces a button row evenly, including a diagonal', () => {

@@ -41,23 +41,68 @@ function setDash(ctx: CanvasRenderingContext2D, shape: ShapeRecord): void {
   else ctx.setLineDash([])
 }
 
+/** Direction from the pocket body out through its opening, and the body height. */
+function pocketOut(shape: ShapeRecord): { x: number; y: number; height: number } {
+  const p = shape.points
+  const topX = (p[0]! + p[2]!) / 2
+  const topY = (p[1]! + p[3]!) / 2
+  const botX = (p[4]! + p[6]!) / 2
+  const botY = (p[5]! + p[7]!) / 2
+  const height = Math.hypot(topX - botX, topY - botY) || 1
+  return { x: (topX - botX) / height, y: (topY - botY) / height, height }
+}
+
+function flapPoints(shape: ShapeRecord): number[] {
+  const p = shape.points
+  const out = pocketOut(shape)
+  const rise = out.height * (0.28 / 0.72)
+  const dx = p[2]! - p[0]!
+  const dy = p[3]! - p[1]!
+  return [
+    p[0]!,
+    p[1]!,
+    p[0]! + dx * 0.08 + out.x * rise,
+    p[1]! + dy * 0.08 + out.y * rise,
+    p[2]! - dx * 0.08 + out.x * rise,
+    p[3]! - dy * 0.08 + out.y * rise,
+    p[2]!,
+    p[3]!,
+  ]
+}
+
+function weltPoints(shape: ShapeRecord): number[] {
+  const p = shape.points
+  const out = pocketOut(shape)
+  const dx = p[2]! - p[0]!
+  const dy = p[3]! - p[1]!
+  const drop = out.height * (0.08 / 0.22)
+  return [
+    p[0]! + dx * 0.08 - out.x * drop,
+    p[1]! + dy * 0.08 - out.y * drop,
+    p[2]! - dx * 0.08 - out.x * drop,
+    p[3]! - dy * 0.08 - out.y * drop,
+  ]
+}
+
 function drawGeometry(ctx: CanvasRenderingContext2D, shape: ShapeRecord): void {
   ctx.beginPath()
   trace(ctx, shape)
   if (shape.fill && shape.shape !== 'line') ctx.fill()
   if (shape.strokeWidth > 0) ctx.stroke()
-  if (shape.detail?.role === 'pocket' && shape.detail.pocket === 'flap') {
+  if (shape.detail?.role === 'pocket' && shape.detail.pocket === 'flap' && shape.points.length >= 4) {
+    const flap = flapPoints(shape)
     ctx.beginPath()
-    ctx.moveTo(shape.x, shape.y + shape.h * 0.28)
-    ctx.lineTo(shape.x + shape.w * 0.08, shape.y)
-    ctx.lineTo(shape.x + shape.w * 0.92, shape.y)
-    ctx.lineTo(shape.x + shape.w, shape.y + shape.h * 0.28)
+    ctx.moveTo(flap[0]!, flap[1]!)
+    ctx.lineTo(flap[2]!, flap[3]!)
+    ctx.lineTo(flap[4]!, flap[5]!)
+    ctx.lineTo(flap[6]!, flap[7]!)
     ctx.stroke()
   }
-  if (shape.detail?.role === 'pocket' && shape.detail.pocket === 'welt') {
+  if (shape.detail?.role === 'pocket' && shape.detail.pocket === 'welt' && shape.points.length >= 4) {
+    const welt = weltPoints(shape)
     ctx.beginPath()
-    ctx.moveTo(shape.x + shape.w * 0.08, shape.y + shape.h * 0.08)
-    ctx.lineTo(shape.x + shape.w * 0.92, shape.y + shape.h * 0.08)
+    ctx.moveTo(welt[0]!, welt[1]!)
+    ctx.lineTo(welt[2]!, welt[3]!)
     ctx.stroke()
   }
 }

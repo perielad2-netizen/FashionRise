@@ -1,6 +1,6 @@
 # Studio Lab — Phase 1B.2 (precision drawing and fashion details)
 
-**Status:** ready for the owner's phone test. Private preview only. Not merged, and not part of the FashionRise app or any native build.
+**Status:** ready for the owner's phone test. Private preview build `016b7327` at `https://fashionrise.app/studio-lab`. Not merged, and not part of the FashionRise app or any native build. Roll back to Phase 1B.1 with build `9ea485aa`.
 
 This builds on [Phase 1B.1](STUDIO-LAB-PHASE-1B1.md), which the owner accepted after testing on a Samsung phone. Designs from Phase 1A and Phase 1B.1 still open. A design that uses the new shapes is saved as format version 3. An older studio refuses that version and leaves the design untouched.
 
@@ -39,7 +39,7 @@ These details keep a stable id and optional notes for a later tech pack: the par
 
 **Select** picks a shape or a freehand stroke. Rectangle and lasso select several objects. The selection can be moved, resized, rotated, grouped, aligned, spaced evenly, flipped and reordered. Locked and hidden layers are skipped. A drag is one undo step. A second finger cancels the drag and moves the page.
 
-**Mirror left-right** or **Mirror up-down** draws the other side as well. The axis can be moved, because a croquis is not always symmetrical. Snapping and guides can be turned off. Snapping uses the page center and nearby angles.
+**Mirror left-right** or **Mirror up-down** draws the other side as well, for shapes and for freehand lines. The mirror stays on after **Done**, and the guide stays on the page, so the matching side can be drawn with a brush. Open **Shapes and details** and choose **No mirror** to turn it off. The axis can be moved, because a croquis is not always symmetrical. Snapping and guides can be turned off. Snapping uses the page center and nearby angles.
 
 The bottom bar scrolls sideways on a narrow phone, so the new tools do not shrink the canvas. In landscape the bar scrolls if the screen is short. **Shapes and details** and **Select** open a panel that can be hidden without losing the selection. The page moves up so the panel does not cover the drawing.
 
@@ -50,7 +50,7 @@ The bottom bar scrolls sideways on a narrow phone, so the new tools do not shrin
 3. Draw a closed blouse and press **Fill garments**. Tap inside, then **Apply**. The panel should stay on that garment, with Color and Fabric.
 4. Choose a fabric, then **Done**.
 5. Open **Shapes and details**. Add four buttons in a row on a slight diagonal, two pockets, and a double stitch.
-6. Turn on **Mirror left-right**, draw one jeans pocket, and check the matching pocket.
+6. Turn on **Mirror left-right**, draw one jeans pocket, press **Done**, and draw a short line. The matching pocket and the matching line should appear. Choose **No mirror** when finished.
 7. Select a pocket, move it and resize it. Change a button's size and color.
 8. Undo and redo several steps. Leave the design, open it again, and check that the shapes can still be edited.
 9. Export with the croquis and without it. The freehand lines, shading, garment colors and fabrics should still be there.
@@ -61,7 +61,7 @@ The bottom bar scrolls sideways on a narrow phone, so the new tools do not shrin
 
 These runs used Chrome on a cloud machine with no phone graphics chip.
 
-- Studio Lab unit tests: 215 passed, including the new shape checks.
+- Studio Lab unit tests: 217 passed, including the new shape checks.
 - `scripts/studio-lab/shapes.mjs`: Apply keeps the garment open, a button row can be resized from the panel, shapes survive reload, and the toolbar stays within a 360×601 screen.
 - `scripts/studio-lab/acceptance.mjs`: drawing, layers, saving, newer-version refusal, export and turning the phone all passed.
 - `scripts/studio-lab/garments.mjs`: the Phase 1B.1 garment checks passed, including paint inside and export.
@@ -87,10 +87,10 @@ Built-in device test on this machine, one run, full speed. This is not a phone r
 
 Pauses that stayed in the result:
 
-- Zooming the large document: one pause, 157 ms.
-- Zooming garments on the complex page: one pause, 122 ms.
-- Zooming garments on the 4096×5461 page: two pauses, longest 237 ms.
-- Drawing on the 4K page with garments, fabrics and shapes: two pauses, longest 97 ms.
+- Zooming the large document: one pause, 148 ms.
+- Zooming garments on the complex page: one pause, 124 ms.
+- Zooming garments on the 4096×5461 page: two pauses, longest 235 ms.
+- Drawing on the 4K page with garments, fabrics and shapes: two pauses, longest 95 ms.
 
 Pages without garments use the same memory as the Phase 1B.1 machine figures for the large document (383 MB and 266 MB). Garment scenes also match Phase 1B.1 on this machine (225 MB and 424 MB). A page with 1,000 shapes stayed at 149 MB.
 

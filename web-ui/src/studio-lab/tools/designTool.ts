@@ -28,6 +28,10 @@ import { insideRings } from '../engine/shapes'
 import { createId, unionRect, type LayerItem, type Rect, type StrokeRecord } from '../engine/types'
 import type { Point } from '../engine/viewport'
 
+function edgeAngle(points: number[]): number {
+  return Math.atan2(points[3]! - points[1]!, points[2]! - points[0]!)
+}
+
 export type DesignMode = 'off' | 'shape' | 'select'
 export type SelectMode = 'tap' | 'rect' | 'lasso'
 export type PlaceKind = ShapeKind | 'button' | 'buttonRow' | 'pocket' | 'stitch'
@@ -140,9 +144,8 @@ export class DesignTool implements FingerTool {
     if (this.state.mode === 'off') return
     this.cancel()
     if (this.engine.tool === this) this.engine.tool = null
-    this.engine.symmetry = null
-    this.engine.showOverlay(null)
     this.state = { ...this.state, mode: 'off', selected: [], pending: false }
+    this.paintOverlay()
     for (const listener of this.listeners) listener()
   }
 
@@ -165,10 +168,11 @@ export class DesignTool implements FingerTool {
     const next = cloneShape(shape)
     if (patch.button && next.detail) next.detail.button = patch.button
     if (patch.pocket && next.detail?.role === 'pocket') {
-      const rebuilt = makePocket(patch.pocket, next.x, next.y, next.w, next.h, this.state.style, next.detail.garmentId ?? null)
+      const rebuilt = makePocket(patch.pocket, next.x, next.y, next.w, next.h, { ...this.look(), fill: next.fill, stroke: next.stroke, strokeWidth: next.strokeWidth, opacity: next.opacity, dash: next.dash }, next.detail.garmentId ?? null)
       rebuilt.id = next.id
-      rebuilt.rotation = next.rotation
-      this.replaceSelected(rebuilt)
+      const turned = next.points.length >= 4 ? rotateShape(rebuilt, edgeAngle(next.points) - edgeAngle(rebuilt.points)) : rebuilt
+      turned.id = next.id
+      this.replaceSelected(turned)
       return
     }
     if (patch.stitch && next.detail) next.detail.stitch = patch.stitch
@@ -436,7 +440,12 @@ export class DesignTool implements FingerTool {
     }
     if (this.drag === 'none' || !this.preview || !this.previewLayer || !this.originItems) return
     if (Math.hypot(to.x - from.x, to.y - from.y) < 1.5) {
+      if (this.originItems && this.originTiles && this.previewLayer) {
+        this.engine.restorePreview(this.previewLayer, this.originItems, this.originTiles)
+      }
       this.preview = null
+      this.originItems = null
+      this.originTiles = null
       this.paintOverlay()
       return
     }
@@ -797,7 +806,11 @@ export class DesignTool implements FingerTool {
 
   private paintOverlay(marquee?: Point): void {
     if (this.state.mode === 'off') {
-      this.engine.showOverlay(null)
+      const guide =
+        this.state.guides && this.state.symmetry !== 'off'
+          ? { axis: this.state.symmetry, at: this.state.axis }
+          : null
+      this.engine.showOverlay(guide ? { preview: [], box: null, points: [], symmetry: guide } : null)
       return
     }
     const preview: ShapeRecord[] = []

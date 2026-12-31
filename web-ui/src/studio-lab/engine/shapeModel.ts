@@ -179,10 +179,29 @@ function defaultHandles(points: number[]): number[] {
 
 export function shapeBounds(shape: ShapeRecord): Rect {
   const pad = shape.strokeWidth / 2 + (shape.detail?.role === 'stitch' ? (shape.detail.stitchWidth ?? 2) : 0) + 1
+  if (shape.detail?.role === 'buttonRow') {
+    const centers = buttonCenters(shape)
+    const reach = (shape.detail.diameter ?? 18) / 2 + pad
+    let minX = centers[0]?.x ?? shape.x
+    let minY = centers[0]?.y ?? shape.y
+    let maxX = minX
+    let maxY = minY
+    for (const center of centers) {
+      minX = Math.min(minX, center.x)
+      minY = Math.min(minY, center.y)
+      maxX = Math.max(maxX, center.x)
+      maxY = Math.max(maxY, center.y)
+    }
+    return { x: minX - reach, y: minY - reach, w: maxX - minX + reach * 2, h: maxY - minY + reach * 2 }
+  }
   if (shape.shape === 'line') {
-    const x = Math.min(shape.x, shape.x + shape.w)
-    const y = Math.min(shape.y, shape.y + shape.h)
-    return { x: x - pad, y: y - pad, w: Math.abs(shape.w) + pad * 2, h: Math.abs(shape.h) + pad * 2 }
+    const cx = shape.x + shape.w / 2
+    const cy = shape.y + shape.h / 2
+    const a = mapPoint(shape, shape.x, shape.y, cx, cy)
+    const b = mapPoint(shape, shape.x + shape.w, shape.y + shape.h, cx, cy)
+    const x = Math.min(a.x, b.x)
+    const y = Math.min(a.y, b.y)
+    return { x: x - pad, y: y - pad, w: Math.abs(b.x - a.x) + pad * 2, h: Math.abs(b.y - a.y) + pad * 2 }
   }
   if (shape.points.length >= 2 && shape.rotation === 0 && !shape.flipX && !shape.flipY) {
     let minX = shape.points[0]!
@@ -194,10 +213,6 @@ export function shapeBounds(shape: ShapeRecord): Rect {
       minY = Math.min(minY, shape.points[i + 1]!)
       maxX = Math.max(maxX, shape.points[i]!)
       maxY = Math.max(maxY, shape.points[i + 1]!)
-    }
-    if (shape.detail?.role === 'buttonRow') {
-      const d = (shape.detail.diameter ?? 18) / 2 + pad
-      return { x: minX - d, y: minY - d, w: maxX - minX + d * 2, h: maxY - minY + d * 2 }
     }
     return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 }
   }
