@@ -1,6 +1,6 @@
 # Studio Lab — Phase 1B.2 (precision drawing and fashion details)
 
-**Status:** ready for the owner's phone test. Private preview build `7ee40dc5` at `https://fashionrise.app/studio-lab`. Not merged, and not part of the FashionRise app or any native build. Roll back to Phase 1B.1 with build `9ea485aa`.
+**Status:** ready for the owner's phone test. Private preview build `57589ae5` at `https://fashionrise.app/studio-lab`. Reload the page if an earlier preview is still open. Not merged, and not part of the FashionRise app or any native build. Roll back to Phase 1B.1 with build `9ea485aa`.
 
 This builds on [Phase 1B.1](STUDIO-LAB-PHASE-1B1.md), which the owner accepted after testing on a Samsung phone. Designs from Phase 1A and Phase 1B.1 still open. A design that uses the new shapes is saved as format version 3. An older studio refuses that version and leaves the design untouched.
 
@@ -45,7 +45,7 @@ The bottom bar scrolls sideways on a narrow phone, so the new tools do not shrin
 
 ## How to test on the phone
 
-1. Open `https://fashionrise.app/studio-lab` while signed in as the owner.
+1. Open `https://fashionrise.app/studio-lab` while signed in as the owner, and reload so the page is build `57589ae5`.
 2. Start a design with the female croquis.
 3. Draw a closed blouse and press **Fill garments**. Tap inside, then **Apply**. The panel should stay on that garment, with Color and Fabric.
 4. Choose a fabric, then **Done**.
@@ -61,11 +61,12 @@ The bottom bar scrolls sideways on a narrow phone, so the new tools do not shrin
 
 These runs used Chrome on a cloud machine with no phone graphics chip.
 
-- Studio Lab unit tests: 217 passed, including the new shape checks.
+- Studio Lab unit tests: 222 passed, including the shape, undo and selection checks.
 - `scripts/studio-lab/shapes.mjs`: Apply keeps the garment open, a button row can be resized from the panel, shapes survive reload, and the toolbar stays within a 360×601 screen.
 - `scripts/studio-lab/acceptance.mjs`: drawing, layers, saving, newer-version refusal, export and turning the phone all passed.
 - `scripts/studio-lab/garments.mjs`: the Phase 1B.1 garment checks passed, including paint inside and export.
-- Access checks: `deploy/studio-lab/test_gate.py`, 23 passed. The live preview still sends a visitor without the owner cookie to the gate page, and the lab script returns 404.
+- Access checks: `deploy/studio-lab/test_gate.py`, 23 passed. After build `57589ae5` went up, a visitor without the owner cookie still gets the gate page, and the new lab script returns 404.
+- After the undo and selection fixes, the shape, acceptance, garment and outfit checks were run again on this machine and passed.
 - Built-in device test on this machine, one full run.
 - Acceptance outfit on this machine: off-shoulder blouse, cotton, four diagonal buttons, two pockets, double stitch, denim trousers, mirrored jeans pockets, button size and color, pocket move, undo, redo, reload, and export with and without the croquis. The shapes kept their ids.
 
@@ -107,7 +108,10 @@ Shape timing on the test canvas, not a browser frame rate: place 100 shapes in 2
 - A pocket can change size, style and corners. Stitching is a separate tool, drawn on top of the pocket.
 - Moving a selection of freehand strokes moves the stroke and redraws it. Very soft brushes can look slightly different after a move.
 - A mirrored freehand stroke is a second stroke. Undo removes the pair together only when symmetry created both in the same step.
-- **Detach button** separates the whole row into individual buttons.
+- **Detach button** removes the button nearest the last tap. If two or more buttons remain, they stay in the row and are spaced again between the first and last remaining button.
+- A stroke drawn on a mirror appears on the other side when the finger lifts. The matching stroke is not shown while the finger is still moving.
+- Changing a slider can add one undo step for each change.
+- Resize handles for several selected objects follow the upright box around them.
 - Buttons are small when the whole croquis is fitted. Zoom in to judge the size.
 - Text is not included.
 

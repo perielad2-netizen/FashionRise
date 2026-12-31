@@ -9,7 +9,7 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-31 08:21 Asia/Jerusalem — Studio Lab Phase 1B.2 (shapes, fashion details, selection and symmetry) ready for the owner's phone test; #611 not merged · KISS
+**Last updated:** 2026-12-31 08:35 Asia/Jerusalem — Studio Lab Phase 1B.2 preview updated to build `57589ae5` after undo and selection fixes; #611 not merged · KISS
 
 
 ## EXPERIMENT — FashionRise Pro Studio, Phase 1B.2 private preview (2026-12-31 Asia/Jerusalem)
@@ -20,7 +20,9 @@
 
 **New in 1B.2:** Apply keeps the garment open for color and fabric. Editable shapes, buttons, button rows, pockets and stitching. Selection, mirror drawing and a movable symmetry line. Designs with shapes are saved as format version 3. Older designs still open.
 
-**Deployed:** build `7ee40dc5` in `/opt/fashionrise-studio-lab`. The live app, API, database and nginx config are unchanged. Roll back to Phase 1B.1 with `ln -sfn /opt/fashionrise-studio-lab/releases/9ea485aa /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with shapes and leaves them untouched.
+**Deployed:** build `57589ae5` in `/opt/fashionrise-studio-lab`. The previous preview build was `7ee40dc5`. The live app, API, database and nginx config are unchanged. Roll back to Phase 1B.1 with `ln -sfn /opt/fashionrise-studio-lab/releases/9ea485aa /opt/fashionrise-studio-lab/current && systemctl restart fashionrise-studio-lab`. That build refuses designs with shapes and leaves them untouched.
+
+**Follow-up before the phone test:** a later review found that undo could bring back a stroke drawn after a shape, and that a group, a turned shape and a button row did not always edit correctly. Those cases are fixed in `57589ae5`. Reload the preview before testing.
 
 **Result on the test machine:** the built-in device test stayed at 60 FPS, including 1,000 shapes and a 4K page with garments, fabrics and shapes. Pauses of 95 to 235 ms remain on the 4K zoom and drawing scenes. Memory on pages without garments matches Phase 1B.1 on this machine. This is not a phone result. The Samsung 4K pauses and memory figures have not been measured again.
 
