@@ -161,8 +161,9 @@ function traceBezier(ctx: CanvasRenderingContext2D, shape: ShapeRecord): void {
     const prev = i - 2
     const c1x = handles[prev + 2] ?? points[prev]!
     const c1y = handles[prev + 3] ?? points[prev + 1]!
-    const c2x = handles[i] ?? points[i]!
-    const c2y = handles[i + 1] ?? points[i + 1]!
+    // Each anchor stores in then out. The end of the segment uses the next anchor's in handle.
+    const c2x = handles[i + 2] ?? points[i]!
+    const c2y = handles[i + 3] ?? points[i + 1]!
     ctx.bezierCurveTo(c1x, c1y, c2x, c2y, points[i]!, points[i + 1]!)
   }
 }
@@ -347,6 +348,7 @@ function pointInShape(shape: ShapeRecord, x: number, y: number): boolean {
 }
 
 function nearOutline(shape: ShapeRecord, x: number, y: number, slop: number): boolean {
+  if (shape.shape === 'bezier' && shape.points.length >= 4) return nearBezier(shape, x, y, slop)
   if (shape.points.length >= 4) {
     for (let i = 2; i < shape.points.length; i += 2) {
       if (distToSegment(x, y, shape.points[i - 2]!, shape.points[i - 1]!, shape.points[i]!, shape.points[i + 1]!) <= slop) {
@@ -379,6 +381,33 @@ function pointInPoly(points: number[], x: number, y: number): boolean {
     if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1) + xi) inside = !inside
   }
   return inside
+}
+
+function nearBezier(shape: ShapeRecord, x: number, y: number, slop: number): boolean {
+  const { points, handles } = shape
+  for (let i = 2; i < points.length; i += 2) {
+    const prev = i - 2
+    const x0 = points[prev]!
+    const y0 = points[prev + 1]!
+    const x1 = handles[prev + 2] ?? x0
+    const y1 = handles[prev + 3] ?? y0
+    const x2 = handles[i + 2] ?? points[i]!
+    const y2 = handles[i + 3] ?? points[i + 1]!
+    const x3 = points[i]!
+    const y3 = points[i + 1]!
+    let lastX = x0
+    let lastY = y0
+    for (let step = 1; step <= 16; step += 1) {
+      const t = step / 16
+      const u = 1 - t
+      const px = u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3
+      const py = u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3
+      if (distToSegment(x, y, lastX, lastY, px, py) <= slop) return true
+      lastX = px
+      lastY = py
+    }
+  }
+  return false
 }
 
 function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {

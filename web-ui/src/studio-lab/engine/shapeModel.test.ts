@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ArtworkDocument } from './artworkDocument'
 import { hitShape } from './shapeDraw'
+import { readShape } from './shapeModel'
 import {
   buttonCenters,
   makeButtonRow,
@@ -154,5 +155,26 @@ describe('shapes', () => {
       },
     }
     expect(readManifest(plain).version).toBe(1)
+  })
+
+  it('keeps a shape whose tiles are outside the page', () => {
+    const page = doc()
+    const away = shapeFromDrag('rect', { x: 480, y: 40 }, { x: 520, y: 80 }, style)
+    expect(page.replaceItems(page.activeLayer.id, [away], shapeBounds(away))).toBe(true)
+    expect(page.activeLayer.items.map((item) => item.id)).toEqual([away.id])
+  })
+
+  it('hits a curve after its handle leaves the straight line', () => {
+    const curve = shapeFromDrag('bezier', { x: 40, y: 80 }, { x: 160, y: 80 }, style)
+    curve.handles[3] = 20
+    expect(shapeBounds(curve).y).toBeLessThan(40)
+    expect(hitShape(curve, 100, 57, 6)).toBe(true)
+    expect(hitShape(curve, 100, 80, 2)).toBe(false)
+  })
+
+  it('refuses a shape whose points are not pairs', () => {
+    const rect = shapeFromDrag('rect', { x: 10, y: 10 }, { x: 40, y: 40 }, style)
+    expect(readShape({ ...rect, type: 'shape', points: [1, 2, 3] })).toBeNull()
+    expect(readShape({ ...rect, type: 'shape' })?.id).toBe(rect.id)
   })
 })

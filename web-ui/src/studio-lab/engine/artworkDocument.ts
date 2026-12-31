@@ -332,8 +332,24 @@ export class ArtworkDocument {
     if (!layer || layer.locked || layer.fill || !dirty) return false
     this.sharpen(layer)
     const keys = tilesIn(this, dirty)
+    const shared = new Set(this.layers.filter((l) => l !== layer).flatMap((l) => [...l.tiles.values()]))
+    let available = Math.floor((this.layerBytes - this.layerByteSize()) / this.tiles.tileBytes)
     const fresh = runToEnd(this.tiles.rebuild(items, new Set(keys)))
-    const next: TileSnapshot = new Map(keys.map((key) => [key, fresh.get(key)]))
+    const next: TileSnapshot = new Map()
+    try {
+      for (const key of keys) {
+        const old = layer.tiles.get(key)
+        const tile = fresh.get(key)
+        if (tile && (!old || shared.has(old)) && (available -= 1) < 0) throw new Error(MEMORY_LIMIT)
+        next.set(key, tile)
+      }
+    } catch (error) {
+      for (const tile of fresh.values()) this.tiles.recycle(tile)
+      throw error
+    }
+    for (const tile of fresh.values()) {
+      if (![...next.values()].includes(tile)) this.tiles.recycle(tile)
+    }
     const kept = new Set(keep?.values() ?? [])
     const dropped = keys
       .map((key) => layer.tiles.get(key))

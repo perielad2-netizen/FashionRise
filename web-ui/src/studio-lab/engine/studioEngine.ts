@@ -520,7 +520,7 @@ export class StudioEngine {
     let change: DocumentChange = { rect: null, structural: false }
     try {
       if (this.symmetry && strokeStyle.brush !== 'eraser') {
-        change = this.commitMirroredStroke(strokeStyle, builder.samples)
+        change = this.commitMirroredStroke(strokeStyle, builder.samples, builder.marks)
       } else {
         change = this.doc.commitStroke(strokeStyle, builder.samples, builder.marks)
       }
@@ -707,7 +707,12 @@ export class StudioEngine {
   }
 
   previewItems(layerId: string, items: LayerItem[], dirty: Rect | null, keep?: Map<number, HTMLCanvasElement>): void {
-    if (!this.doc.previewItems(layerId, items, dirty, keep)) return
+    try {
+      if (!this.doc.previewItems(layerId, items, dirty, keep)) return
+    } catch (error) {
+      this.setNotice(error instanceof Error ? error.message : 'The move could not be shown.')
+      return
+    }
     this.repaintLayers()
   }
 
@@ -721,7 +726,7 @@ export class StudioEngine {
     this.publish()
   }
 
-  private commitMirroredStroke(style: StrokeStyle, samples: number[]): DocumentChange {
+  private commitMirroredStroke(style: StrokeStyle, samples: number[], marks: ArrayLike<number>): DocumentChange {
     const layer = this.doc.activeLayer
     const first = strokeRecord(style, samples)
     const second = strokeRecord(style, mirrorSamples(samples, this.symmetry!))
@@ -730,7 +735,8 @@ export class StudioEngine {
       marksBounds(second, marksForRecord(second)),
     )
     if (!this.doc.replaceItems(layer.id, [...layer.items, first, second], dirty)) {
-      return { rect: null, structural: false }
+      // Keep the stroke the finger drew if the mirrored pair cannot be saved together.
+      return this.doc.commitStroke(style, samples, marks)
     }
     return { rect: dirty, structural: false }
   }

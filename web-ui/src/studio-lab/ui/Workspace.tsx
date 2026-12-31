@@ -281,9 +281,10 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
                   className={styles.side}
                   aria-label={`Showing the ${saved.project?.side ?? 'front'}. Switch side`}
                   onClick={() =>
-                    start('Turning over', () =>
-                      session.switchSide(saved.project?.side === 'front' ? 'back' : 'front'),
-                    )
+                    start('Turning over', () => {
+                      design.cancel()
+                      return session.switchSide(saved.project?.side === 'front' ? 'back' : 'front')
+                    })
                   }
                 >
                   <FlipHorizontal2 />

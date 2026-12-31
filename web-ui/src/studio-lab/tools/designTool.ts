@@ -125,8 +125,16 @@ export class DesignTool implements FingerTool {
   }
 
   selectedShape(): ShapeRecord | null {
-    this.doc = this.engine.document
+    // Render may call this. Do not cancel a drag or notify listeners here.
+    if (this.doc !== this.engine.document) this.doc = this.engine.document
     return this.selectedShapeNow()
+  }
+
+  /** Follow the page now on screen. A side switch must not edit the hidden side. */
+  private useDoc(): void {
+    if (this.doc === this.engine.document) return
+    this.cancel()
+    this.doc = this.engine.document
   }
 
   busy(): boolean {
@@ -146,7 +154,7 @@ export class DesignTool implements FingerTool {
   }
 
   open(mode: 'shape' | 'select'): void {
-    this.doc = this.engine.document
+    this.useDoc()
     this.engine.tool = this
     this.set({ mode, pending: false })
   }
@@ -173,6 +181,7 @@ export class DesignTool implements FingerTool {
   }
 
   setDetail(patch: Partial<DesignState>): void {
+    this.useDoc()
     this.set(patch)
     const shape = this.selectedShapeNow()
     if (!shape?.detail) return
@@ -204,10 +213,19 @@ export class DesignTool implements FingerTool {
     }
     if (patch.curve !== undefined && next.detail) next.detail.curve = patch.curve
     if (patch.thread !== undefined && next.detail) next.detail.thread = patch.thread
-    this.replaceSelected(next)
+    const changed =
+      patch.button !== undefined ||
+      patch.pocket !== undefined ||
+      patch.stitch !== undefined ||
+      patch.diameter !== undefined ||
+      patch.count !== undefined ||
+      patch.curve !== undefined ||
+      patch.thread !== undefined
+    if (changed) this.replaceSelected(next)
   }
 
   setSymmetry(symmetry: DesignState['symmetry']): void {
+    this.useDoc()
     const axis =
       symmetry === 'horizontal' ? this.doc.height / 2 : symmetry === 'vertical' ? this.doc.width / 2 : this.state.axis
     this.engine.symmetry = symmetry === 'off' ? null : { axis: symmetry, at: axis }
@@ -221,7 +239,7 @@ export class DesignTool implements FingerTool {
 
   start(point: Point): boolean {
     if (this.state.mode === 'off') return false
-    this.doc = this.engine.document
+    this.useDoc()
     this.down = point
     this.last = point
     if (this.state.mode === 'select') return this.startSelect(point)
@@ -669,27 +687,27 @@ export class DesignTool implements FingerTool {
   // --- Actions ---------------------------------------------------------------
 
   duplicate(): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer) return
-    const copies: LayerItem[] = []
-    for (const item of layer.items) {
-      if (!this.state.selected.includes(item.id)) continue
-      copies.push(cloneItem(item, 16, 16))
+    this.useDoc()
+    const copies: string[] = []
+    for (const layer of this.doc.layers) {
+      const added = layer.items.filter((item) => this.state.selected.includes(item.id)).map((item) => cloneItem(item, 16, 16))
+      if (added.length === 0) continue
+      let dirty = boundsOfItems(layer.items)
+      dirty = unionRect(dirty, boundsOfItems(added))
+      if (this.engine.replaceItems(layer.id, [...layer.items, ...added], dirty)) copies.push(...added.map((item) => item.id))
     }
-    if (copies.length === 0) return
-    let dirty = boundsOfItems(layer.items)
-    dirty = unionRect(dirty, boundsOfItems(copies))
-    if (this.engine.replaceItems(layer.id, [...layer.items, ...copies], dirty)) {
-      this.set({ selected: copies.map((c) => c.id) })
-    }
+    if (copies.length > 0) this.set({ selected: copies })
   }
 
   remove(): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer) return
-    const kept = layer.items.filter((item) => !this.state.selected.includes(item.id))
-    const dirty = boundsOfItems(layer.items)
-    if (this.engine.replaceItems(layer.id, kept, dirty)) this.set({ selected: [] })
+    this.useDoc()
+    let removed = false
+    for (const layer of this.doc.layers) {
+      if (!layer.items.some((item) => this.state.selected.includes(item.id))) continue
+      const kept = layer.items.filter((item) => !this.state.selected.includes(item.id))
+      if (this.engine.replaceItems(layer.id, kept, boundsOfItems(layer.items))) removed = true
+    }
+    if (removed) this.set({ selected: [] })
   }
 
   flip(axis: 'horizontal' | 'vertical'): void {
@@ -697,22 +715,28 @@ export class DesignTool implements FingerTool {
   }
 
   mirrorCopy(): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer || this.state.symmetry === 'off') return
-    const copies = layer.items.flatMap((item) =>
-      this.state.selected.includes(item.id) && item.kind === 'shape'
-        ? [mirrorShape(item, this.state.symmetry === 'horizontal' ? 'horizontal' : 'vertical', this.state.axis)]
-        : [],
-    )
-    if (copies.length === 0) return
-    let dirty = boundsOfItems(layer.items)
-    for (const shape of copies) dirty = unionRect(dirty, shapeBounds(shape))
-    if (this.engine.replaceItems(layer.id, [...layer.items, ...copies], dirty)) this.set({ selected: copies.map((c) => c.id) })
+    this.useDoc()
+    if (this.state.symmetry === 'off') return
+    const made: string[] = []
+    for (const layer of this.doc.layers) {
+      const copies = layer.items.flatMap((item) =>
+        this.state.selected.includes(item.id) && item.kind === 'shape'
+          ? [mirrorShape(item, this.state.symmetry === 'horizontal' ? 'horizontal' : 'vertical', this.state.axis)]
+          : [],
+      )
+      if (copies.length === 0) continue
+      let dirty = boundsOfItems(layer.items)
+      for (const shape of copies) dirty = unionRect(dirty, shapeBounds(shape))
+      if (this.engine.replaceItems(layer.id, [...layer.items, ...copies], dirty)) made.push(...copies.map((c) => c.id))
+    }
+    if (made.length > 0) this.set({ selected: made })
   }
 
   group(): void {
+    this.useDoc()
+    if (this.state.selected.length < 2) return
     const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer || this.state.selected.length < 2) return
+    if (!layer || !this.state.selected.every((id) => contains(layer.items, id))) return
     const picked = layer.items.filter((item) => this.state.selected.includes(item.id))
     const rest = layer.items.filter((item) => !this.state.selected.includes(item.id))
     const group: LayerItem = { kind: 'group', id: createId('g'), items: picked, opacity: 1, blend: 'normal', clipped: false }
@@ -720,26 +744,31 @@ export class DesignTool implements FingerTool {
   }
 
   ungroup(): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer) return
-    const next: LayerItem[] = []
+    this.useDoc()
     const ids: string[] = []
-    for (const item of layer.items) {
-      if (this.state.selected.includes(item.id) && item.kind === 'group') {
-        next.push(...item.items)
-        ids.push(...item.items.map((child) => child.id))
-      } else next.push(item)
+    for (const layer of this.doc.layers) {
+      if (!layer.items.some((item) => this.state.selected.includes(item.id) && item.kind === 'group')) continue
+      const next: LayerItem[] = []
+      for (const item of layer.items) {
+        if (this.state.selected.includes(item.id) && item.kind === 'group') {
+          next.push(...item.items)
+          ids.push(...item.items.map((child) => child.id))
+        } else next.push(item)
+      }
+      this.engine.replaceItems(layer.id, next, boundsOfItems(layer.items))
     }
-    if (this.engine.replaceItems(layer.id, next, boundsOfItems(layer.items))) this.set({ selected: ids })
+    if (ids.length > 0) this.set({ selected: ids })
   }
 
   arrange(dir: 'front' | 'back'): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer) return
-    const picked = layer.items.filter((item) => this.state.selected.includes(item.id))
-    const rest = layer.items.filter((item) => !this.state.selected.includes(item.id))
-    const next = dir === 'front' ? [...rest, ...picked] : [...picked, ...rest]
-    this.engine.replaceItems(layer.id, next, boundsOfItems(layer.items))
+    this.useDoc()
+    for (const layer of this.doc.layers) {
+      if (!layer.items.some((item) => this.state.selected.includes(item.id))) continue
+      const picked = layer.items.filter((item) => this.state.selected.includes(item.id))
+      const rest = layer.items.filter((item) => !this.state.selected.includes(item.id))
+      const next = dir === 'front' ? [...rest, ...picked] : [...picked, ...rest]
+      this.engine.replaceItems(layer.id, next, boundsOfItems(layer.items))
+    }
     this.paintOverlay()
   }
 
@@ -766,14 +795,13 @@ export class DesignTool implements FingerTool {
   }
 
   distribute(): void {
+    this.useDoc()
     const shapes = this.selectedShapes().sort((a, b) => a.x - b.x)
     if (shapes.length < 3) return
     const first = shapeBounds(shapes[0]!)
     const last = shapeBounds(shapes[shapes.length - 1]!)
     const span = last.x + last.w / 2 - (first.x + first.w / 2)
     const step = span / (shapes.length - 1)
-    const layer = this.layerOf(shapes[0]!.id)
-    if (!layer) return
     const moved = new Map(
       shapes.map((shape, i) => {
         const b = shapeBounds(shape)
@@ -781,8 +809,11 @@ export class DesignTool implements FingerTool {
         return [shape.id, moveShape(shape, target - (b.x + b.w / 2), 0)] as const
       }),
     )
-    const next = layer.items.map((item) => moved.get(item.id) ?? item)
-    this.engine.replaceItems(layer.id, next, boundsOfItems([...layer.items, ...next]))
+    for (const layer of this.doc.layers) {
+      if (!layer.items.some((item) => moved.has(item.id))) continue
+      const next = layer.items.map((item) => moved.get(item.id) ?? item)
+      this.engine.replaceItems(layer.id, next, boundsOfItems([...layer.items, ...next]))
+    }
     this.paintOverlay()
   }
 
@@ -811,6 +842,7 @@ export class DesignTool implements FingerTool {
   }
 
   detachButton(): void {
+    this.useDoc()
     const shape = this.selectedShapeNow()
     if (!shape || shape.detail?.role !== 'buttonRow') return
     const layer = this.layerOf(shape.id)
@@ -860,6 +892,7 @@ export class DesignTool implements FingerTool {
   }
 
   setStitch(patch: { stitchLength?: number; spacing?: number; stitchWidth?: number; offset?: number }): void {
+    this.useDoc()
     const shape = this.selectedShapeNow()
     if (!shape?.detail || shape.detail.role !== 'stitch') return
     const next = cloneShape(shape)
@@ -876,10 +909,12 @@ export class DesignTool implements FingerTool {
   }
 
   private editSelected(change: (item: LayerItem) => LayerItem): void {
-    const layer = this.layerOf(this.state.selected[0] ?? '')
-    if (!layer) return
-    const next = layer.items.map((item) => this.editItem(item, change))
-    this.engine.replaceItems(layer.id, next, unionRect(boundsOfItems(layer.items), boundsOfItems(next)))
+    this.useDoc()
+    for (const layer of this.doc.layers) {
+      if (!layer.items.some((item) => this.state.selected.includes(item.id) || containsSelected(item, this.state.selected))) continue
+      const next = layer.items.map((item) => this.editItem(item, change))
+      this.engine.replaceItems(layer.id, next, unionRect(boundsOfItems(layer.items), boundsOfItems(next)))
+    }
     this.paintOverlay()
   }
 
@@ -1163,6 +1198,10 @@ export class DesignTool implements FingerTool {
 
 function contains(items: LayerItem[], id: string): boolean {
   return items.some((item) => item.id === id || (item.kind === 'group' && contains(item.items, id)))
+}
+
+function containsSelected(item: LayerItem, selected: string[]): boolean {
+  return item.kind === 'group' && item.items.some((child) => selected.includes(child.id) || containsSelected(child, selected))
 }
 
 function cloneItem(item: LayerItem, dx: number, dy: number): LayerItem {

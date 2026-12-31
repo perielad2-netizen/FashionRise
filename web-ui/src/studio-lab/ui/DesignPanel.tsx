@@ -84,9 +84,11 @@ export function DesignPanel(props: {
             <button type="button" onClick={() => tool.cancelPending()}>
               Cancel
             </button>
-            <button type="button" className={styles.primary} onClick={() => tool.finishPath()}>
-              Finish
-            </button>
+            {state.place === 'buttonRow' ? null : (
+              <button type="button" className={styles.primary} onClick={() => tool.finishPath()}>
+                Finish
+              </button>
+            )}
           </>
         ) : null}
         <button type="button" className={styles.primary} onClick={() => tool.close()}>
@@ -278,6 +280,9 @@ function SelectActions(props: { tool: DesignTool; state: ReturnType<DesignTool['
         </button>
         <button type="button" onClick={() => tool.align('bottom')}>
           Align bottom
+        </button>
+        <button type="button" onClick={() => tool.align('middle')}>
+          Align middle
         </button>
         <button type="button" onClick={() => tool.distribute()}>
           Space evenly

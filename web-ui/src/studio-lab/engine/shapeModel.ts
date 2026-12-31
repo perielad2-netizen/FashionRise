@@ -203,6 +203,16 @@ export function shapeBounds(shape: ShapeRecord): Rect {
     const y = Math.min(a.y, b.y)
     return { x: x - pad, y: y - pad, w: Math.abs(b.x - a.x) + pad * 2, h: Math.abs(b.y - a.y) + pad * 2 }
   }
+  if (shape.shape === 'bezier' && shape.points.length >= 2) {
+    // The curve stays inside the anchors and their handles.
+    const xs = [...shape.points.filter((_, i) => i % 2 === 0), ...shape.handles.filter((_, i) => i % 2 === 0)]
+    const ys = [...shape.points.filter((_, i) => i % 2 === 1), ...shape.handles.filter((_, i) => i % 2 === 1)]
+    const minX = Math.min(...xs)
+    const minY = Math.min(...ys)
+    const maxX = Math.max(...xs)
+    const maxY = Math.max(...ys)
+    return { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 }
+  }
   if (shape.points.length >= 2 && shape.rotation === 0 && !shape.flipX && !shape.flipY) {
     let minX = shape.points[0]!
     let minY = shape.points[1]!
@@ -747,6 +757,7 @@ export function readShape(raw: unknown): ShapeRecord | null {
   if (item.dash !== 'solid' && item.dash !== 'dashed' && item.dash !== 'dotted') return null
   const points = Array.isArray(item.points) ? item.points : []
   const handles = Array.isArray(item.handles) ? item.handles : []
+  if (points.length % 2 !== 0 || handles.length % 2 !== 0) return null
   if (!points.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
   if (!handles.every((n) => typeof n === 'number' && Number.isFinite(n))) return null
   if ((item.opacity as number) < 0 || (item.opacity as number) > 1) return null
