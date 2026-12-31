@@ -427,9 +427,10 @@ export function controlPoints(shape: ShapeRecord): { x: number; y: number; kind:
   if (shape.shape === 'bezier') {
     for (let i = 0; i < shape.points.length; i += 2) {
       points.push({ x: shape.points[i]!, y: shape.points[i + 1]!, kind: 'anchor' })
-      if (shape.handles.length >= i + 4) {
-        points.push({ x: shape.handles[i]!, y: shape.handles[i + 1]!, kind: 'handle' })
-        points.push({ x: shape.handles[i + 2]!, y: shape.handles[i + 3]!, kind: 'handle' })
+      const base = (i / 2) * 4
+      if (shape.handles.length >= base + 4) {
+        points.push({ x: shape.handles[base]!, y: shape.handles[base + 1]!, kind: 'handle' })
+        points.push({ x: shape.handles[base + 2]!, y: shape.handles[base + 3]!, kind: 'handle' })
       }
     }
     return points

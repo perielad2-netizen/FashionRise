@@ -734,11 +734,15 @@ export class StudioEngine {
       marksBounds(first, marksForRecord(first)),
       marksBounds(second, marksForRecord(second)),
     )
-    if (!this.doc.replaceItems(layer.id, [...layer.items, first, second], dirty)) {
-      // Keep the stroke the finger drew if the mirrored pair cannot be saved together.
-      return this.doc.commitStroke(style, samples, marks)
+    try {
+      if (this.doc.replaceItems(layer.id, [...layer.items, first, second], dirty)) {
+        return { rect: dirty, structural: false }
+      }
+    } catch {
+      // The pair can need more tiles than the stroke the finger drew.
     }
-    return { rect: dirty, structural: false }
+    // Keep the stroke the finger drew if the mirrored pair cannot be saved together.
+    return this.doc.commitStroke(style, samples, marks)
   }
 
   /** Change a colour or fabric. Only the garment itself is repainted, so this can follow a finger. */

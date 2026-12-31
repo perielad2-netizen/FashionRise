@@ -283,6 +283,7 @@ export function Workspace({ engine, input, session, garments, design }: Studio) 
                   onClick={() =>
                     start('Turning over', () => {
                       design.cancel()
+                      design.cancelPending()
                       return session.switchSide(saved.project?.side === 'front' ? 'back' : 'front')
                     })
                   }

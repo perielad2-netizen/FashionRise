@@ -424,6 +424,29 @@ export function rotateAround(shape: ShapeRecord, delta: number, cx: number, cy: 
 export function scaleShape(shape: ShapeRecord, from: Rect, to: Rect): ShapeRecord {
   const sx = from.w === 0 ? 1 : to.w / from.w
   const sy = from.h === 0 ? 1 : to.h / from.h
+  if (isBoxed(shape) && (shape.rotation !== 0 || shape.flipX || shape.flipY)) {
+    // Stretch the turned box in page space, so a sideways rectangle grows sideways.
+    const cx = shape.x + shape.w / 2
+    const cy = shape.y + shape.h / 2
+    const corners = [
+      [shape.x, shape.y],
+      [shape.x + shape.w, shape.y],
+      [shape.x + shape.w, shape.y + shape.h],
+      [shape.x, shape.y + shape.h],
+    ].map(([x, y]) => {
+      const p = mapPoint(shape, x!, y!, cx, cy)
+      return { x: to.x + (p.x - from.x) * sx, y: to.y + (p.y - from.y) * sy }
+    })
+    const w = Math.max(4, Math.hypot(corners[1]!.x - corners[0]!.x, corners[1]!.y - corners[0]!.y))
+    const h = Math.max(4, Math.hypot(corners[3]!.x - corners[0]!.x, corners[3]!.y - corners[0]!.y))
+    const rotation = Math.atan2(corners[1]!.y - corners[0]!.y, corners[1]!.x - corners[0]!.x)
+    const nx = (corners[0]!.x + corners[2]!.x) / 2
+    const ny = (corners[0]!.y + corners[2]!.y) / 2
+    const next = transformShape(shape, { x: nx - w / 2, y: ny - h / 2, w, h, rotation })
+    next.flipX = false
+    next.flipY = false
+    return next
+  }
   const cx = shape.x + shape.w / 2
   const cy = shape.y + shape.h / 2
   const nx = to.x + (cx - from.x) * sx

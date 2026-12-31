@@ -134,7 +134,10 @@ export class DesignTool implements FingerTool {
   private useDoc(): void {
     if (this.doc === this.engine.document) return
     this.cancel()
+    this.path = []
+    this.rowStart = null
     this.doc = this.engine.document
+    if (this.state.pending) this.set({ pending: false })
   }
 
   busy(): boolean {
@@ -345,6 +348,7 @@ export class DesignTool implements FingerTool {
 
   /** Close a polygon, path or stitch that was tapped point by point. */
   finishPath(): void {
+    this.useDoc()
     if (this.state.place === 'buttonRow') return
     if (this.path.length < 4) {
       this.path = []
@@ -402,6 +406,7 @@ export class DesignTool implements FingerTool {
   }
 
   private addShapes(shapes: ShapeRecord[]): void {
+    this.useDoc()
     const layer = this.drawLayer()
     if (!layer) return
     const placed = shapes.map((shape) => this.withGarment(shape))
@@ -869,23 +874,10 @@ export class DesignTool implements FingerTool {
       dash: shape.dash,
     }
     const detached = makeButton(centers[nearest]!.x, centers[nearest]!.y, diameter, style, look, thread, garmentId)
-    const kept = centers.filter((_, i) => i !== nearest)
-    const rest =
-      kept.length >= 2
-        ? [
-            makeButtonRow(
-              kept[0]!,
-              kept[kept.length - 1]!,
-              kept.length,
-              diameter,
-              style,
-              look,
-              shape.detail.curve ?? 0,
-              thread,
-              garmentId,
-            ),
-          ]
-        : kept.map((center) => makeButton(center.x, center.y, diameter, style, look, thread, garmentId))
+    // Keep every other button where it was. Respacing the row would move the seam.
+    const rest = centers
+      .filter((_, i) => i !== nearest)
+      .map((center) => makeButton(center.x, center.y, diameter, style, look, thread, garmentId))
     const replacement = [...rest, detached]
     const items = layer.items.flatMap((item) => (item.id === shape.id ? replacement : [item]))
     if (this.engine.replaceItems(layer.id, items, boundsOfItems(items))) this.set({ selected: [detached.id] })
@@ -1141,7 +1133,7 @@ export class DesignTool implements FingerTool {
   private handleSpots(): { x: number; y: number }[] {
     const box = this.originBox ?? this.selectionBox()
     if (!box) return []
-    const shape = this.state.selected.length === 1 ? this.selectedShapeNow() : null
+    const shape = this.editingOne()
     if (shape && isBoxed(shape) && (shape.rotation !== 0 || shape.flipX || shape.flipY)) {
       const cx = shape.x + shape.w / 2
       const cy = shape.y + shape.h / 2

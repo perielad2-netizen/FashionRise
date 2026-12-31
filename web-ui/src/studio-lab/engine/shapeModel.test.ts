@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ArtworkDocument } from './artworkDocument'
-import { hitShape } from './shapeDraw'
+import { controlPoints, hitShape } from './shapeDraw'
 import { readShape } from './shapeModel'
 import {
   buttonCenters,
@@ -12,6 +12,7 @@ import {
   mapPoint,
   resizeBoxed,
   rotateShape,
+  scaleShape,
   shapeBounds,
   shapeFromDrag,
   DEFAULT_SHAPE_STYLE,
@@ -100,6 +101,15 @@ describe('shapes', () => {
     expect(hitShape(again[0] as typeof pocket, 70, 90, 2)).toBe(true)
   })
 
+  it('stretches a turned rectangle along the page, not along its own width', () => {
+    const rect = rotateShape(shapeFromDrag('rect', { x: 40, y: 40 }, { x: 80, y: 120 }, style), Math.PI / 2)
+    const from = shapeBounds(rect)
+    const stretched = scaleShape(rect, from, { ...from, w: from.w * 2 })
+    const after = shapeBounds(stretched)
+    expect(after.w).toBeGreaterThan(from.w * 1.8)
+    expect(after.h).toBeLessThan(from.h * 1.2)
+  })
+
   it('resizes a turned rectangle from its own corner', () => {
     const rect = shapeFromDrag('rect', { x: 40, y: 40 }, { x: 120, y: 80 }, style)
     const turned = rotateShape(rect, Math.PI / 2)
@@ -170,6 +180,8 @@ describe('shapes', () => {
     expect(shapeBounds(curve).y).toBeLessThan(40)
     expect(hitShape(curve, 100, 57, 6)).toBe(true)
     expect(hitShape(curve, 100, 80, 2)).toBe(false)
+    const handles = controlPoints(curve).filter((point) => point.kind === 'handle')
+    expect(handles[2]).toMatchObject({ x: curve.handles[4], y: curve.handles[5] })
   })
 
   it('refuses a shape whose points are not pairs', () => {

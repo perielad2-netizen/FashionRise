@@ -52,11 +52,31 @@ describe('design tool', () => {
     drag(tool, { x: 40, y: 80 }, { x: 40, y: 80 })
     tool.detachButton()
     const items = doc.activeLayer.items
-    expect(items).toHaveLength(2)
-    const kept = items.find((item) => item.kind === 'shape' && item.detail?.role === 'buttonRow')
-    const loose = items.find((item) => item.kind === 'shape' && item.detail?.role === 'button')
-    expect(kept?.kind === 'shape' ? buttonCenters(kept) : []).toHaveLength(3)
-    expect(loose?.kind).toBe('shape')
+    expect(items).toHaveLength(4)
+    expect(items.every((item) => item.kind === 'shape' && item.detail?.role === 'button')).toBe(true)
+    const centers = buttonCenters(row)
+    for (const center of centers) {
+      expect(
+        items.some(
+          (item) => item.kind === 'shape' && Math.hypot(item.x + item.w / 2 - center.x, item.y + item.h / 2 - center.y) < 0.01,
+        ),
+      ).toBe(true)
+    }
+  })
+
+  it('leaves the other buttons in place when a middle button is detached', () => {
+    const { doc, tool } = setup()
+    const row = makeButtonRow({ x: 40, y: 80 }, { x: 160, y: 80 }, 4, 16, 'round', DEFAULT_SHAPE_STYLE, 0, false, null)
+    const before = buttonCenters(row)
+    doc.replaceItems(doc.activeLayer.id, [row], { x: 0, y: 0, w: 300, h: 400 })
+    tool.open('select')
+    drag(tool, { x: before[2]!.x, y: before[2]!.y }, { x: before[2]!.x, y: before[2]!.y })
+    tool.detachButton()
+    const centers = doc.activeLayer.items.flatMap((item) => (item.kind === 'shape' ? [{ x: item.x + item.w / 2, y: item.y + item.h / 2 }] : []))
+    expect(centers).toHaveLength(4)
+    for (const center of before) {
+      expect(centers.some((item) => Math.hypot(item.x - center.x, item.y - center.y) < 0.01)).toBe(true)
+    }
   })
 
   it('drops an unfinished move when undo is pressed', () => {
@@ -133,5 +153,24 @@ describe('design tool', () => {
     const shapes = doc.activeLayer.items.filter((item) => item.kind === 'shape')
     const centers = shapes.map((item) => (item.kind === 'shape' ? item.y + item.h / 2 : 0))
     expect(centers[0]).toBeCloseTo(centers[1]!, 5)
+  })
+
+  it('does not finish a stitch on the other side after the page is turned', () => {
+    const { doc, engine, tool } = setup()
+    tool.open('shape')
+    tool.setPlace('stitch')
+    for (const point of [
+      { x: 40, y: 40 },
+      { x: 80, y: 40 },
+      { x: 80, y: 90 },
+    ]) {
+      tool.start(point)
+      tool.end()
+    }
+    const back = new ArtworkDocument({ width: 300, height: 400, tileSize: 64, createCanvas: createTestCanvas })
+    engine.openDocument(back)
+    tool.finishPath()
+    expect(doc.activeLayer.items).toHaveLength(0)
+    expect(back.activeLayer.items).toHaveLength(0)
   })
 })
