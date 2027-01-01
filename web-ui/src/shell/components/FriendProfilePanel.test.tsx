@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { __followStatusCacheTestUtils } from '@/lib/followStatusStore'
 import { FriendProfilePanel } from './FriendProfilePanel'
+import { getGalleryItem, likeGalleryItem, rateGalleryItem } from '@/services/galleryApi'
 
 const getPublicProfile = vi.fn()
 const getFollowStatus = vi.fn()
@@ -27,7 +28,14 @@ vi.mock('@/services/profilesApi', () => ({
 vi.mock('@/services/galleryApi', () => ({
   listUserGallery: (...args: unknown[]) => listUserGallery(...args),
   fetchGalleryImageBlob: vi.fn(async () => new Blob()),
-  getGalleryItem: vi.fn(async (id: string) => ({ id, likes_count: 0, liked_by_me: false })),
+  getGalleryItem: vi.fn(async (id: string) => ({
+    id,
+    likes_count: 2,
+    liked_by_me: false,
+    rating_average: 8,
+    rating_count: 1,
+    my_score: null,
+  })),
   likeGalleryItem: vi.fn(async () => undefined),
   unlikeGalleryItem: vi.fn(async () => undefined),
   rateGalleryItem: vi.fn(async () => ({ score: 8 })),
@@ -314,6 +322,93 @@ describe('FriendProfilePanel (premium designer card)', () => {
     expect(within(preview).getByRole('heading', { name: 'Public look' })).toBeInTheDocument()
     fireEvent.click(within(preview).getByRole('button', { name: 'Close look' }))
     expect(screen.queryByTestId('designer-look-preview')).not.toBeInTheDocument()
+  })
+
+  it('keeps the community average on a designer look after rating', async () => {
+    vi.mocked(rateGalleryItem).mockResolvedValue({
+      id: 'rating-profile',
+      gallery_item_id: 'g1',
+      user_id: 'viewer-1',
+      score: 9,
+      created_at: '2026-11-17T00:00:00Z',
+      updated_at: '2026-11-17T00:00:00Z',
+    } as never)
+    vi.mocked(getGalleryItem).mockResolvedValue({
+      id: 'g1',
+      likes_count: 2,
+      liked_by_me: false,
+      rating_average: 8.5,
+      rating_count: 2,
+      my_score: 9,
+    } as never)
+
+    render(<FriendProfilePanel friend={friend} />)
+    fireEvent.click(await screen.findByTestId('friend-look-g1'))
+    const preview = await screen.findByTestId('designer-look-preview')
+    expect(within(preview).getByRole('button', { name: 'Rate look from 1 to 10' })).toHaveTextContent(
+      '8.0',
+    )
+    fireEvent.click(within(preview).getByRole('button', { name: 'Rate look from 1 to 10' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 9' }))
+    expect(await screen.findByText('Rated 9/10 ⭐')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(preview).getByRole('button', { name: 'Rate look from 1 to 10' })).toHaveTextContent(
+        '8.5',
+      ),
+    )
+  })
+
+  it('ignores a refresh that started during a pending like after the like completes', async () => {
+    let resolveLike: ((value?: unknown) => void) | undefined
+    const refreshResolvers: Array<(value: unknown) => void> = []
+    vi.mocked(likeGalleryItem).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLike = resolve
+        }),
+    )
+    vi.mocked(rateGalleryItem).mockResolvedValue({
+      id: 'rating-profile-stale',
+      gallery_item_id: 'g1',
+      user_id: 'viewer-1',
+      score: 8,
+      created_at: '2026-11-17T00:00:00Z',
+      updated_at: '2026-11-17T00:00:00Z',
+    } as never)
+    vi.mocked(getGalleryItem).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          refreshResolvers.push(resolve)
+        }) as never,
+    )
+
+    render(<FriendProfilePanel friend={friend} />)
+    fireEvent.click(await screen.findByTestId('friend-look-g1'))
+    const preview = await screen.findByTestId('designer-look-preview')
+    const likeButton = within(preview)
+      .getAllByRole('button')
+      .find((button) => button.getAttribute('aria-pressed') === 'false')
+    expect(likeButton).toBeTruthy()
+    fireEvent.click(likeButton!)
+    await waitFor(() => expect(likeButton).toHaveAttribute('aria-pressed', 'true'))
+    fireEvent.click(within(preview).getByRole('button', { name: 'Rate look from 1 to 10' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 8' }))
+    expect(await screen.findByText('Rated 8/10 ⭐')).toBeInTheDocument()
+    await waitFor(() => expect(refreshResolvers).toHaveLength(1))
+
+    resolveLike?.()
+    await waitFor(() => expect(refreshResolvers).toHaveLength(2))
+    expect(likeButton).toHaveAttribute('aria-pressed', 'true')
+    refreshResolvers[0]?.({
+      id: 'g1',
+      likes_count: 2,
+      liked_by_me: false,
+      rating_average: 8,
+      rating_count: 1,
+      my_score: 8,
+    })
+    await waitFor(() => expect(likeButton).toHaveAttribute('aria-pressed', 'true'))
+    expect(likeButton).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('opens the profile photo lightbox when the avatar is clicked', async () => {

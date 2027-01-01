@@ -32,6 +32,9 @@ import {
   type PublicProfile,
 } from '@/services/profilesApi'
 import { AvatarCropDialog } from './AvatarCropDialog'
+import { RateLookSheet } from './RateLookSheet'
+import { communityRatingText, mergePendingEngagement, staleRefreshSince } from '@/shell/engagementState'
+import { insertQuickComment, QUICK_COMMENTS } from '@/shell/quickComments'
 import styles from './FriendProfilePanel.module.css'
 
 /** Minimal designer identity — friends circle or gallery creator. */
@@ -917,10 +920,36 @@ function PublishedLookLightbox({
     Boolean(item.look_id) && !authImg.loading && !src && Boolean(authImg.error)
   const isOwn = Boolean(viewerId && item.user_id === viewerId)
   const canReact = Boolean(viewerId) && !isOwn
-  const [busy, setBusy] = useState<'like' | 'score' | 'comment' | null>(null)
+  const [likePending, setLikePending] = useState(false)
+  const [scorePending, setScorePending] = useState(false)
+  const [commentPending, setCommentPending] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [comments, setComments] = useState<GalleryComment[] | null>(null)
   const [draft, setDraft] = useState('')
+  const [rateOpen, setRateOpen] = useState(false)
+  const [rateNotice, setRateNotice] = useState<string | null>(null)
+  const [heartPulse, setHeartPulse] = useState(false)
+  const likeLockRef = useRef(false)
+  const scoreLockRef = useRef(false)
+  const commentLockRef = useRef(false)
+  const likeSeqRef = useRef(0)
+  const scoreSeqRef = useRef(0)
+  const pendingLikeRef = useRef<{ liked: boolean; count: number } | null>(null)
+  const pendingScoreRef = useRef<{ score: number | null } | null>(null)
+  const itemRef = useRef(item)
+  itemRef.current = item
+
+  useEffect(() => {
+    if (!rateNotice) return
+    const timer = window.setTimeout(() => setRateNotice(null), 1600)
+    return () => window.clearTimeout(timer)
+  }, [rateNotice])
+
+  useEffect(() => {
+    if (!heartPulse) return
+    const timer = window.setTimeout(() => setHeartPulse(false), 280)
+    return () => window.clearTimeout(timer)
+  }, [heartPulse])
 
   useEffect(() => {
     if (mediaGone) onUnavailable()
@@ -940,62 +969,138 @@ function PublishedLookLightbox({
     }
   }, [item.id])
 
+  const commentSeqRef = useRef(0)
   const refresh = useCallback(async () => {
-    const fresh = await getGalleryItem(item.id)
-    onItemChange(fresh)
-    return fresh
-  }, [item.id, onItemChange])
+    const id = itemRef.current.id
+    const started = {
+      likePending: likeLockRef.current,
+      scorePending: scoreLockRef.current,
+      commentPending: commentLockRef.current,
+      likeSeq: likeSeqRef.current,
+      scoreSeq: scoreSeqRef.current,
+      commentSeq: commentSeqRef.current,
+    }
+    const fresh = await getGalleryItem(id)
+    if (itemRef.current.id !== id) return fresh
+    const merged = mergePendingEngagement(
+      fresh,
+      pendingLikeRef.current,
+      pendingScoreRef.current,
+      itemRef.current,
+      staleRefreshSince(started, {
+        likeSeq: likeSeqRef.current,
+        scoreSeq: scoreSeqRef.current,
+        commentSeq: commentSeqRef.current,
+      }),
+    )
+    onItemChange(merged)
+    return merged
+  }, [onItemChange])
 
   const onToggleLike = useCallback(async () => {
-    if (!canReact || busy) return
-    setBusy('like')
+    if (!canReact || likeLockRef.current) return
+    likeLockRef.current = true
+    const seq = ++likeSeqRef.current
+    setLikePending(true)
     setActionError(null)
+    setHeartPulse(true)
+    const current = itemRef.current
+    const prevLiked = Boolean(current.liked_by_me)
+    const prevCount = current.likes_count ?? 0
+    const nextLiked = !prevLiked
+    const nextCount = Math.max(0, prevCount + (prevLiked ? -1 : 1))
+    pendingLikeRef.current = { liked: nextLiked, count: nextCount }
+    onItemChange({
+      ...current,
+      liked_by_me: nextLiked,
+      likes_count: nextCount,
+    })
     try {
-      if (item.liked_by_me) await unlikeGalleryItem(item.id)
-      else await likeGalleryItem(item.id)
-      await refresh()
+      if (prevLiked) await unlikeGalleryItem(current.id)
+      else await likeGalleryItem(current.id)
     } catch (err) {
+      if (seq !== likeSeqRef.current) return
+      pendingLikeRef.current = null
+      const latest = itemRef.current
+      if (latest.id === current.id) {
+        onItemChange({ ...latest, liked_by_me: prevLiked, likes_count: prevCount })
+      }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like')
-    } finally {
-      setBusy(null)
+      likeLockRef.current = false
+      setLikePending(false)
+      return
     }
-  }, [busy, canReact, item.id, item.liked_by_me, refresh])
+    if (seq !== likeSeqRef.current) return
+    pendingLikeRef.current = null
+    likeLockRef.current = false
+    setLikePending(false)
+    try {
+      await refresh()
+    } catch {
+      // Like already saved.
+    }
+  }, [canReact, onItemChange, refresh])
 
   const onScore = useCallback(
-    async (value: string) => {
-      if (!canReact || busy) return
-      const score = Number(value)
-      if (!Number.isFinite(score) || score < 1 || score > 10) return
-      setBusy('score')
+    async (score: number) => {
+      if (!canReact || scoreLockRef.current) return
+      if (!Number.isInteger(score) || score < 1 || score > 10) return
+      scoreLockRef.current = true
+      const seq = ++scoreSeqRef.current
+      setScorePending(true)
       setActionError(null)
+      const current = itemRef.current
+      const prevScore = current.my_score ?? null
+      pendingScoreRef.current = { score }
+      onItemChange({ ...current, my_score: score })
+      setRateOpen(false)
+      setRateNotice(null)
       try {
-        await rateGalleryItem(item.id, score)
-        await refresh()
+        await rateGalleryItem(current.id, score)
       } catch (err) {
+        if (seq !== scoreSeqRef.current) return
+        pendingScoreRef.current = null
+        const latest = itemRef.current
+        if (latest.id === current.id) onItemChange({ ...latest, my_score: prevScore })
+        setRateNotice(null)
         setActionError(err instanceof ApiError ? err.message : 'Could not save score')
-      } finally {
-        setBusy(null)
+        scoreLockRef.current = false
+        setScorePending(false)
+        return
+      }
+      if (seq !== scoreSeqRef.current) return
+      pendingScoreRef.current = null
+      scoreLockRef.current = false
+      setScorePending(false)
+      setRateNotice(`Rated ${score}/10 ⭐`)
+      try {
+        await refresh()
+      } catch {
+        // Rating already saved.
       }
     },
-    [busy, canReact, item.id, refresh],
+    [canReact, onItemChange, refresh],
   )
 
   const onSendComment = useCallback(async () => {
     const body = draft.trim()
-    if (!viewerId || !body || busy) return
-    setBusy('comment')
+    if (!viewerId || !body || commentLockRef.current) return
+    commentLockRef.current = true
+    setCommentPending(true)
     setActionError(null)
     try {
       const row = await postGalleryComment(item.id, body)
+      commentSeqRef.current += 1
       setComments((prev) => [...(prev ?? []), row])
-      setDraft('')
+      setDraft((current) => (current.trim() === body ? '' : current))
       await refresh()
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not post comment')
     } finally {
-      setBusy(null)
+      commentLockRef.current = false
+      setCommentPending(false)
     }
-  }, [busy, draft, item.id, refresh, viewerId])
+  }, [draft, item.id, refresh, viewerId])
 
   if (mediaGone) return null
 
@@ -1037,9 +1142,11 @@ function PublishedLookLightbox({
           {canReact ? (
             <button
               type="button"
-              className={item.liked_by_me ? styles.lookSocialOn : styles.lookSocialBtn}
+              className={`${item.liked_by_me ? styles.lookSocialOn : styles.lookSocialBtn}${
+                heartPulse ? ` ${styles.lookSocialPulse}` : ''
+              }`}
               aria-pressed={Boolean(item.liked_by_me)}
-              disabled={busy === 'like'}
+              aria-busy={likePending}
               onClick={() => void onToggleLike()}
             >
               <Heart size={16} aria-hidden fill={item.liked_by_me ? 'currentColor' : 'none'} />
@@ -1052,25 +1159,20 @@ function PublishedLookLightbox({
             </span>
           )}
           {canReact ? (
-            <label className={styles.lookScoreLabel}>
+            <button
+              type="button"
+              className={styles.lookScoreLabel}
+              aria-label="Rate look from 1 to 10"
+              aria-haspopup="dialog"
+              aria-expanded={rateOpen}
+              onClick={() => {
+                setActionError(null)
+                setRateOpen(true)
+              }}
+            >
               <Star size={16} aria-hidden />
-              <select
-                className={styles.lookScoreSelect}
-                aria-label="Rate look from 1 to 10"
-                value={item.my_score ?? ''}
-                disabled={busy === 'score'}
-                onChange={(e) => void onScore(e.target.value)}
-              >
-                <option value="" disabled>
-                  {item.my_score ? `Yours ${item.my_score}` : 'Rate'}
-                </option>
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {communityRatingText(item.rating_average, 'Rate')}
+            </button>
           ) : (
             <span className={styles.lookSocialChip}>
               <Star size={16} aria-hidden />
@@ -1082,17 +1184,29 @@ function PublishedLookLightbox({
             {comments?.length ?? item.comments_count ?? 0}
           </span>
         </div>
+        {rateNotice ? (
+          <p className={styles.status} role="status">
+            {rateNotice}
+          </p>
+        ) : null}
         {actionError ? (
           <p className={styles.status} role="alert">
             {actionError}
           </p>
         ) : null}
+        <RateLookSheet
+          open={rateOpen}
+          currentScore={item.my_score ?? null}
+          busy={scorePending}
+          onClose={() => setRateOpen(false)}
+          onPick={(score) => void onScore(score)}
+        />
         <div className={styles.lookComments}>
           <p className={styles.lookCommentsTitle}>Comments</p>
           {comments == null ? (
             <p className={styles.lookDialogMeta}>Loading…</p>
           ) : comments.length === 0 ? (
-            <p className={styles.lookDialogMeta}>Be the first to comment.</p>
+            <p className={styles.lookDialogMeta}>Be the first 💬</p>
           ) : (
             <ul className={styles.lookCommentList}>
               {comments.map((row) => (
@@ -1104,6 +1218,19 @@ function PublishedLookLightbox({
             </ul>
           )}
           {viewerId ? (
+            <>
+            <div className={styles.quickRow} data-testid="profile-quick-comments">
+              {QUICK_COMMENTS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  className={styles.quickChip}
+                  onClick={() => setDraft((current) => insertQuickComment(current, suggestion))}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
             <div className={styles.lookCommentCompose}>
               <input
                 className={styles.lookCommentInput}
@@ -1122,13 +1249,14 @@ function PublishedLookLightbox({
               <button
                 type="button"
                 className={styles.primaryBtn}
-                disabled={busy === 'comment' || !draft.trim()}
+                disabled={commentPending || !draft.trim()}
                 data-fr-kbd-safe="1"
                 onClick={() => void onSendComment()}
               >
-                {busy === 'comment' ? 'Sending…' : 'Send'}
+                {commentPending ? 'Sending…' : 'Send'}
               </button>
             </div>
+            </>
           ) : null}
         </div>
       </div>
