@@ -285,15 +285,27 @@ def pick_look_image_job_for_owner(db: Session, user: User, look_id: uuid.UUID) -
 def _attach_runway_ids(db: Session, looks: list[LookRead]) -> list[LookRead]:
     from app.services import gallery_service
 
-    mapping = gallery_service.map_runway_ids(db, [look.id for look in looks])
-    if not mapping:
+    engagement = gallery_service.map_look_engagement(db, [look.id for look in looks])
+    if not engagement:
         return looks
-    return [
-        look.model_copy(update={"runway_item_id": mapping.get(look.id)})
-        if look.id in mapping
-        else look
-        for look in looks
-    ]
+    attached: list[LookRead] = []
+    for look in looks:
+        stats = engagement.get(look.id)
+        if stats is None:
+            attached.append(look)
+            continue
+        attached.append(
+            look.model_copy(
+                update={
+                    "runway_item_id": stats["runway_item_id"],
+                    "likes_count": stats["likes_count"],
+                    "rating_average": stats["rating_average"],
+                    "rating_count": stats["rating_count"],
+                    "comments_count": stats["comments_count"],
+                }
+            )
+        )
+    return attached
 
 
 def _record_runway_share_consent(

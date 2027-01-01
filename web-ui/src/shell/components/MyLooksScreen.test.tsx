@@ -344,4 +344,42 @@ describe('MyLooksScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(unpublishLookFromRunway).toHaveBeenCalledWith('look-a'))
   })
+
+  it('shows real published look stats and opens the public look', async () => {
+    const published = {
+      ...LOOK_A,
+      runway_item_id: 'item-77',
+      likes_count: 6,
+      rating_average: 8.4,
+      rating_count: 3,
+      comments_count: 2,
+    }
+    listLooks.mockResolvedValue({ items: [published, LOOK_DUAL], total: 2, limit: 24, offset: 0 })
+    const onOpenFashionRise = vi.fn()
+    render(<MyLooksScreen onBackToStudio={() => undefined} onOpenFashionRise={onOpenFashionRise} />)
+    const stats = await screen.findByTestId('look-stats-look-a')
+    expect(stats).toHaveTextContent('6')
+    expect(stats).toHaveTextContent('8.4')
+    expect(stats).toHaveTextContent('2')
+    expect(screen.queryByTestId('look-stats-op-dual')).toBeNull()
+    fireEvent.click(stats)
+    expect(onOpenFashionRise).toHaveBeenCalledWith('item-77')
+  })
+
+  it('keeps a new published look positive with honest zeros', async () => {
+    const published = {
+      ...LOOK_A,
+      runway_item_id: 'item-new',
+      likes_count: 0,
+      rating_average: null,
+      rating_count: 0,
+      comments_count: 0,
+    }
+    listLooks.mockResolvedValue({ items: [published], total: 1, limit: 24, offset: 0 })
+    render(<MyLooksScreen onBackToStudio={() => undefined} />)
+    const stats = await screen.findByTestId('look-stats-look-a')
+    expect(stats).toHaveTextContent('0')
+    expect(stats).toHaveTextContent('—')
+    expect(stats).toHaveTextContent('✨ Just published')
+  })
 })

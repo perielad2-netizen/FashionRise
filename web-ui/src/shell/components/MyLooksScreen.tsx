@@ -10,6 +10,7 @@ import {
   Share2,
   Star,
   Trash2,
+  MessageCircle,
   X,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/studio/ConfirmDialog'
@@ -62,6 +63,61 @@ type DeleteDialog =
   | { phase: 'confirm'; look: LookRecord }
   | { phase: 'deleting'; look: LookRecord }
   | { phase: 'error'; look: LookRecord; message: string; canRetry: boolean }
+
+function lookHasEngagement(look: LookRecord): boolean {
+  return Boolean(look.runway_item_id) && typeof look.likes_count === 'number'
+}
+
+function lookRatingText(look: LookRecord): string {
+  if ((look.rating_count ?? 0) <= 0 || look.rating_average == null) return '—'
+  return look.rating_average.toFixed(1)
+}
+
+function lookIsNew(look: LookRecord): boolean {
+  return (
+    (look.likes_count ?? 0) + (look.rating_count ?? 0) + (look.comments_count ?? 0) === 0
+  )
+}
+
+function LookEngagementStats({
+  look,
+  onOpen,
+}: {
+  look: LookRecord
+  onOpen?: (itemId: string) => void
+}) {
+  if (!lookHasEngagement(look) || !look.runway_item_id) return null
+  const likes = look.likes_count ?? 0
+  const comments = look.comments_count ?? 0
+  const rating = lookRatingText(look)
+  const label = `Open public look, ${likes} likes, ${rating === '—' ? 'no rating yet' : `${rating} average`}, ${comments} comments`
+  return (
+    <button
+      type="button"
+      className={styles.lookStats}
+      data-testid={`look-stats-${look.id}`}
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation()
+        onOpen?.(look.runway_item_id as string)
+      }}
+    >
+      <span>
+        <Heart size={12} aria-hidden />
+        {likes}
+      </span>
+      <span>
+        <Star size={12} aria-hidden />
+        {rating}
+      </span>
+      <span>
+        <MessageCircle size={12} aria-hidden />
+        {comments}
+      </span>
+      {lookIsNew(look) ? <span className={styles.lookStatsNew}>✨ Just published</span> : null}
+    </button>
+  )
+}
 
 function formatDate(iso: string): string {
   const t = Date.parse(iso)
@@ -333,6 +389,7 @@ function LookDetailDialog({
               {look.title}
             </h2>
             <p className={styles.dialogMeta}>{formatDate(look.created_at)}</p>
+            <LookEngagementStats look={look} onOpen={onOpenFashionRise} />
           </div>
           <button type="button" className={styles.iconBtn} aria-label="Close look details" onClick={onClose}>
             <X size={16} />
@@ -1061,6 +1118,10 @@ export function MyLooksScreen({
                           {look.title}
                         </h3>
                         <p className={styles.cardMeta}>{formatDate(look.created_at)}</p>
+                        <LookEngagementStats
+                          look={look}
+                          onOpen={onOpenFashionRise}
+                        />
                       </div>
                       <button
                         type="button"

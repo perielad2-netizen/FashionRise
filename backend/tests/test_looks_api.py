@@ -7,6 +7,8 @@ import io
 import uuid
 
 from app.models.ai_job import AIJob
+from app.models.gallery_comment import GalleryComment
+from app.models.gallery_item import GalleryItem
 from app.models.magic_look_meta import MagicLookMeta
 from app.storage.local import LocalStorageBackend
 from tests.auth_test_helpers import register_with_invite
@@ -435,3 +437,58 @@ def test_gallery_response_omits_sketch_payloads(client, db_session):
     assert "image_base64" not in raw
     assert "AAAA" not in raw
     assert "secret sketch" not in raw
+
+
+def test_published_look_returns_real_engagement_counts(client, db_session):
+    tokens = register_with_invite(client, db_session, "looks_eng@example.com", "looks_eng")
+    me = client.get("/api/v1/auth/me", headers=_auth(tokens)).json()
+    uid = uuid.UUID(me["id"])
+    published = _add_job(db_session, user_id=uid, image_url=_store_image(), summary="live look")
+    private = _add_job(db_session, user_id=uid, image_url=_store_image(), summary="private look")
+    item = GalleryItem(
+        look_id=published.id,
+        user_id=uid,
+        title="live look",
+        visibility="public",
+        moderation_status="ok",
+        likes_count=6,
+        rating_average=8.4,
+        rating_count=3,
+    )
+    db_session.add(item)
+    db_session.commit()
+    db_session.refresh(item)
+    db_session.add(
+        GalleryComment(
+            gallery_item_id=item.id,
+            user_id=uid,
+            body="Love the drape",
+            moderation_status="ok",
+        )
+    )
+    db_session.add(
+        GalleryComment(
+            gallery_item_id=item.id,
+            user_id=uid,
+            body="hidden",
+            moderation_status="rejected",
+        )
+    )
+    db_session.commit()
+
+    body = client.get("/api/v1/looks", headers=_auth(tokens)).json()
+    by_id = {row["id"]: row for row in body["items"]}
+    live = by_id[str(published.id)]
+    assert live["runway_item_id"] == str(item.id)
+    assert live["likes_count"] == 6
+    assert live["rating_average"] == 8.4
+    assert live["rating_count"] == 3
+    assert live["comments_count"] == 1
+    hidden = by_id[str(private.id)]
+    assert hidden.get("runway_item_id") in (None, "")
+    assert hidden.get("likes_count") is None
+    assert hidden.get("comments_count") is None
+
+    detail = client.get(f"/api/v1/looks/{published.id}", headers=_auth(tokens)).json()
+    assert detail["likes_count"] == 6
+    assert detail["comments_count"] == 1

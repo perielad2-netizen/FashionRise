@@ -32,6 +32,11 @@ class LookRead(BaseModel):
     magic_operation_id: uuid.UUID | None = None
     """When set, this look is live on FashionRise Runway."""
     runway_item_id: uuid.UUID | None = None
+    # Real public engagement for published looks only. Unpublished looks stay unset.
+    likes_count: int | None = None
+    rating_average: float | None = None
+    rating_count: int | None = None
+    comments_count: int | None = None
 
 
 class LookListResponse(BaseModel):

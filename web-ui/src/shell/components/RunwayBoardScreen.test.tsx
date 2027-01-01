@@ -91,6 +91,7 @@ function item(id: string, title: string): Record<string, unknown> {
     rating_average: 4.5,
     rating_count: 2,
     likes_count: 12,
+    comments_count: 3,
     moderation_status: 'ok',
     created_at: '2026-11-16T00:00:00.000Z',
     updated_at: '2026-11-16T00:00:00.000Z',
@@ -140,6 +141,8 @@ describe('RunwayBoardScreen', () => {
     renderBoard()
     expect(await screen.findByText('Pink gown')).toBeInTheDocument()
     expect(await screen.findByTestId('runway-rank-follow-u1')).toHaveTextContent(/Follow/i)
+    expect(screen.getByText('🥇#1')).toBeInTheDocument()
+    expect(screen.getByText(/Comments/i).closest('span')).toHaveTextContent('3')
   })
 
   it('opens a weekly category profile board on click', async () => {

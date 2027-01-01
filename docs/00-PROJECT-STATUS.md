@@ -9,12 +9,26 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 13:43 Asia/Jerusalem — Social Engagement Phase 2 live · awaiting owner Samsung test · KISS
+**Last updated:** 2027-01-01 14:15 Asia/Jerusalem — Social Engagement Phase 2 accepted · Phase 3 in review · KISS
 
-**Current stop:** Phase 2 is merged and deployed to production web. Stop for owner Samsung testing. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
+**Current stop:** Phase 2 is live, Samsung-tested, and fully accepted. Phase 3 is on a review branch and is not merged or deployed. Stop for visual approval. Do not start Phase 4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
 
+
+## REVIEW — Social Engagement Phase 3: recognition (2027-01-01 Asia/Jerusalem)
+
+**Branch:** `cursor/social-phase3-recognition-77c6` · from `main` `9cbf7763` · **not merged · not deployed**.
+
+**My Looks:** published looks show compact real counts: ❤️ Likes, ⭐ average rating, 💬 Comments. Tapping the stats opens the public look. New looks keep honest zeros and a short **✨ Just published**.
+
+**Rankings:** existing Top order stays. Leading looks keep gold / silver / bronze badges and a stronger lead card. Rank rows show likes, rating, and comments from real gallery data.
+
+**Recognition:** existing rank and designer tier badges stay. Newcomers keep a positive badge.
+
+**Unchanged:** Stars, Canvas, Studio Lab, AI, notifications, and ranking rules. No fake engagement. No new rewards. Phase 4 not started.
 
 ## LIVE — Social Engagement Phase 2: likes, ratings, comments (#616) (2027-01-01 Asia/Jerusalem)
+
+**Accepted:** Phase 2 is live, Samsung-tested, and fully accepted.
 
 **Merged + deployed:** PR [#616](https://github.com/perielad2-netizen/FashionRise/pull/616) approved head **`81faff7c`** · merge **`8cdd9ba0`** · FE `/var/www/fashionrise/releases/8cdd9ba0-social-phase2` · `/version.json`=`8cdd9ba0` · API `/health` ok · `/ready` database ok. Backend unchanged at **`d0b27e7e`**. No native store release.
 
@@ -36,7 +50,7 @@
 
 **Verify:** Fresh look, quick-comment, rating-sheet, community-average, like-lock, independent requests, stale-refresh, pending-mutation refresh, rollback, live comments, and notification destination tests; `tsc -b`; production `npm run build`. Chrome at 360×601 and 390×844 against local mock looks with delayed and failed requests. Rapid like taps sent one request. Like, rate, and comment ran together. Failed like, unlike, rating, and comment restored the previous state and kept the comment draft. Rating change, community average, personal highlight, and notification URLs were checked. No production likes, ratings, or comments.
 
-**Live verify:** public `/version.json` and app shell report **`8cdd9ba0`**. Loopback `/health` **ok** and `/ready` database **ok**. `fashionrise-api` and `fashionrise-ai-worker@{1..6}` **active**. Previous FE release kept for rollback. Owner Samsung testing is next.
+**Live verify:** public `/version.json` and app shell report **`8cdd9ba0`**. Loopback `/health` **ok** and `/ready` database **ok**. `fashionrise-api` and `fashionrise-ai-worker@{1..6}` **active**. Previous FE release kept for rollback. Owner Samsung testing passed. Phase 2 is fully accepted.
 
 ---
 

@@ -22,6 +22,11 @@ export type LookRecord = {
   magic_operation_id: string | null
   /** Present when this look is live on FashionRise Runway. */
   runway_item_id?: string | null
+  /** Real public counts. Present only for published looks. */
+  likes_count?: number | null
+  rating_average?: number | null
+  rating_count?: number | null
+  comments_count?: number | null
 }
 
 export type LookListResponse = {

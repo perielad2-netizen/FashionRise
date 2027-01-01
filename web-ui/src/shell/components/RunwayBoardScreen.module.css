@@ -750,8 +750,13 @@
 }
 
 .rankCardLead {
+  grid-template-columns: minmax(124px, 152px) minmax(0, 1fr);
   border-color: rgba(244, 114, 182, 0.55);
   box-shadow: 0 12px 28px rgba(190, 24, 93, 0.18);
+}
+
+.rankCardLead .rankThumb {
+  min-height: 196px;
 }
 
 .rankThumb {
@@ -798,7 +803,11 @@
 }
 
 .rankBadge.metalGold {
+  min-width: 42px;
+  height: 32px;
+  font-size: 13px;
   background: linear-gradient(145deg, #f3df9a, #c9a23a);
+  box-shadow: 0 6px 16px rgba(201, 162, 58, 0.4);
 }
 
 .rankBadge.metalSilver {

@@ -745,7 +745,7 @@ function RankRow({
       <div className={styles.rankThumb}>
         {showRank ? (
           <span className={`${styles.rankBadge} ${metal || styles.rankBadgeMuted}`}>
-            {rank === 1 ? <Crown size={12} aria-hidden /> : null}#{rank}
+            {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : null}#{rank}
           </span>
         ) : null}
         {src ? <img src={src} alt="" /> : null}
@@ -759,10 +759,10 @@ function RankRow({
           </span>
           <span>
             Rating{' '}
-            <strong>{item.rating_average != null ? item.rating_average.toFixed(1) : '—'}</strong>
+            <strong>{item.rating_average != null && (item.rating_count ?? 0) > 0 ? item.rating_average.toFixed(1) : '—'}</strong>
           </span>
           <span>
-            Ratings <strong>{formatCount(item.rating_count ?? 0)}</strong>
+            Comments <strong>{formatCount(item.comments_count ?? 0)}</strong>
           </span>
         </div>
         {viewerId && !isOwn ? (
