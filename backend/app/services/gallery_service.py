@@ -353,7 +353,8 @@ def ensure_gallery_thumb(source: Path) -> Path:
     except OSError:
         pass
 
-    tmp = thumb.with_name(f"{thumb.name}.tmp")
+    # Unique temp name so concurrent Home card requests cannot clobber each other.
+    tmp = thumb.with_name(f".{thumb.name}.{uuid.uuid4().hex}.tmp")
     try:
         with Image.open(source) as opened:
             image = opened.convert("RGB")
@@ -364,12 +365,18 @@ def ensure_gallery_thumb(source: Path) -> Path:
             image.save(tmp, format="JPEG", quality=78, optimize=True)
         tmp.replace(thumb)
     except OSError as exc:
+        raise NotFoundError("Gallery image not available") from exc
+    finally:
         try:
             tmp.unlink(missing_ok=True)
         except OSError:
             pass
+    try:
+        if thumb.is_file() and thumb.stat().st_size > 0:
+            return thumb
+    except OSError as exc:
         raise NotFoundError("Gallery image not available") from exc
-    return thumb
+    raise NotFoundError("Gallery image not available")
 
 
 def _not_deleted_look_clause():

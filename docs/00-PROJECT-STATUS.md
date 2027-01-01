@@ -9,9 +9,9 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 10:40 Asia/Jerusalem — Social Engagement Phase 1 review fixes ready for owner approval · not merged · not deployed · KISS
+**Last updated:** 2027-01-01 11:15 Asia/Jerusalem — Social Engagement Phase 1 final verification ready for owner approval · not merged · not deployed · KISS
 
-**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` / PR #613 for visual review. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` / PR #613 for final approval. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
 
 
 ## REVIEW — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)
@@ -26,7 +26,13 @@
 
 **Verify:** Home / Magic / My Looks / trending unit tests; gallery thumb backend test; `tsc -b`; production `npm run build`; Chrome at 360×601, 390×844, tablet, and desktop against local mock fixtures. Home requested only `variant=thumb` images (about 23–24 KB each versus about 850–880 KB originals). On a 390×844 Fast 4G profile, Start creating was usable before any Trending image arrived; a repeat Home visit showed Start creating in 271 ms and the first Trending image in 2.3 s. Cancel, duplicate Publish tap, unpublish, republish, card navigation, and Back-to-Home scroll were checked. No paid AI. No production publications or engagement edits.
 
-**Limitations:** Try On recovery still may not restore the original photo, so Compare can read **Compare garment**. Review fixtures are color variants of one local fashion photo, not production looks. At 360 px the header wordmark truncates. Publishing baseline `e4cadc90` is still not on `main`.
+**Final verification (2027-01-01 Asia/Jerusalem):** Thumbnail generation now writes a unique temp file per request, replaces the cached JPEG atomically, and removes leftover temp files. Concurrent generation is covered by `test_concurrent_gallery_thumb_generation_uses_unique_temp_files`. Public/moderation checks still run in `resolve_gallery_image_file` before a thumb is served, and an unpublished look still returns 404 for `variant=thumb`. At 360 px the header shows the full **FashionRise** wordmark and keeps navigation, Stars, profile, account menu, and Settings. The same Techpack, Fitting Room, and overlay CSS tests failed on the unchanged publishing base `e4cadc90` and on this branch: 42 failed and 24 passed in both runs. Overlay failure is the existing Magic overlay `z-index: 90` versus the test expectation of `40`. Fitting Room still fails `shows wait modal, auto-saves, and opens results sheet`. Techpack autosave and Done-race failures match on both trees. One PDF validity case fails on both trees; the viewport of that single failure can change between runs. These failures are pre-existing and were not changed.
+
+**Performance follow-up (separate investigation):** Cold Home startup on the 390×844 Fast 4G profile took **7.1 s** because the app bundle was still downloading. Start creating became usable before Trending images arrived. This is recorded for a later performance investigation and is not part of this Phase 1 change.
+
+**Integration order (do not merge yet):** `main` (`c2e867d2`) is an ancestor of publishing branch `cursor/magic-result-publish-77c6` (`e4cadc90`), which is one commit ahead of `main`. That publish branch has no open pull request. PR #613 is based on the publish branch and merges cleanly onto both that branch and current `main`. Correct order after approval: first land the publishing branch on `main`, then land Phase 1. Do not merge Phase 1 into `main` ahead of the publishing baseline.
+
+**Limitations:** Try On recovery still may not restore the original photo, so Compare can read **Compare garment**. Review fixtures are color variants of one local fashion photo, not production looks. Publishing baseline `e4cadc90` is still not on `main`.
 
 ---
 
