@@ -1734,4 +1734,53 @@ describe('RunwayScreen', () => {
     expect(screen.getByRole('button', { name: /Like look/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Unlike look/i })).not.toBeInTheDocument()
   })
+
+  it('ignores a refresh that started during a pending like after the like completes', async () => {
+    let resolveLike: ((value?: unknown) => void) | undefined
+    const refreshResolvers: Array<(value: unknown) => void> = []
+    likeGalleryItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLike = resolve
+        }),
+    )
+    rateGalleryItem.mockResolvedValue({
+      id: 'rating-5',
+      gallery_item_id: 'discover-1',
+      user_id: 'viewer-1',
+      score: 8,
+      created_at: '2026-11-07T00:00:00Z',
+      updated_at: '2026-11-07T00:00:00Z',
+    })
+    getGalleryItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          refreshResolvers.push(resolve)
+        }),
+    )
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Like look/i }))
+    expect(await screen.findByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText(/Score Discover look from 1 to 10/i))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 8' }))
+    expect(await screen.findByText('Rated 8/10 ⭐')).toBeInTheDocument()
+    await waitFor(() => expect(refreshResolvers).toHaveLength(1))
+
+    resolveLike?.()
+    await waitFor(() => expect(refreshResolvers).toHaveLength(2))
+    expect(screen.getByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
+    refreshResolvers[0]?.({
+      ...circleItem,
+      id: 'discover-1',
+      title: 'Discover look',
+      liked_by_me: false,
+      likes_count: 0,
+      my_score: 8,
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('runway-like-discover-1')).toHaveAttribute('aria-pressed', 'true'),
+    )
+    expect(screen.getByTestId('runway-like-discover-1')).toHaveAttribute('aria-label', 'Unlike look')
+  })
 })

@@ -33,6 +33,26 @@ export function mergePendingEngagement(
   return merged
 }
 
+export type RefreshStartSnapshot = {
+  likePending: boolean
+  scorePending: boolean
+  commentPending: boolean
+  likeSeq: number
+  scoreSeq: number
+  commentSeq: number
+}
+
+export function staleRefreshSince(
+  started: RefreshStartSnapshot,
+  now: { likeSeq: number; scoreSeq: number; commentSeq: number },
+): { like: boolean; score: boolean; comment: boolean } {
+  return {
+    like: started.likePending || started.likeSeq !== now.likeSeq,
+    score: started.scorePending || started.scoreSeq !== now.scoreSeq,
+    comment: started.commentPending || started.commentSeq !== now.commentSeq,
+  }
+}
+
 export function communityRatingText(
   average: number | null | undefined,
   emptyLabel: string,

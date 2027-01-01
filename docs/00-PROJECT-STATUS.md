@@ -9,9 +9,9 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 13:20 Asia/Jerusalem — Social Engagement Phase 2 final review fixes ready · not merged · not deployed · KISS
+**Last updated:** 2027-01-01 13:36 Asia/Jerusalem — Social Engagement Phase 2 stale-refresh race fixed · ready for merge and deployment · not merged · not deployed · KISS
 
-**Current stop:** Phase 1 is live, Samsung-tested, and accepted. Phase 2 Social Engagement is on PR #616 / `cursor/social-phase2-engagement-77c6` for final approval. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+**Current stop:** Phase 1 is live, Samsung-tested, and accepted. Phase 2 visual design is approved. PR #616 / `cursor/social-phase2-engagement-77c6` is ready for merge and deployment. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged.
 
 
 ## REVIEW — Social Engagement Phase 2: likes, ratings, comments (2027-01-01 Asia/Jerusalem)
@@ -24,7 +24,7 @@
 
 **Quick comments:** a horizontally scrollable row above the existing input offers 🔥 😍 ❤️ 👏 ✨ Love it! I'd wear this! So creative! A tap inserts the suggestion. Send still publishes. Suggestions can be combined with custom text. A failed comment keeps the draft. Live comments, moderation, and comment likes stay. An empty thread shows **Be the first 💬**.
 
-**Fast interactions:** likes, ratings, and comments use independent request locks. One action does not block another. Stale refreshes cannot overwrite a newer like, rating, or comment count.
+**Fast interactions:** likes, ratings, and comments use independent request locks. One action does not block another. A refresh that starts while a like, rating, or comment is pending cannot overwrite that result after it completes. Stale refreshes also cannot overwrite a newer like, rating, or comment count.
 
 **Fresh look:** recently published looks (≤ 72 hours) with little real engagement (likes + ratings + comments ≤ 2) can show a small **✨ Fresh look** badge. The badge stays hidden when a rank badge is present. Discover ranking is unchanged. Counts are not invented.
 
@@ -32,7 +32,7 @@
 
 **Unchanged:** canvas, Studio Lab, Stars, AI generation, publishing consent, ranking, and database schema. No paid AI. No production engagement.
 
-**Verify:** Fresh look, quick-comment, rating-sheet, community-average, like-lock, independent requests, stale-refresh, rollback, live comments, and notification destination tests; `tsc -b`; production `npm run build`. Chrome at 360×601 and 390×844 against local mock looks with delayed and failed requests. Rapid like taps sent one request. Like, rate, and comment ran together. Failed like, unlike, rating, and comment restored the previous state and kept the comment draft. Rating change, community average, personal highlight, and notification URLs were checked. No production likes, ratings, or comments.
+**Verify:** Fresh look, quick-comment, rating-sheet, community-average, like-lock, independent requests, stale-refresh, pending-mutation refresh, rollback, live comments, and notification destination tests; `tsc -b`; production `npm run build`. Chrome at 360×601 and 390×844 against local mock looks with delayed and failed requests. Rapid like taps sent one request. Like, rate, and comment ran together. Failed like, unlike, rating, and comment restored the previous state and kept the comment draft. Rating change, community average, personal highlight, and notification URLs were checked. No production likes, ratings, or comments.
 
 ---
 

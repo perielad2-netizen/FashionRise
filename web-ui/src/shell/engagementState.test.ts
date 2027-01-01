@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { communityRatingText, mergePendingEngagement } from './engagementState'
+import { communityRatingText, mergePendingEngagement, staleRefreshSince } from './engagementState'
 import type { GalleryItem } from '@/services/galleryApi'
 
 const item = {
@@ -35,6 +35,22 @@ describe('engagementState', () => {
     expect(merged.likes_count).toBe(2)
     expect(merged.my_score).toBe(9)
     expect(merged.rating_average).toBe(8.4)
+  })
+
+  it('treats a refresh that started during a pending mutation as stale after it completes', () => {
+    expect(
+      staleRefreshSince(
+        {
+          likePending: true,
+          scorePending: false,
+          commentPending: false,
+          likeSeq: 1,
+          scoreSeq: 0,
+          commentSeq: 0,
+        },
+        { likeSeq: 1, scoreSeq: 0, commentSeq: 0 },
+      ),
+    ).toEqual({ like: true, score: false, comment: false })
   })
 
   it('shows the community average and falls back when none exists', () => {

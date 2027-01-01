@@ -33,7 +33,7 @@ import {
 } from '@/services/profilesApi'
 import { AvatarCropDialog } from './AvatarCropDialog'
 import { RateLookSheet } from './RateLookSheet'
-import { communityRatingText, mergePendingEngagement } from '@/shell/engagementState'
+import { communityRatingText, mergePendingEngagement, staleRefreshSince } from '@/shell/engagementState'
 import { insertQuickComment, QUICK_COMMENTS } from '@/shell/quickComments'
 import styles from './FriendProfilePanel.module.css'
 
@@ -972,9 +972,14 @@ function PublishedLookLightbox({
   const commentSeqRef = useRef(0)
   const refresh = useCallback(async () => {
     const id = itemRef.current.id
-    const likeSeq = likeSeqRef.current
-    const scoreSeq = scoreSeqRef.current
-    const commentSeq = commentSeqRef.current
+    const started = {
+      likePending: likeLockRef.current,
+      scorePending: scoreLockRef.current,
+      commentPending: commentLockRef.current,
+      likeSeq: likeSeqRef.current,
+      scoreSeq: scoreSeqRef.current,
+      commentSeq: commentSeqRef.current,
+    }
     const fresh = await getGalleryItem(id)
     if (itemRef.current.id !== id) return fresh
     const merged = mergePendingEngagement(
@@ -982,11 +987,11 @@ function PublishedLookLightbox({
       pendingLikeRef.current,
       pendingScoreRef.current,
       itemRef.current,
-      {
-        like: likeSeq !== likeSeqRef.current,
-        score: scoreSeq !== scoreSeqRef.current,
-        comment: commentSeq !== commentSeqRef.current,
-      },
+      staleRefreshSince(started, {
+        likeSeq: likeSeqRef.current,
+        scoreSeq: scoreSeqRef.current,
+        commentSeq: commentSeqRef.current,
+      }),
     )
     onItemChange(merged)
     return merged
