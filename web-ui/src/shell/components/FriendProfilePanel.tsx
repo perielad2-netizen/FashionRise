@@ -71,7 +71,7 @@ function heroToneClass(userId: string): string {
 
 /** Map API reputation_tier slugs to human labels (slug "icon" must never show as bare "ICON"). */
 const TIER_LABELS: Record<string, string> = {
-  newcomer: 'Newcomer',
+  newcomer: '🌱 Newcomer',
   rising: 'Rising',
   established: 'Established',
   icon: 'Top designer',

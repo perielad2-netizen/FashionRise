@@ -1022,10 +1022,15 @@
 }
 
 .rankCardLead {
+  grid-template-columns: minmax(124px, 152px) minmax(0, 1fr);
   border-color: rgba(244, 114, 182, 0.55);
   box-shadow:
     0 0 0 1px rgba(244, 114, 182, 0.25),
     0 0 28px rgba(214, 51, 132, 0.28);
+}
+
+.rankCardLead .rankThumb {
+  min-height: 196px;
 }
 
 .rankThumb {
@@ -1082,9 +1087,12 @@
 }
 
 .rankBadgeGold {
+  padding: 4px 10px;
+  font-size: 12px;
   background: linear-gradient(135deg, #fbbf24, #f59e0b);
   color: #1f1404;
   border: 1px solid rgba(251, 191, 36, 0.7);
+  box-shadow: 0 6px 16px rgba(245, 158, 11, 0.35);
 }
 
 .rankBadgeSilver {

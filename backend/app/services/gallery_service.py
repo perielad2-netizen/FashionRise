@@ -320,6 +320,48 @@ def map_runway_ids(db: Session, look_ids: list[uuid.UUID]) -> dict[uuid.UUID, uu
     return out
 
 
+def map_look_engagement(
+    db: Session, look_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, uuid.UUID | int | float | None]]:
+    """Public moderated gallery stats keyed by look id. Counts are stored values only."""
+    if not look_ids:
+        return {}
+    items = list(
+        db.scalars(
+            select(GalleryItem).where(
+                GalleryItem.look_id.in_(look_ids),
+                GalleryItem.moderation_status == "ok",
+                GalleryItem.visibility == "public",
+            )
+        ).all()
+    )
+    comment_counts: dict[uuid.UUID, int] = {}
+    ids = [item.id for item in items]
+    if ids:
+        for gallery_item_id, count in db.execute(
+            select(GalleryComment.gallery_item_id, func.count())
+            .where(
+                GalleryComment.gallery_item_id.in_(ids),
+                GalleryComment.moderation_status == "ok",
+            )
+            .group_by(GalleryComment.gallery_item_id)
+        ):
+            comment_counts[gallery_item_id] = int(count)
+    out: dict[uuid.UUID, dict[str, uuid.UUID | int | float | None]] = {}
+    for item in items:
+        if item.look_id is None:
+            continue
+        average = float(item.rating_average) if item.rating_average is not None else None
+        out[item.look_id] = {
+            "runway_item_id": item.id,
+            "likes_count": max(0, int(item.likes_count or 0)),
+            "rating_average": average,
+            "rating_count": max(0, int(item.rating_count or 0)),
+            "comments_count": comment_counts.get(item.id, 0),
+        }
+    return out
+
+
 def resolve_gallery_image_file(db: Session, gallery_item_id: uuid.UUID) -> Path:
     from app.services.looks_service import pick_look_image_job_for_owner
 

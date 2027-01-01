@@ -14,7 +14,6 @@ import {
   Bell,
   BellOff,
   ChevronLeft,
-  Crown,
   Flag,
   Globe2,
   Heart,
@@ -2937,7 +2936,7 @@ function RunwayCard({
           >
             {rank != null ? (
               <span className={badgeClass}>
-                {rank <= 3 ? <Crown size={10} aria-hidden /> : null}#{rank}
+                {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : null}#{rank}
               </span>
             ) : null}
             {rank == null && isFreshLook(item) ? (
@@ -3040,7 +3039,7 @@ function RunwayCard({
           <div className={ranked ? styles.rankThumb : styles.thumb}>
             {rank != null ? (
               <span className={badgeClass}>
-                {rank <= 3 ? <Crown size={10} aria-hidden /> : null}#{rank}
+                {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : null}#{rank}
               </span>
             ) : null}
             {rank == null && isFreshLook(item) ? (
@@ -3077,13 +3076,13 @@ function RunwayCard({
                 </span>
                 <span>
                   <Star size={12} aria-hidden />
-                  {item.rating_average != null ? item.rating_average.toFixed(2) : '—'}
-                  <small>Avg. Score</small>
+                  {item.rating_average != null ? item.rating_average.toFixed(1) : '—'}
+                  <small>Rating</small>
                 </span>
                 <span>
-                  <Users size={12} aria-hidden />
-                  {formatCount(item.rating_count)}
-                  <small>Raters</small>
+                  <MessageCircle size={12} aria-hidden />
+                  {formatCount(item.comments_count ?? 0)}
+                  <small>Comments</small>
                 </span>
               </div>
             ) : null}

@@ -219,6 +219,7 @@ const topItem = {
   rating_average: 9,
   rating_count: 3,
   likes_count: 12,
+  comments_count: 4,
   moderation_status: 'ok',
   created_at: '2026-11-07T00:00:00Z',
   updated_at: '2026-11-07T00:00:00Z',
@@ -576,6 +577,22 @@ describe('RunwayScreen', () => {
     await openBrowseList('top')
     return screen.findByRole('dialog', { name: /Top rankings worldwide/i })
   }
+
+  it('shows Top ranking likes, rating, and comments', async () => {
+    listGallery.mockImplementation(async (opts?: { sort?: string }) => {
+      if (opts?.sort === 'top10') return [{ ...topItem }]
+      return [{ ...circleItem }]
+    })
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    const sheet = await openTop10Sheet()
+    expect(within(sheet).getByText('Worldwide hit')).toBeInTheDocument()
+    expect(within(sheet).getByText('🥇#1')).toBeInTheDocument()
+    const stats = within(sheet).getByLabelText('Look stats')
+    expect(stats).toHaveTextContent('12')
+    expect(stats).toHaveTextContent('9.0')
+    expect(stats).toHaveTextContent('4')
+    expect(stats).toHaveTextContent(/Comments/i)
+  })
 
   it('loads Following tab from following sort', async () => {
     listGallery.mockImplementation(async (opts?: { sort?: string }) => {
