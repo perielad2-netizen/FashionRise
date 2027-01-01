@@ -9,9 +9,28 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 14:40 Asia/Jerusalem — Social Engagement Phase 3 visually approved · not deployed · KISS
+**Last updated:** 2027-01-01 16:16 Asia/Jerusalem — Social store release · iOS 1.0.3 (220) waiting for review · Android 317 built · KISS
 
-**Current stop:** Phase 2 is live, Samsung-tested, and fully accepted. Phase 3 visual review is approved. The review branch is not merged or deployed. Do not start Phase 4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
+**Current stop:** All three Social Engagement phases are live and owner-approved on production **`4bee63e6`**. Do not start Phase 4. Canvas 2.0, Studio Lab, Stars, and AI are unchanged. Web and backend were not redeployed for this store release.
+
+## STORE — Social Engagement native release (2027-01-01 Asia/Jerusalem)
+
+**Baseline:** approved production **`4bee63e6`** (PR [#617](https://github.com/perielad2-netizen/FashionRise/pull/617)). Store branch `cursor/social-store-release-77c6` · PR [#619](https://github.com/perielad2-netizen/FashionRise/pull/619). PR [#610](https://github.com/perielad2-netizen/FashionRise/pull/610) was used only for the iOS **1.0.3** version configuration. Its outdated code was not merged.
+
+**Live before this release:** App Store **1.0.2**. Google Play production and internal **versionCode 314**. Public `/version.json` remains **`4bee63e6`**.
+
+**Release notes:** Community updates: discover designers, like and rate looks, leave comments, and see who is getting love on FashionRise.
+
+| Store | Build | Status | Artifacts |
+| --- | --- | --- | --- |
+| Android | Codemagic [6b37ad9653eaebf5a853e878](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b37ad9653eaebf5a853e878) · index **72** · `PROJECT_BUILD_NUMBER` **117** · **versionCode 317** · versionName **1.0** · commit `ae767d15` | Signed AAB verified: production API, social strings, no CAMERA, POST_NOTIFICATIONS, Play Billing. Play upload of 317 succeeded, then production commit returned **403**. Production remains **314**. The Play service account can edit a release and cannot commit production. | [FashionRise-ae767d15-vc317.aab](https://fashionrise.app/native-artifacts/android/FashionRise-ae767d15-vc317.aab) · Codemagic [app-release.aab](https://api.codemagic.io/artifacts/9c5d0b54-027c-4e0d-8e7b-2c5d3afe7255/6ffaa386-a1a6-4ffe-8b74-6c20165fae14/app-release.aab) |
+| iOS | Codemagic [6b37b2f26a3c46fefcb57b62](https://codemagic.io/app/6af02a273091aee27fc6ea0d/build/6b37b2f26a3c46fefcb57b62) · index **46** · `PROJECT_BUILD_NUMBER` **120** · **1.0.3 / CFBundleVersion 220** · commit `beb8cb3a` | IPA uploaded. Review submission [f9b4853a-4ee0-4c4e-bc6f-9cb5e9c01ce4](https://appstoreconnect.apple.com/apps/6832116469/appstore/reviewsubmissions/details/f9b4853a-4ee0-4c4e-bc6f-9cb5e9c01ce4) is **WAITING_FOR_REVIEW**. Release type **AFTER_APPROVAL**. What’s New uses the community notes. | [FashionRise-beb8cb3a-ios-1.0.3-b220.ipa](https://fashionrise.app/native-artifacts/ios/FashionRise-beb8cb3a-ios-1.0.3-b220.ipa) · Codemagic [App.ipa](https://api.codemagic.io/artifacts/d659488d-d963-476b-ad3e-09886c59bfc1/d88f7682-16ce-4ddc-b85e-0d585b0d5194/App.ipa) |
+
+**Earlier iOS attempts:** build **218** uploaded, then App Store Connect refused to attach it while 1.0.3 was already waiting for review. Build **219** cancelled that submission and attached the new build, then review submit failed because `usesNonExemptEncryption` was missing. Build **220** declares `ITSAppUsesNonExemptEncryption=false` and was submitted.
+
+**Verified, unchanged:** production API `https://fashionrise.app/api/v1` · loopback `/health` ok · `/ready` database ok · native push Android and iOS enabled · Apple purchasing and credit on · Google purchasing and credit off · Play products `stars_50`, `stars_150`, `stars_500` active · iOS camera and photo usage strings · production APNs.
+
+**Not done:** Phase 4. Canvas, Studio Lab, Stars, and AI changes. Web or backend redeploy. Play production publish, blocked by the service-account permission.
 
 
 ## REVIEW — Social Engagement Phase 3: recognition (2027-01-01 Asia/Jerusalem)

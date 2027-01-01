@@ -8,7 +8,7 @@ set -euo pipefail
 IPA_PATH="${1:-${CM_BUILD_DIR:-}/web-ui/ios/App/build/ios/ipa/App.ipa}"
 EXPECTED_FILE="${2:-/tmp/fr-ios-cfbundle-version.txt}"
 EXPECTED_BUNDLE_ID="${EXPECTED_IOS_BUNDLE_ID:-app.fashionrise.studio}"
-EXPECTED_MARKETING="${EXPECTED_IOS_MARKETING_VERSION:-${IOS_MARKETING_VERSION:-1.0.2}}"
+EXPECTED_MARKETING="${EXPECTED_IOS_MARKETING_VERSION:-${IOS_MARKETING_VERSION:-1.0.3}}"
 
 
 if [ ! -f "$IPA_PATH" ]; then
@@ -130,6 +130,13 @@ if [ "$MARKETING" != "$EXPECTED_MARKETING" ]; then
 fi
 if [ "$BUNDLE_ID" != "$EXPECTED_BUNDLE_ID" ]; then
   echo "ERROR: bundle identifier mismatch (got $BUNDLE_ID, want $EXPECTED_BUNDLE_ID)"
+  exit 1
+fi
+
+ENCRYPTION="$(read_plist_key ITSAppUsesNonExemptEncryption || true)"
+echo "IPA ITSAppUsesNonExemptEncryption=$ENCRYPTION (expected=false)"
+if [ "$ENCRYPTION" != "false" ] && [ "$ENCRYPTION" != "0" ]; then
+  echo "ERROR: IPA must declare ITSAppUsesNonExemptEncryption=false for App Store review submit"
   exit 1
 fi
 

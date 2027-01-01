@@ -91,8 +91,12 @@ def assert_unique_build_number_policy(raw: str, wf: dict) -> None:
             raise AssertionError("publishing must use auth: integration")
         if pub.get("submit_to_testflight") is not False:
             raise AssertionError("submit_to_testflight must be false")
-        if pub.get("submit_to_app_store") is not False:
-            raise AssertionError("submit_to_app_store must be false")
+        if pub.get("submit_to_app_store") is not True:
+            raise AssertionError("submit_to_app_store must be true for this store release")
+        if pub.get("release_type") != "AFTER_APPROVAL":
+            raise AssertionError("release_type must be AFTER_APPROVAL")
+        if pub.get("cancel_previous_submissions") is not True:
+            raise AssertionError("cancel_previous_submissions must be true while 1.0.3 is in review")
         if "triggering" in wf:
             raise AssertionError("manual builds only — no triggering block")
         xcode_ver = (wf.get("environment") or {}).get("xcode")
