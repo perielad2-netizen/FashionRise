@@ -73,8 +73,13 @@ type Props = {
   /** Confirmed My Looks record for this result. Publish stays hidden until this is true. */
   savedToMyLooks?: boolean
   publishedItemId?: string | null
+  /** True only for the publication that just succeeded in this result session. */
+  justPublished?: boolean
+  lookLookupFailed?: boolean
+  onRetryLookLookup?: () => void
   onPublish?: () => void | Promise<void>
   onViewOnFashionRise?: () => void
+  onExploreFashionRise?: () => void
 }
 
 function sideStatusLabel(side: MagicSidePanelState): string {
@@ -111,8 +116,12 @@ export function MagicLookPanel({
   onViewInMyLooks: _onViewInMyLooks,
   savedToMyLooks = false,
   publishedItemId = null,
+  justPublished = false,
+  lookLookupFailed = false,
+  onRetryLookLookup,
   onPublish,
   onViewOnFashionRise,
+  onExploreFashionRise,
 }: Props) {
   void _onViewInMyLooks
   void _onCancel
@@ -128,6 +137,17 @@ export function MagicLookPanel({
   const [publishAgreed, setPublishAgreed] = useState(false)
   const [publishBusy, setPublishBusy] = useState(false)
   const [publishError, setPublishError] = useState<string | null>(null)
+  const publishInFlight = useRef(false)
+  const [reducedMotion, setReducedMotion] = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const sync = () => setReducedMotion(mq.matches)
+    sync()
+    mq.addEventListener?.('change', sync)
+    return () => mq.removeEventListener?.('change', sync)
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -146,6 +166,7 @@ export function MagicLookPanel({
       setPublishAgreed(false)
       setPublishBusy(false)
       setPublishError(null)
+      publishInFlight.current = false
       if (downloadNoticeTimer.current != null) {
         window.clearTimeout(downloadNoticeTimer.current)
         downloadNoticeTimer.current = null
@@ -157,6 +178,9 @@ export function MagicLookPanel({
   useEffect(() => {
     setTryOnCompare('result')
     setCompareSketch(false)
+    setPublishConfirmOpen(false)
+    setPublishAgreed(false)
+    setPublishError(null)
   }, [lookObjectUrl, originalPhotoUrl])
 
   function showDownloadNotice(message: string, tone: 'ok' | 'info' | 'error') {
@@ -279,7 +303,8 @@ export function MagicLookPanel({
   }
   // Labels describe the *next* action (cycle button), not the current mode.
   const confirmPublish = () => {
-    if (!publishAgreed || publishBusy || !onPublish) return
+    if (!publishAgreed || publishBusy || publishInFlight.current || !onPublish) return
+    publishInFlight.current = true
     setPublishBusy(true)
     setPublishError(null)
     void Promise.resolve(onPublish())
@@ -290,8 +315,23 @@ export function MagicLookPanel({
       .catch((err: unknown) => {
         setPublishError(err instanceof Error && err.message ? err.message : 'Could not publish this look.')
       })
-      .finally(() => setPublishBusy(false))
+      .finally(() => {
+        setPublishBusy(false)
+        publishInFlight.current = false
+      })
   }
+  // FashionRise stores one public image per look. Dual looks publish the front
+  // image when it exists, even if the owner is currently viewing the back.
+  const publishPreviewUrl = dualActive
+    ? dual?.front.lookObjectUrl || dual?.back.lookObjectUrl || activeLookUrl
+    : activeLookUrl
+  const publishIntro = tryOn
+    ? 'Your look will be public on FashionRise. Your original photo and sketch stay private.'
+    : dualActive
+      ? dual?.front.lookObjectUrl
+        ? 'Your look will be public on FashionRise. FashionRise shows the front look. Your original sketches stay private.'
+        : 'Your look will be public on FashionRise. FashionRise shows the back look. Your original sketches stay private.'
+      : 'Your look will be public on FashionRise. Your original sketch stays private.'
   const downloadLabel = downloadBusy ? 'Saving…' : 'Download'
   const tryOnCompareLabel =
     tryOnCompare === 'result'
@@ -614,12 +654,55 @@ export function MagicLookPanel({
           ) : null}
           {phase === 'ready' && (dualActive ? Boolean(dual) : Boolean(lookObjectUrl)) ? (
             <>
+              {canViewInLooks && lookLookupFailed && !savedToMyLooks ? (
+                <button
+                  type="button"
+                  className={styles.publishRetry}
+                  onClick={onRetryLookLookup}
+                  data-testid="magic-look-lookup-retry"
+                >
+                  Check My Looks to publish
+                </button>
+              ) : null}
               {canPublish ? (
                 <p className={styles.savedNote} data-testid="magic-saved-look">
-                  ✓ Automatically saved to My Looks
+                  ✓ Saved to My Looks
                 </p>
               ) : null}
-              {canPublish && publishedItemId ? (
+              {canPublish && publishedItemId && justPublished ? (
+                <div
+                  className={styles.celebrate}
+                  data-testid="magic-publish-celebrate"
+                  data-reduced-motion={reducedMotion ? 'true' : 'false'}
+                >
+                  <p className={styles.celebrateTitle}>🎉 You're live!</p>
+                  {!reducedMotion ? (
+                    <span className={styles.celebrateSpark} aria-hidden>
+                      ✨
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={`${styles.primary} ${styles.publish}`}
+                    onClick={onViewOnFashionRise}
+                    disabled={downloadBusy || publishBusy}
+                    data-testid="magic-view-my-look"
+                  >
+                    View my look
+                  </button>
+                  {onExploreFashionRise ? (
+                    <button
+                      type="button"
+                      className={styles.celebrateSecondary}
+                      onClick={onExploreFashionRise}
+                      data-testid="magic-explore-more"
+                    >
+                      Explore more ✨
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {canPublish && publishedItemId && !justPublished ? (
                 <button
                   type="button"
                   className={`${styles.primary} ${styles.publish}`}
@@ -631,19 +714,24 @@ export function MagicLookPanel({
                 </button>
               ) : null}
               {canPublish && !publishedItemId ? (
-                <button
-                  type="button"
-                  className={`${styles.primary} ${styles.publish}`}
-                  onClick={() => {
-                    setPublishError(null)
-                    setPublishAgreed(false)
-                    setPublishConfirmOpen(true)
-                  }}
-                  disabled={downloadBusy || publishBusy}
-                  data-testid="magic-publish"
-                >
-                  ✨ Publish to FashionRise
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={`${styles.primary} ${styles.publish}`}
+                    onClick={() => {
+                      setPublishError(null)
+                      setPublishAgreed(false)
+                      setPublishConfirmOpen(true)
+                    }}
+                    disabled={downloadBusy || publishBusy}
+                    data-testid="magic-publish"
+                  >
+                    ✨ Publish to FashionRise
+                  </button>
+                  <p className={styles.loveNote} data-testid="magic-get-some-love">
+                    Get some love ❤️
+                  </p>
+                </>
               ) : null}
               {dualActive && dual ? (
                 <button
@@ -749,18 +837,22 @@ export function MagicLookPanel({
               },
             },
             {
-              label: 'Publish',
+              label: publishError ? 'Try again' : 'Publish',
               variant: 'primary',
               disabled: !publishAgreed || publishBusy,
               onClick: confirmPublish,
             },
           ]}
         >
-          <p>
-            Publishing makes this look visible to other FashionRise users on the Runway community
-            feed. This is separate from private Create Model upload — upload consent does not
-            authorize public publishing.
-          </p>
+          {publishPreviewUrl ? (
+            <img
+              className={styles.publishPreview}
+              src={publishPreviewUrl}
+              alt="Generated look that will be published"
+              data-testid="magic-publish-preview"
+            />
+          ) : null}
+          <p data-testid="magic-publish-intro">{publishIntro}</p>
           <LegalConsentField
             checked={publishAgreed}
             onCheckedChange={setPublishAgreed}

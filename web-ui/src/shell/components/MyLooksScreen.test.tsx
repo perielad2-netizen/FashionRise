@@ -10,6 +10,7 @@ const {
   fetchJobImageBlob,
   openOrCreateTechpackForLook,
   saveOrDownloadBlob,
+  unpublishLookFromRunway,
 } = vi.hoisted(() => ({
   listLooks: vi.fn(),
   updateLook: vi.fn(),
@@ -17,6 +18,7 @@ const {
   fetchJobImageBlob: vi.fn(),
   openOrCreateTechpackForLook: vi.fn(),
   saveOrDownloadBlob: vi.fn(),
+  unpublishLookFromRunway: vi.fn(),
 }))
 
 vi.mock('@/services/looksApi', async (importOriginal) => {
@@ -26,6 +28,7 @@ vi.mock('@/services/looksApi', async (importOriginal) => {
     listLooks: (...args: unknown[]) => listLooks(...args),
     updateLook: (...args: unknown[]) => updateLook(...args),
     deleteLook: (...args: unknown[]) => deleteLook(...args),
+    unpublishLookFromRunway: (...args: unknown[]) => unpublishLookFromRunway(...args),
   }
 })
 
@@ -96,6 +99,7 @@ describe('MyLooksScreen', () => {
     listLooks.mockReset()
     updateLook.mockReset()
     deleteLook.mockReset()
+    unpublishLookFromRunway.mockReset()
     fetchJobImageBlob.mockReset()
     openOrCreateTechpackForLook.mockReset()
     saveOrDownloadBlob.mockReset()
@@ -315,5 +319,29 @@ describe('MyLooksScreen', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Still present')
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(screen.getByText('Blush gown')).toBeInTheDocument()
+  })
+
+  it('opens a published look instead of unpublishing it, and removal needs confirmation', async () => {
+    const published = { ...LOOK_A, runway_item_id: 'item-77' }
+    listLooks.mockResolvedValue({ items: [published], total: 1, limit: 24, offset: 0 })
+    unpublishLookFromRunway.mockResolvedValue({ ...published, runway_item_id: null })
+    const onOpenFashionRise = vi.fn()
+    render(<MyLooksScreen onBackToStudio={() => undefined} onOpenFashionRise={onOpenFashionRise} />)
+    await screen.findByText('Blush gown')
+    fireEvent.click(screen.getByRole('button', { name: 'View details for Blush gown' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Blush gown' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'View on FashionRise' }))
+    expect(onOpenFashionRise).toHaveBeenCalledWith('item-77')
+    expect(unpublishLookFromRunway).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByTestId('look-remove-fashionrise'))
+    const confirm = await screen.findByRole('dialog', { name: 'Remove from FashionRise?' })
+    expect(within(confirm).getByText('Your look will stay in My Looks.')).toBeInTheDocument()
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(unpublishLookFromRunway).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByTestId('look-remove-fashionrise'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(unpublishLookFromRunway).toHaveBeenCalledWith('look-a'))
   })
 })

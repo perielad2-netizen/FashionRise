@@ -71,6 +71,8 @@ describe('GlobalHeader Android layout (header overlap)', () => {
     expect(headerCss).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/)
     expect(headerCss).toMatch(/\.starsBadge[\s\S]*max-width:\s*min\(/)
     expect(headerCss).toMatch(/\.wordmark[\s\S]*text-overflow:\s*ellipsis/)
+    // 360px phones keep the full wordmark; controls stay on the bar.
+    expect(headerCss).toMatch(/@media \(max-width:\s*360px\)[\s\S]*\.wordmark[\s\S]*flex:\s*0 0 auto/)
     // Account chevron menu must paint above the page body (not clipped under it).
     expect(headerCss).toMatch(/\.header\s*\{[\s\S]*?overflow:\s*visible/)
     expect(headerCss).toMatch(/\.headerMenuOpen\s*\{[\s\S]*?z-index:\s*60/)

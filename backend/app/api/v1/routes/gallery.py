@@ -168,10 +168,24 @@ def get_gallery_image(
     gallery_item_id: uuid.UUID,
     user: CurrentUser,
     db: Session = Depends(get_db),
+    variant: str | None = Query(default=None),
 ) -> FileResponse:
-    """Serve a published Runway look image to any signed-in FashionRise user."""
+    """Serve a published Runway look image to any signed-in FashionRise user.
+
+    ``variant=thumb`` returns a small JPEG for Home cards. The default remains
+    the original look image used by the FashionRise feed.
+    """
     _ = (request.url, user.id)
     path = gallery_service.resolve_gallery_image_file(db, gallery_item_id)
+    if variant == "thumb":
+        thumb = gallery_service.ensure_gallery_thumb(path)
+        return FileResponse(
+            thumb,
+            media_type="image/jpeg",
+            filename=f"fashionrise-runway-{gallery_item_id.hex[:12]}-thumb.jpg",
+            content_disposition_type="inline",
+            headers={"Cache-Control": "private, max-age=300"},
+        )
     suffix = path.suffix.lower()
     media = {
         ".png": "image/png",

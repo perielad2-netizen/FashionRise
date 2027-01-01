@@ -195,6 +195,36 @@
   }
 }
 
+/* 360px Home: keep the full FashionRise wordmark and every header control. */
+@media (max-width: 360px) {
+  .header {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .brand {
+    gap: 6px;
+  }
+
+  .mark {
+    width: 32px;
+    height: 32px;
+  }
+
+  .wordmark {
+    flex: 0 0 auto;
+    letter-spacing: 0;
+  }
+
+  .actions {
+    gap: 4px;
+  }
+
+  .starsBadge {
+    padding: 0 7px;
+  }
+}
+
 .avatar,
 .avatarBtn {
   width: 32px;

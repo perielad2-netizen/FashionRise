@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+
+async function waitForPublish(onPublish: ReturnType<typeof vi.fn>) {
+  await waitFor(() => expect(onPublish).toHaveBeenCalledTimes(2))
+}
 import { MagicLookPanel } from '@/shell/components/MagicLookPanel'
 
 describe('MagicLookPanel', () => {
@@ -254,10 +258,16 @@ describe('MagicLookPanel', () => {
         onPublish={() => undefined}
       />,
     )
-    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Automatically saved to My Looks')
+    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Saved to My Looks')
+    expect(screen.getByTestId('magic-get-some-love')).toHaveTextContent('Get some love')
     expect(screen.getByRole('button', { name: /Publish to FashionRise/ }).className).toMatch(/primary/)
     expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Compare sketch' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
+    expect(screen.getByTestId('magic-publish-preview')).toHaveAttribute('src', 'blob:front')
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. FashionRise shows the front look. Your original sketches stay private.',
+    )
   })
 
   it('asks for the existing publish consent and does not publish until it is confirmed', async () => {
@@ -286,13 +296,22 @@ describe('MagicLookPanel', () => {
         onPublish={onPublish}
       />,
     )
-    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Automatically saved to My Looks')
+    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Saved to My Looks')
     const publish = screen.getByRole('button', { name: /Publish to FashionRise/ })
     expect(publish.className).toMatch(/primary/)
     fireEvent.click(publish)
     expect(onPublish).not.toHaveBeenCalled()
     expect(screen.getByRole('heading', { name: 'Publish to FashionRise' })).toBeTruthy()
+    expect(screen.getByTestId('magic-publish-preview')).toBeTruthy()
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. Your original sketch stays private.',
+    )
+    expect(screen.getByTestId('runway-share-consent')).not.toBeChecked()
+    expect(screen.getByText(/Publish & Earn/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: /^Publish$/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onPublish).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
     fireEvent.click(screen.getByTestId('runway-share-consent'))
     fireEvent.click(screen.getByRole('button', { name: /^Publish$/ }))
     expect(await screen.findByRole('button', { name: /Publish to FashionRise/ })).toBeTruthy()
@@ -328,8 +347,84 @@ describe('MagicLookPanel', () => {
       />,
     )
     expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
+    expect(screen.queryByText(/Get some love/)).toBeNull()
+    expect(screen.queryByTestId('magic-publish-celebrate')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /View on FashionRise/ }))
     expect(onViewOnFashionRise).toHaveBeenCalledTimes(1)
+  })
+
+  it('celebrates a fresh publication and can retry a failed publish', async () => {
+    const onPublish = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Could not publish this look.'))
+      .mockResolvedValueOnce(undefined)
+    const onViewOnFashionRise = vi.fn()
+    const onExploreFashionRise = vi.fn()
+    const { rerender } = render(
+      <MagicLookPanel
+        open
+        phase="ready"
+        result={{
+          jobId: 'job-1',
+          status: 'completed',
+          summary: 'A couture look',
+          bullets: [],
+          hasImage: true,
+        }}
+        lookObjectUrl="blob:look"
+        sketchObjectUrl="blob:sketch"
+        error={null}
+        canRecover={false}
+        onClose={() => undefined}
+        onCancel={() => undefined}
+        onDownload={() => undefined}
+        onRecover={() => undefined}
+        onBackToSketch={() => undefined}
+        savedToMyLooks
+        onPublish={onPublish}
+        onViewOnFashionRise={onViewOnFashionRise}
+        onExploreFashionRise={onExploreFashionRise}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
+    fireEvent.click(screen.getByTestId('runway-share-consent'))
+    fireEvent.click(screen.getByRole('button', { name: /^Publish$/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not publish this look.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitForPublish(onPublish)
+    rerender(
+      <MagicLookPanel
+        open
+        phase="ready"
+        result={{
+          jobId: 'job-1',
+          status: 'completed',
+          summary: 'A couture look',
+          bullets: [],
+          hasImage: true,
+        }}
+        lookObjectUrl="blob:look"
+        sketchObjectUrl="blob:sketch"
+        error={null}
+        canRecover={false}
+        onClose={() => undefined}
+        onCancel={() => undefined}
+        onDownload={() => undefined}
+        onRecover={() => undefined}
+        onBackToSketch={() => undefined}
+        savedToMyLooks
+        publishedItemId="item-9"
+        justPublished
+        onPublish={onPublish}
+        onViewOnFashionRise={onViewOnFashionRise}
+        onExploreFashionRise={onExploreFashionRise}
+      />,
+    )
+    expect(screen.getByTestId('magic-publish-celebrate')).toHaveTextContent("You're live!")
+    fireEvent.click(screen.getByRole('button', { name: 'View my look' }))
+    expect(onViewOnFashionRise).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: /Explore more/ }))
+    expect(onExploreFashionRise).toHaveBeenCalledTimes(1)
   })
 
   it('offers the same publish action for an eligible Try On Person result', () => {
@@ -361,6 +456,11 @@ describe('MagicLookPanel', () => {
     )
     expect(screen.getByRole('button', { name: /Publish to FashionRise/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Compare original' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. Your original photo and sketch stay private.',
+    )
+    expect(screen.getByTestId('runway-share-consent')).not.toBeChecked()
   })
 
   it('does not render when closed', () => {

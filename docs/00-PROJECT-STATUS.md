@@ -9,7 +9,32 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
+**Last updated:** 2027-01-01 11:15 Asia/Jerusalem — Social Engagement Phase 1 final verification ready for owner approval · not merged · not deployed · KISS
+
+**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` / PR #613 for final approval. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+
+
+## REVIEW — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)
+
+**Branch:** `cursor/social-phase1-discovery-77c6` · continues publishing baseline `cursor/magic-result-publish-77c6` @ `e4cadc90` · includes owner commit `9027f22e` (Create Real Design pink) · **not merged · not deployed**.
+
+**Home:** keeps branding, before/after gallery, and Start creating. Social button is **✨ See Designers’ Magic** and still opens the FashionRise feed. Compact **🔥 Trending** row uses existing public gallery lists (`trending` + `newest`), real likes/ratings, creator diversity, and session-stable order after a successful refresh. Session cards are account-scoped and are not shown until the current gallery lists confirm they are still public and moderated. Failed refresh or missing `sessionStorage` hides the row and leaves Start creating available. Cards open `/studio/fashionrise?item=<id>`; Back restores Home scroll. Home cards request `GET /gallery/{id}/image?variant=thumb` (360px JPEG). The FashionRise feed still loads the original image. Home thumbnail loads do not record Discover impressions. Discover ranking unchanged.
+
+**Results:** Magic, Try On Person, and Front/Back Magic show **✓ Saved to My Looks**, primary **✨ Publish to FashionRise**, and a small **Get some love ❤️** line. Confirmation keeps the generated-image preview and a short public/private line adapted to Magic, Try On, or Front/Back. Existing legal consent, licensing, rights, and Stars wording stays, and consent is not preselected. Success shows a small **🎉 You're live!** with **View my look** and **Explore more ✨**. Already-published looks show **✓ View on FashionRise**.
+
+**My Looks:** published looks use **View on FashionRise** (opens the exact post) and a separate **Remove from FashionRise** action with confirmation. Republish uses the same short public/private confirmation, generated-look preview, and unchecked legal consent. Soft-unpublish is unchanged, so republish restores the same gallery record. Delete behavior unchanged. Create Real Design uses the pink primary treatment from `9027f22e`.
+
+**Verify:** Home / Magic / My Looks / trending unit tests; gallery thumb backend test; `tsc -b`; production `npm run build`; Chrome at 360×601, 390×844, tablet, and desktop against local mock fixtures. Home requested only `variant=thumb` images (about 23–24 KB each versus about 850–880 KB originals). On a 390×844 Fast 4G profile, Start creating was usable before any Trending image arrived; a repeat Home visit showed Start creating in 271 ms and the first Trending image in 2.3 s. Cancel, duplicate Publish tap, unpublish, republish, card navigation, and Back-to-Home scroll were checked. No paid AI. No production publications or engagement edits.
+
+**Final verification (2027-01-01 Asia/Jerusalem):** Thumbnail generation now writes a unique temp file per request, replaces the cached JPEG atomically, and removes leftover temp files. Concurrent generation is covered by `test_concurrent_gallery_thumb_generation_uses_unique_temp_files`. Public/moderation checks still run in `resolve_gallery_image_file` before a thumb is served, and an unpublished look still returns 404 for `variant=thumb`. At 360 px the header shows the full **FashionRise** wordmark and keeps navigation, Stars, profile, account menu, and Settings. The same Techpack, Fitting Room, and overlay CSS tests were run on the unchanged publishing base `e4cadc90` and on this branch. Shared failures match: overlay `z-index: 90` versus the test expectation of `40`, Fitting Room `shows wait modal, auto-saves, and opens results sheet`, and the Techpack autosave and Done-race cases. One PDF validity case is flaky on the unchanged base; a later paired run failed it on both mobile and tablet on the base and only on mobile on this branch. Full frontend suites: base 50 failed / 1231 passed; branch 49 failed / 1245 passed. The extra branch file is a local ignored `dist` copy of the same push-handler test that already fails from `public` on both trees. Full backend suites under the same `DATABASE_URL_TEST`: both trees failed the same 121 tests and 2 setup errors; the branch passed 1418 versus 1416 on the base. Phase 1 targeted backend tests, including concurrent thumbnails and unpublished thumb 404, passed. `tsc -b` and production `npm run build` passed. These remaining failures are pre-existing and were not changed.
+
+**Performance follow-up (separate investigation):** Cold Home startup on the 390×844 Fast 4G profile took **7.1 s** because the app bundle was still downloading. Start creating became usable before Trending images arrived. This is recorded for a later performance investigation and is not part of this Phase 1 change.
+
+**Integration order (do not merge yet):** `main` (`c2e867d2`) is an ancestor of publishing branch `cursor/magic-result-publish-77c6` (`e4cadc90`), which is one commit ahead of `main`. That publish branch has no open pull request. PR #613 is based on the publish branch and merges cleanly onto both that branch and current `main`. Correct order after approval: first land the publishing branch on `main`, then land Phase 1. Do not merge Phase 1 into `main` ahead of the publishing baseline.
+
+**Limitations:** Try On recovery still may not restore the original photo, so Compare can read **Compare garment**. Review fixtures are color variants of one local fashion photo, not production looks. Publishing baseline `e4cadc90` is still not on `main`.
+
+---
 
 
 ## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)

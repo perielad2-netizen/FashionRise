@@ -196,23 +196,30 @@ export async function reportGalleryItem(
   })
 }
 
-/** Authenticated Runway thumbnail bytes for a published gallery item. */
+export type GalleryImageVariant = 'full' | 'thumb'
+
+/** Authenticated Runway image bytes. Home cards request the small thumb variant. */
 export async function fetchGalleryImageBlob(
   galleryItemId: string,
   signal?: AbortSignal,
+  variant: GalleryImageVariant = 'full',
 ): Promise<Blob> {
   const headers: Record<string, string> = { Accept: 'image/*,application/octet-stream' }
   const tokens = tokenStore.get()
   if (tokens?.accessToken) {
     headers.Authorization = `Bearer ${tokens.accessToken}`
   }
+  const query = variant === 'thumb' ? '?variant=thumb' : ''
   let response: Response
   try {
-    response = await fetch(`${getApiBaseUrl()}/gallery/${encodeURIComponent(galleryItemId)}/image`, {
-      method: 'GET',
-      headers,
-      signal,
-    })
+    response = await fetch(
+      `${getApiBaseUrl()}/gallery/${encodeURIComponent(galleryItemId)}/image${query}`,
+      {
+        method: 'GET',
+        headers,
+        signal,
+      },
+    )
   } catch {
     throw new ApiError('Unable to reach FashionRise. Check that the API is running.', 0, null)
   }

@@ -335,6 +335,50 @@ def resolve_gallery_image_file(db: Session, gallery_item_id: uuid.UUID) -> Path:
     return ai_service.resolve_completed_job_image_path(job)
 
 
+GALLERY_THUMB_MAX_WIDTH = 360
+
+
+def ensure_gallery_thumb(source: Path) -> Path:
+    """Return a cached JPEG sized for Home cards. Same eligibility as the source image."""
+    from PIL import Image
+
+    thumb = source.with_name(f"{source.stem}.gallery-thumb-{GALLERY_THUMB_MAX_WIDTH}.jpg")
+    try:
+        if (
+            thumb.is_file()
+            and thumb.stat().st_size > 0
+            and thumb.stat().st_mtime >= source.stat().st_mtime
+        ):
+            return thumb
+    except OSError:
+        pass
+
+    # Unique temp name so concurrent Home card requests cannot clobber each other.
+    tmp = thumb.with_name(f".{thumb.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with Image.open(source) as opened:
+            image = opened.convert("RGB")
+            image.thumbnail(
+                (GALLERY_THUMB_MAX_WIDTH, GALLERY_THUMB_MAX_WIDTH * 2),
+                Image.Resampling.LANCZOS,
+            )
+            image.save(tmp, format="JPEG", quality=78, optimize=True)
+        tmp.replace(thumb)
+    except OSError as exc:
+        raise NotFoundError("Gallery image not available") from exc
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    try:
+        if thumb.is_file() and thumb.stat().st_size > 0:
+            return thumb
+    except OSError as exc:
+        raise NotFoundError("Gallery image not available") from exc
+    raise NotFoundError("Gallery image not available")
+
+
 def _not_deleted_look_clause():
     """Keep non-look gallery rows; drop publishes whose Magic look was deleted."""
     from app.models.magic_look_meta import MagicLookMeta

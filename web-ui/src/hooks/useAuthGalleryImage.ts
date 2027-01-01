@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { onTokenStoreChange, tokenStore } from '@/services/auth/tokenStore'
-import { fetchGalleryImageBlob } from '@/services/galleryApi'
+import { fetchGalleryImageBlob, type GalleryImageVariant } from '@/services/galleryApi'
 
 /** Keep current + next/previous looks; never grow without bound. */
 export const GALLERY_IMAGE_CACHE_MAX = 10
@@ -34,8 +34,8 @@ export function bindGalleryImageCacheToUser(userId: string | null): void {
   lastSession = sessionFingerprint()
 }
 
-function cacheKey(galleryItemId: string, session: string): string {
-  return `${session}:${galleryItemId}`
+function cacheKey(galleryItemId: string, session: string, variant: GalleryImageVariant): string {
+  return `${session}:${variant}:${galleryItemId}`
 }
 
 function retained(url: string): boolean {
@@ -132,9 +132,12 @@ export function releaseGalleryImageUrl(url: string | null | undefined): void {
   if (pendingRevoke.has(url)) revokeUrl(url)
 }
 
-export function peekGalleryImageUrl(galleryItemId: string): string | null {
+export function peekGalleryImageUrl(
+  galleryItemId: string,
+  variant: GalleryImageVariant = 'full',
+): string | null {
   const session = syncSession()
-  return touchCache(cacheKey(galleryItemId, session))?.url ?? null
+  return touchCache(cacheKey(galleryItemId, session, variant))?.url ?? null
 }
 
 export function clearGalleryImageCache(): void {
@@ -144,17 +147,23 @@ export function clearGalleryImageCache(): void {
 }
 
 /** Fetch, decode, and remember one authenticated gallery image for this session. */
-export async function loadGalleryImage(galleryItemId: string): Promise<string> {
+export async function loadGalleryImage(
+  galleryItemId: string,
+  variant: GalleryImageVariant = 'full',
+): Promise<string> {
   const session = syncSession()
   const epoch = cacheEpoch
-  const key = cacheKey(galleryItemId, session)
+  const key = cacheKey(galleryItemId, session, variant)
   const hit = touchCache(key)
   if (hit) return hit.url
   const pending = inflight.get(key)
   if (pending) return pending
 
   const work = (async () => {
-    const blob = await fetchGalleryImageBlob(galleryItemId)
+    const blob =
+      variant === 'thumb'
+        ? await fetchGalleryImageBlob(galleryItemId, undefined, 'thumb')
+        : await fetchGalleryImageBlob(galleryItemId)
     const url = URL.createObjectURL(blob)
     await decodeObjectUrl(url)
     if (cacheEpoch !== epoch || sessionFingerprint() !== session) {
@@ -194,12 +203,16 @@ export const __galleryImageCacheTestUtils = {
 }
 
 /** Lazy authenticated object URL for a published Runway gallery image. */
-export function useAuthGalleryImage(galleryItemId: string | null | undefined, enabled = true): {
+export function useAuthGalleryImage(
+  galleryItemId: string | null | undefined,
+  enabled = true,
+  variant: GalleryImageVariant = 'full',
+): {
   url: string | null
   error: string | null
   loading: boolean
 } {
-  const cached = enabled && galleryItemId ? peekGalleryImageUrl(galleryItemId) : null
+  const cached = enabled && galleryItemId ? peekGalleryImageUrl(galleryItemId, variant) : null
   const [url, setUrl] = useState<string | null>(cached)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(Boolean(enabled && galleryItemId && !cached))
@@ -211,7 +224,7 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
       setLoading(false)
       return
     }
-    const hit = peekGalleryImageUrl(galleryItemId)
+    const hit = peekGalleryImageUrl(galleryItemId, variant)
     if (hit) {
       setUrl(hit)
       setError(null)
@@ -221,7 +234,7 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
     let cancelled = false
     setLoading(true)
     setError(null)
-    void loadGalleryImage(galleryItemId)
+    void loadGalleryImage(galleryItemId, variant)
       .then((nextUrl) => {
         if (cancelled) return
         setUrl(nextUrl)
@@ -232,7 +245,7 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
         const message = err instanceof Error ? err.message : 'Could not load image'
         // A real session change drops this load; retry once the new session is bound.
         if (/session changed/i.test(message) && tokenStore.get()) {
-          void loadGalleryImage(galleryItemId)
+          void loadGalleryImage(galleryItemId, variant)
             .then((nextUrl) => {
               if (cancelled) return
               setUrl(nextUrl)
@@ -253,7 +266,7 @@ export function useAuthGalleryImage(galleryItemId: string | null | undefined, en
     return () => {
       cancelled = true
     }
-  }, [galleryItemId, enabled])
+  }, [galleryItemId, enabled, variant])
 
   const displayUrl = cached || url
   useEffect(() => {
