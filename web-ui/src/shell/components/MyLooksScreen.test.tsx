@@ -380,6 +380,7 @@ describe('MyLooksScreen', () => {
     const stats = await screen.findByTestId('look-stats-look-a')
     expect(stats).toHaveTextContent('0')
     expect(stats).toHaveTextContent('—')
-    expect(stats).toHaveTextContent('✨ Just published')
+    expect(stats).toHaveTextContent('✨ Get some love')
+    expect(stats).not.toHaveTextContent('Just published')
   })
 })

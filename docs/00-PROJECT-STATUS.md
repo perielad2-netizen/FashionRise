@@ -18,7 +18,7 @@
 
 **Branch:** `cursor/social-phase3-recognition-77c6` · from `main` `9cbf7763` · **not merged · not deployed**.
 
-**My Looks:** published looks show compact real counts: ❤️ Likes, ⭐ average rating, 💬 Comments. Tapping the stats opens the public look. New looks keep honest zeros and a short **✨ Just published**.
+**My Looks:** published looks show compact real counts: ❤️ Likes, ⭐ average rating, 💬 Comments. Tapping the stats opens the public look. Looks with zero engagement keep honest zeros and a short **✨ Get some love**. Zero engagement does not mean the look was just published.
 
 **Rankings:** existing Top order stays. Leading looks keep gold / silver / bronze badges and a stronger lead card. Rank rows show likes, rating, and comments from real gallery data.
 

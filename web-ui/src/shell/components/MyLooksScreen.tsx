@@ -116,7 +116,7 @@ function LookEngagementStats({
           {comments}
         </span>
       </span>
-      {lookIsNew(look) ? <small className={styles.lookStatsNew}>✨ Just published</small> : null}
+      {lookIsNew(look) ? <small className={styles.lookStatsNew}>✨ Get some love</small> : null}
     </button>
   )
 }
