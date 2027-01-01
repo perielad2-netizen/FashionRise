@@ -102,17 +102,19 @@ function LookEngagementStats({
         onOpen?.(look.runway_item_id as string)
       }}
     >
-      <span>
-        <Heart size={12} aria-hidden />
-        {likes}
-      </span>
-      <span>
-        <Star size={12} aria-hidden />
-        {rating}
-      </span>
-      <span>
-        <MessageCircle size={12} aria-hidden />
-        {comments}
+      <span className={styles.lookStatsRow}>
+        <span>
+          <Heart size={12} aria-hidden />
+          {likes}
+        </span>
+        <span>
+          <Star size={12} aria-hidden />
+          {rating}
+        </span>
+        <span>
+          <MessageCircle size={12} aria-hidden />
+          {comments}
+        </span>
       </span>
       {lookIsNew(look) ? <small className={styles.lookStatsNew}>✨ Just published</small> : null}
     </button>
