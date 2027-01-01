@@ -1555,4 +1555,183 @@ describe('RunwayScreen', () => {
       expect(postGalleryComment).toHaveBeenCalledWith('discover-1', 'Love it! Soft drape'),
     )
   })
+
+  it('keeps the community average visible and highlights the personal rating', async () => {
+    listGallery.mockImplementation(async (opts?: { sort?: string }) => {
+      if (opts?.sort === 'discover') {
+        return [
+          {
+            ...circleItem,
+            id: 'discover-1',
+            title: 'Discover look',
+            user_id: 'creator-a',
+            username: 'atelier_a',
+            rating_average: 8.5,
+            rating_count: 2,
+            my_score: 7,
+          },
+        ]
+      }
+      return []
+    })
+    rateGalleryItem.mockResolvedValue({
+      id: 'rating-2',
+      gallery_item_id: 'discover-1',
+      user_id: 'viewer-1',
+      score: 9,
+      created_at: '2026-11-07T00:00:00Z',
+      updated_at: '2026-11-07T00:00:00Z',
+    })
+    getGalleryItem.mockResolvedValue({
+      ...circleItem,
+      id: 'discover-1',
+      title: 'Discover look',
+      user_id: 'creator-a',
+      username: 'atelier_a',
+      rating_average: 8.7,
+      rating_count: 3,
+      my_score: 9,
+    })
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    const rateBtn = await screen.findByTestId('runway-rate-discover-1')
+    expect(rateBtn).toHaveTextContent('8.5')
+    fireEvent.click(rateBtn)
+    const sheet = await screen.findByTestId('rate-look-sheet')
+    expect(within(sheet).getByRole('button', { name: 'Rate 7' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Rate 9' }))
+    expect(await screen.findByText('Rated 9/10 ⭐')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('runway-rate-discover-1')).toHaveTextContent('8.7'))
+    expect(screen.getByTestId('runway-rate-discover-1')).not.toHaveTextContent(/^9$/)
+
+    fireEvent.click(screen.getByTestId('runway-rate-discover-1'))
+    const again = await screen.findByTestId('rate-look-sheet')
+    expect(within(again).getByRole('button', { name: 'Rate 9' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows a rating confirmation only after the server confirms', async () => {
+    let resolveRate: ((value: unknown) => void) | undefined
+    rateGalleryItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRate = resolve
+        }),
+    )
+    getGalleryItem.mockResolvedValue({
+      ...circleItem,
+      id: 'discover-1',
+      title: 'Discover look',
+      my_score: 9,
+      rating_average: 9,
+      rating_count: 1,
+    })
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/Score Discover look from 1 to 10/i))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 9' }))
+    expect(screen.queryByText('Rated 9/10 ⭐')).not.toBeInTheDocument()
+    resolveRate?.({
+      id: 'rating-3',
+      gallery_item_id: 'discover-1',
+      user_id: 'viewer-1',
+      score: 9,
+      created_at: '2026-11-07T00:00:00Z',
+      updated_at: '2026-11-07T00:00:00Z',
+    })
+    expect(await screen.findByText('Rated 9/10 ⭐')).toBeInTheDocument()
+  })
+
+  it('lets like, rate, and comment run together and keeps a failed comment draft', async () => {
+    let resolveLike: ((value?: unknown) => void) | undefined
+    let resolveRate: ((value?: unknown) => void) | undefined
+    likeGalleryItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLike = resolve
+        }),
+    )
+    rateGalleryItem.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRate = resolve
+        }),
+    )
+    postGalleryComment.mockRejectedValueOnce(new Error('offline'))
+    getGalleryItem.mockResolvedValue({
+      ...circleItem,
+      id: 'discover-1',
+      title: 'Discover look',
+      liked_by_me: true,
+      likes_count: 1,
+      my_score: 8,
+      rating_average: 8,
+      rating_count: 1,
+    })
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Like look/i }))
+    fireEvent.click(screen.getByLabelText(/Score Discover look from 1 to 10/i))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 8' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Comments' }))
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByLabelText(/Add a comment/i)
+    fireEvent.change(input, { target: { value: 'Keep this draft' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Send$/i }))
+
+    expect(likeGalleryItem).toHaveBeenCalledTimes(1)
+    expect(rateGalleryItem).toHaveBeenCalledWith('discover-1', 8)
+    await waitFor(() => expect(postGalleryComment).toHaveBeenCalledWith('discover-1', 'Keep this draft'))
+    expect(within(dialog).getByLabelText(/Add a comment/i)).toHaveValue('Keep this draft')
+    expect(screen.queryByText('Rated 8/10 ⭐')).not.toBeInTheDocument()
+
+    resolveLike?.()
+    resolveRate?.({
+      id: 'rating-4',
+      gallery_item_id: 'discover-1',
+      user_id: 'viewer-1',
+      score: 8,
+      created_at: '2026-11-07T00:00:00Z',
+      updated_at: '2026-11-07T00:00:00Z',
+    })
+    expect(await screen.findByText('Rated 8/10 ⭐')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
+  })
+
+  it('ignores a stale like refresh after a newer unlike', async () => {
+    let resolveFirstRefresh: ((value: unknown) => void) | undefined
+    let refreshCalls = 0
+    likeGalleryItem.mockResolvedValue(undefined)
+    unlikeGalleryItem.mockResolvedValue(undefined)
+    getGalleryItem.mockImplementation(() => {
+      refreshCalls += 1
+      if (refreshCalls === 1) {
+        return new Promise((resolve) => {
+          resolveFirstRefresh = resolve
+        })
+      }
+      return Promise.resolve({
+        ...circleItem,
+        id: 'discover-1',
+        title: 'Discover look',
+        liked_by_me: false,
+        likes_count: 0,
+      })
+    })
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Like look/i }))
+    expect(await screen.findByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Unlike look/i }))
+    expect(await screen.findByRole('button', { name: /Like look/i })).toBeInTheDocument()
+    resolveFirstRefresh?.({
+      ...circleItem,
+      id: 'discover-1',
+      title: 'Discover look',
+      liked_by_me: true,
+      likes_count: 1,
+    })
+    await waitFor(() => expect(getGalleryItem).toHaveBeenCalled())
+    expect(screen.getByRole('button', { name: /Like look/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Unlike look/i })).not.toBeInTheDocument()
+  })
 })

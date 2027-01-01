@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/studio/ConfirmDialog'
+import { communityRatingText, mergePendingEngagement } from '@/shell/engagementState'
 import { isFreshLook } from '@/shell/freshLook'
 import { insertQuickComment, QUICK_COMMENTS } from '@/shell/quickComments'
 import { RateLookSheet } from '@/shell/components/RateLookSheet'
@@ -2120,11 +2121,17 @@ function RunwayCard({
   const [heartPulseKey, setHeartPulseKey] = useState(0)
   const likeLockRef = useRef(false)
   const scoreLockRef = useRef(false)
+  const commentLockRef = useRef(false)
+  const likeSeqRef = useRef(0)
+  const scoreSeqRef = useRef(0)
+  const pendingLikeRef = useRef<{ liked: boolean; count: number } | null>(null)
+  const pendingScoreRef = useRef<{ score: number | null } | null>(null)
   const [rateOpen, setRateOpen] = useState(false)
   const [rateNotice, setRateNotice] = useState<string | null>(null)
-  const [busy, setBusy] = useState<
-    'like' | 'score' | 'comment' | 'follow' | 'tryon' | 'unpublish' | null
-  >(null)
+  const [likePending, setLikePending] = useState(false)
+  const [scorePending, setScorePending] = useState(false)
+  const [commentPending, setCommentPending] = useState(false)
+  const [busy, setBusy] = useState<'follow' | 'tryon' | 'unpublish' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
   const [unpublishConfirmOpen, setUnpublishConfirmOpen] = useState(false)
@@ -2359,11 +2366,28 @@ function RunwayCard({
     return () => observer.disconnect()
   }, [isOwn, item.id, onVisibleImpression])
 
+  const commentSeqRef = useRef(0)
   const refreshItem = useCallback(async () => {
-    const fresh = await getGalleryItem(item.id)
-    onItemChange(fresh)
-    return fresh
-  }, [item.id, onItemChange])
+    const id = itemRef.current.id
+    const likeSeq = likeSeqRef.current
+    const scoreSeq = scoreSeqRef.current
+    const commentSeq = commentSeqRef.current
+    const fresh = await getGalleryItem(id)
+    if (itemRef.current.id !== id) return fresh
+    const merged = mergePendingEngagement(
+      fresh,
+      pendingLikeRef.current,
+      pendingScoreRef.current,
+      itemRef.current,
+      {
+        like: likeSeq !== likeSeqRef.current,
+        score: scoreSeq !== scoreSeqRef.current,
+        comment: commentSeq !== commentSeqRef.current,
+      },
+    )
+    onItemChange(merged)
+    return merged
+  }, [onItemChange])
 
   const openComments = useCallback(() => {
     setCommentFocusNotice(null)
@@ -2396,37 +2420,44 @@ function RunwayCard({
   const onToggleLike = useCallback(async () => {
     if (!canReact || likeLockRef.current) return
     likeLockRef.current = true
-    setBusy('like')
+    const seq = ++likeSeqRef.current
+    setLikePending(true)
     setActionError(null)
     setHeartPulseKey((n) => n + 1)
     const current = itemRef.current
     const prevLiked = Boolean(current.liked_by_me)
     const prevCount = current.likes_count
+    const nextLiked = !prevLiked
+    const nextCount = Math.max(0, prevCount + (prevLiked ? -1 : 1))
+    pendingLikeRef.current = { liked: nextLiked, count: nextCount }
     onItemChange({
       ...current,
-      liked_by_me: !prevLiked,
-      likes_count: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
+      liked_by_me: nextLiked,
+      likes_count: nextCount,
     })
     try {
       if (prevLiked) await unlikeGalleryItem(current.id)
       else await likeGalleryItem(current.id)
     } catch (err) {
+      if (seq !== likeSeqRef.current) return
+      pendingLikeRef.current = null
       const latest = itemRef.current
       if (latest.id === current.id) {
         onItemChange({ ...latest, liked_by_me: prevLiked, likes_count: prevCount })
       }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like.')
       likeLockRef.current = false
-      setBusy(null)
+      setLikePending(false)
       return
     }
+    if (seq !== likeSeqRef.current) return
+    pendingLikeRef.current = null
+    likeLockRef.current = false
+    setLikePending(false)
     try {
       await refreshItem()
     } catch {
       // The like already saved. Keep the optimistic count if the refresh fails.
-    } finally {
-      likeLockRef.current = false
-      setBusy(null)
     }
   }, [canReact, onItemChange, refreshItem])
 
@@ -2437,10 +2468,12 @@ function RunwayCard({
     const current = itemRef.current
     if (Boolean(current.liked_by_me) || likeLockRef.current) return
     likeLockRef.current = true
-    setBusy('like')
+    const seq = ++likeSeqRef.current
+    setLikePending(true)
     setActionError(null)
     setHeartPulseKey((n) => n + 1)
     const prevCount = current.likes_count
+    pendingLikeRef.current = { liked: true, count: prevCount + 1 }
     onItemChange({
       ...current,
       liked_by_me: true,
@@ -2449,22 +2482,25 @@ function RunwayCard({
     try {
       await likeGalleryItem(current.id)
     } catch (err) {
+      if (seq !== likeSeqRef.current) return
+      pendingLikeRef.current = null
       const latest = itemRef.current
       if (latest.id === current.id) {
         onItemChange({ ...latest, liked_by_me: false, likes_count: prevCount })
       }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like.')
       likeLockRef.current = false
-      setBusy(null)
+      setLikePending(false)
       return
     }
+    if (seq !== likeSeqRef.current) return
+    pendingLikeRef.current = null
+    likeLockRef.current = false
+    setLikePending(false)
     try {
       await refreshItem()
     } catch {
       // Keep the optimistic like if the follow-up read fails.
-    } finally {
-      likeLockRef.current = false
-      setBusy(null)
     }
   }, [canReact, onItemChange, refreshItem])
 
@@ -2544,16 +2580,20 @@ function RunwayCard({
         return
       }
       scoreLockRef.current = true
-      setBusy('score')
+      const seq = ++scoreSeqRef.current
+      setScorePending(true)
       setActionError(null)
       const current = itemRef.current
       const prevScore = current.my_score ?? null
+      pendingScoreRef.current = { score }
       onItemChange({ ...current, my_score: score })
       setRateOpen(false)
-      setRateNotice(`Rated ${score}/10 ⭐`)
+      setRateNotice(null)
       try {
         await rateGalleryItem(current.id, score)
       } catch (err) {
+        if (seq !== scoreSeqRef.current) return
+        pendingScoreRef.current = null
         const latest = itemRef.current
         if (latest.id === current.id) {
           onItemChange({ ...latest, my_score: prevScore })
@@ -2561,16 +2601,18 @@ function RunwayCard({
         setRateNotice(null)
         setActionError(err instanceof ApiError ? err.message : 'Could not save score.')
         scoreLockRef.current = false
-        setBusy(null)
+        setScorePending(false)
         return
       }
+      if (seq !== scoreSeqRef.current) return
+      pendingScoreRef.current = null
+      scoreLockRef.current = false
+      setScorePending(false)
+      setRateNotice(`Rated ${score}/10 ⭐`)
       try {
         await refreshItem()
       } catch {
-        // Rating already saved. Keep the optimistic score if refresh fails.
-      } finally {
-        scoreLockRef.current = false
-        setBusy(null)
+        // Rating already saved. Keep the personal score if refresh fails.
       }
     },
     [canReact, onItemChange, refreshItem],
@@ -2580,12 +2622,14 @@ function RunwayCard({
     async (event: FormEvent) => {
       event.preventDefault()
       const body = draft.trim()
-      if (!body || busy) return
-      setBusy('comment')
+      if (!body || commentLockRef.current) return
+      commentLockRef.current = true
+      setCommentPending(true)
       setActionError(null)
       try {
         const row = await postGalleryComment(item.id, body)
-        setDraft('')
+        commentSeqRef.current += 1
+        setDraft((current) => (current.trim() === body ? '' : current))
         upsertLocalComment({
           ...row,
           likes_count: row.likes_count ?? 0,
@@ -2596,15 +2640,16 @@ function RunwayCard({
       } catch (err) {
         setActionError(err instanceof ApiError ? err.message : 'Could not post comment.')
       } finally {
-        setBusy(null)
+        commentLockRef.current = false
+        setCommentPending(false)
       }
     },
-    [busy, draft, item.id, upsertLocalComment, viewerUsername],
+    [draft, item.id, upsertLocalComment, viewerUsername],
   )
 
   const onToggleCommentLike = useCallback(
     async (comment: GalleryComment) => {
-      if (!viewerId || busy) return
+      if (!viewerId) return
       const liked = Boolean(comment.liked_by_me)
       const prevCount = comment.likes_count ?? 0
       const next = {
@@ -2628,7 +2673,7 @@ function RunwayCard({
       handleRef.current = patchCommentLike(comment.id, next, settle)
       // Overlapping like/unlike on the same comment is rejected by the hook guard.
     },
-    [busy, patchCommentLike, viewerId],
+    [patchCommentLike, viewerId],
   )
 
   const canTryOn =
@@ -2731,7 +2776,7 @@ function RunwayCard({
           }`}
           aria-pressed={liked}
           aria-label={liked ? 'Unlike look' : 'Like look'}
-          aria-busy={busy === 'like'}
+          aria-busy={likePending}
           data-testid={`runway-like-${item.id}`}
           onClick={() => void onToggleLike()}
         >
@@ -2770,13 +2815,7 @@ function RunwayCard({
           <span className={styles.scoreLabelText}>
             <Star size={immersive ? 24 : 12} aria-hidden />
             <span className={immersive ? styles.actionCount : undefined}>
-              {item.my_score
-                ? item.my_score
-                : item.rating_average != null
-                  ? item.rating_average.toFixed(1)
-                  : immersive
-                    ? 'Rate'
-                    : 'Score'}
+              {communityRatingText(item.rating_average, immersive ? 'Rate' : 'Score')}
             </span>
           </span>
         </button>
@@ -3063,7 +3102,7 @@ function RunwayCard({
       <RateLookSheet
         open={rateOpen}
         currentScore={item.my_score ?? null}
-        busy={busy === 'score'}
+        busy={scorePending}
         onClose={() => setRateOpen(false)}
         onPick={(score) => void onScore(score)}
       />
@@ -3244,7 +3283,6 @@ function RunwayCard({
                     value={draft}
                     maxLength={500}
                     placeholder="Add a comment…"
-                    disabled={busy === 'comment'}
                     autoFocus
                     autoComplete="off"
                     autoCorrect="off"
@@ -3264,10 +3302,10 @@ function RunwayCard({
                   <button
                     type="submit"
                     className={styles.commentSend}
-                    disabled={busy === 'comment' || !draft.trim()}
-                    aria-busy={busy === 'comment'}
+                    disabled={commentPending || !draft.trim()}
+                    aria-busy={commentPending}
                   >
-                    {busy === 'comment' ? 'Sending…' : 'Send'}
+                    {commentPending ? 'Sending…' : 'Send'}
                   </button>
                   </div>
                 </form>
