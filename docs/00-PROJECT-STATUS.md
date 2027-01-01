@@ -9,9 +9,26 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 11:15 Asia/Jerusalem — Social Engagement Phase 1 final verification ready for owner approval · not merged · not deployed · KISS
+**Last updated:** 2027-01-01 12:04 Asia/Jerusalem — Social Engagement Phase 1 merged and deployed to production web · awaiting owner Samsung testing · KISS
 
-**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` / PR #613 for final approval. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+**Current stop:** Phase 1 is live on the production web app. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store builds. Await owner Samsung testing and approval.
+
+
+## LIVE — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)
+
+**Merged:** publishing PR **#614** `cursor/magic-result-publish-77c6` @ `e4cadc90` landed first as `bb6a30d9`. Phase 1 PR **#613** was then retargeted to `main` and merged as **`d0b27e7e`**. The Phase 1 tree matches `main`.
+
+**Deployed:** backend `/opt/fashionrise/src` @ `d0b27e7e` · Alembic **051** unchanged · API restart only · frontend `/var/www/fashionrise/releases/d0b27e7e-social-phase1` · `/version.json`=`d0b27e7e` · `https://fashionrise.app/version.json` matches. Canvas 2.0 and Studio Lab services stayed active. No native release. No paid AI. No production publish or unpublish.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/cf26c46d-fashionrise-feed-preload /var/www/fashionrise/current && nginx -t && systemctl reload nginx`
+
+**Rollback BE:** `cd /opt/fashionrise/src && git checkout --detach 8d84e095 && systemctl restart fashionrise-api`
+
+**Pre-merge regression:** known failing frontend files were identical on `main` `c2e867d2` and publishing `e4cadc90` (43 failed / 23 passed). Phase 1 was 42 failed / 24 passed; the only difference was the flaky Techpack PDF validity case. Phase 1 targeted frontend tests passed 45/45. Look-publish backend tests passed 6/6 on main and publishing, and 8/8 on Phase 1 including thumbnail tests.
+
+**Production checks:** public `/health` and `/ready` 200. Loopback API health and ready 200 after restart. API journal since restart has no ERROR or traceback. Unauthenticated gallery image and `variant=thumb` return 401. One public trending look generated a 360×540 JPEG of 20,120 bytes from a 1024×1536 original of 1,604,532 bytes, with no leftover temp files. The live bundle contains `variant=thumb`, Trending, Start creating, Publish to FashionRise, You're live, and Remove from FashionRise. A logged-out browser shows the sign-in screen, so Home thumbnails, Start creating, Magic and Try On result actions, publish consent, My Looks, the mobile header, and canvas were not exercised in a signed-in session. Owner Samsung testing is the remaining check.
+
+**Backup:** `/root/fashionrise-backups/phase1-social-20270101T095230Z`
 
 
 ## REVIEW — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)
