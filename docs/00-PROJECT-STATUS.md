@@ -9,14 +9,16 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 14:40 Asia/Jerusalem — Social Engagement Phase 3 visually approved · not deployed · KISS
+**Last updated:** 2027-01-01 15:18 Asia/Jerusalem — Social Engagement Phase 3 live · awaiting Samsung test · KISS
 
-**Current stop:** Phase 2 is live, Samsung-tested, and fully accepted. Phase 3 visual review is approved. The review branch is not merged or deployed. Do not start Phase 4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
+**Current stop:** Phase 3 is merged and deployed to production web and API. Stop for owner Samsung testing. Do not start Phase 4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
 
 
-## REVIEW — Social Engagement Phase 3: recognition (2027-01-01 Asia/Jerusalem)
+## LIVE — Social Engagement Phase 3: recognition (#617) (2027-01-01 Asia/Jerusalem)
 
-**Branch:** `cursor/social-phase3-recognition-77c6` · from `main` `9cbf7763` · visual review approved · **not merged · not deployed**.
+**Merged + deployed:** PR [#617](https://github.com/perielad2-netizen/FashionRise/pull/617) approved head **`26533429`** · merge **`4bee63e6`** · FE `/var/www/fashionrise/releases/4bee63e6-social-phase3` · `/version.json`=`4bee63e6` · BE `/opt/fashionrise/src` @ **`4bee63e6`** · API `/health` ok · `/ready` database ok. No database migration. No native store release.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/8cdd9ba0-social-phase2 /var/www/fashionrise/current && nginx -t && systemctl reload nginx` · preserved release `/var/www/fashionrise/releases/8cdd9ba0-social-phase2` · previous backend **`d0b27e7e`** · backup `/var/backups/fashionrise/social-phase3-20270101T131725Z/ROLLBACK.sh`
 
 **My Looks:** published looks show compact real counts: ❤️ Likes, ⭐ average rating, 💬 Comments. Tapping the stats opens the public look. Looks with zero engagement keep honest zeros and a short **✨ Get some love**. Zero engagement does not mean the look was just published.
 
@@ -25,6 +27,8 @@
 **Recognition:** existing rank and designer tier badges stay. Newcomers keep a positive badge.
 
 **Unchanged:** Stars, Canvas, Studio Lab, AI, notifications, and ranking rules. No fake engagement. No new rewards. Phase 4 not started.
+
+**Live verify:** public `/version.json` and app shell report **`4bee63e6`**. Loopback `/health` **ok** and `/ready` database **ok**. Unauthenticated `GET /api/v1/looks` returns **401**. `fashionrise-api`, nginx, and `fashionrise-ai-worker@{1,6}` **active**. Previous FE release and backend commit kept for rollback. Owner Samsung testing is next.
 
 ## LIVE — Social Engagement Phase 2: likes, ratings, comments (#616) (2027-01-01 Asia/Jerusalem)
 
