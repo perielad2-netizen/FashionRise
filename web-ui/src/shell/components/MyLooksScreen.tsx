@@ -114,7 +114,7 @@ function LookEngagementStats({
         <MessageCircle size={12} aria-hidden />
         {comments}
       </span>
-      {lookIsNew(look) ? <span className={styles.lookStatsNew}>✨ Just published</span> : null}
+      {lookIsNew(look) ? <small className={styles.lookStatsNew}>✨ Just published</small> : null}
     </button>
   )
 }

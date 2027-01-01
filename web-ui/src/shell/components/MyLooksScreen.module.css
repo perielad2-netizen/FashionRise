@@ -383,11 +383,11 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 2;
+  z-index: 3;
   display: grid;
   gap: 8px;
-  padding: 48px 10px 10px;
-  background: linear-gradient(180deg, transparent 0%, rgba(8, 7, 12, 0.88) 42%, rgba(8, 7, 12, 0.96) 100%);
+  padding: 56px 10px 10px;
+  background: linear-gradient(180deg, transparent 0%, rgba(8, 7, 12, 0.88) 36%, rgba(8, 7, 12, 0.96) 100%);
 }
 
 .tileCopy {
@@ -413,7 +413,7 @@
 
 .lookStats {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -422,7 +422,7 @@
   border: 0;
   background: transparent;
   color: #ffe4f1;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
@@ -431,12 +431,14 @@
 .lookStats span {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 .lookStatsNew {
+  flex-basis: 100%;
   color: #f9a8d4;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 650;
 }
 
