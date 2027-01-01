@@ -9,14 +9,16 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 13:36 Asia/Jerusalem — Social Engagement Phase 2 stale-refresh race fixed · ready for merge and deployment · not merged · not deployed · KISS
+**Last updated:** 2027-01-01 13:43 Asia/Jerusalem — Social Engagement Phase 2 live · awaiting owner Samsung test · KISS
 
-**Current stop:** Phase 1 is live, Samsung-tested, and accepted. Phase 2 visual design is approved. PR #616 / `cursor/social-phase2-engagement-77c6` is ready for merge and deployment. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged.
+**Current stop:** Phase 2 is merged and deployed to production web. Stop for owner Samsung testing. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
 
 
-## REVIEW — Social Engagement Phase 2: likes, ratings, comments (2027-01-01 Asia/Jerusalem)
+## LIVE — Social Engagement Phase 2: likes, ratings, comments (#616) (2027-01-01 Asia/Jerusalem)
 
-**Branch:** `cursor/social-phase2-engagement-77c6` · PR #616 · starts from `main` @ `d0b27e7e` · **not merged · not deployed**.
+**Merged + deployed:** PR [#616](https://github.com/perielad2-netizen/FashionRise/pull/616) approved head **`81faff7c`** · merge **`8cdd9ba0`** · FE `/var/www/fashionrise/releases/8cdd9ba0-social-phase2` · `/version.json`=`8cdd9ba0` · API `/health` ok · `/ready` database ok. Backend unchanged at **`d0b27e7e`**. No native store release.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/d0b27e7e-social-phase1 /var/www/fashionrise/current && nginx -t && systemctl reload nginx` · preserved release `/var/www/fashionrise/releases/d0b27e7e-social-phase1` · backup `/var/backups/fashionrise/social-phase2-20270101T114217Z/ROLLBACK.sh`
 
 **Likes:** double-tap like and the existing heart burst stay. The heart button fills immediately, with a short pulse. A lock ignores a second tap while the request is in flight. A failed like or unlike restores the previous heart and count.
 
@@ -33,6 +35,8 @@
 **Unchanged:** canvas, Studio Lab, Stars, AI generation, publishing consent, ranking, and database schema. No paid AI. No production engagement.
 
 **Verify:** Fresh look, quick-comment, rating-sheet, community-average, like-lock, independent requests, stale-refresh, pending-mutation refresh, rollback, live comments, and notification destination tests; `tsc -b`; production `npm run build`. Chrome at 360×601 and 390×844 against local mock looks with delayed and failed requests. Rapid like taps sent one request. Like, rate, and comment ran together. Failed like, unlike, rating, and comment restored the previous state and kept the comment draft. Rating change, community average, personal highlight, and notification URLs were checked. No production likes, ratings, or comments.
+
+**Live verify:** public `/version.json` and app shell report **`8cdd9ba0`**. Loopback `/health` **ok** and `/ready` database **ok**. `fashionrise-api` and `fashionrise-ai-worker@{1..6}` **active**. Previous FE release kept for rollback. Owner Samsung testing is next.
 
 ---
 
