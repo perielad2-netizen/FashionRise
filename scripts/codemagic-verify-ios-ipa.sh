@@ -133,6 +133,13 @@ if [ "$BUNDLE_ID" != "$EXPECTED_BUNDLE_ID" ]; then
   exit 1
 fi
 
+ENCRYPTION="$(read_plist_key ITSAppUsesNonExemptEncryption || true)"
+echo "IPA ITSAppUsesNonExemptEncryption=$ENCRYPTION (expected=false)"
+if [ "$ENCRYPTION" != "false" ] && [ "$ENCRYPTION" != "0" ]; then
+  echo "ERROR: IPA must declare ITSAppUsesNonExemptEncryption=false for App Store review submit"
+  exit 1
+fi
+
 # App icon must be compiled into the bundle. Modern Xcode stores it in Assets.car;
 # older layouts may also emit AppIcon*.png beside the binary.
 APP_DIR="$(dirname "$PLIST")"
