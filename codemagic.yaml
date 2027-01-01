@@ -192,6 +192,8 @@ workflows:
         auth: integration
         submit_to_testflight: false
         submit_to_app_store: true
+        # 1.0.3 is already WAITING_FOR_REVIEW; cancel that submission so this build can be attached.
+        cancel_previous_submissions: true
         release_type: AFTER_APPROVAL
 
   # ---------------------------------------------------------------------------
