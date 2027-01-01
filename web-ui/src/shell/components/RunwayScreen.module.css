@@ -607,6 +607,8 @@
   background: transparent;
   color: #fff;
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.65);
+  font: inherit;
+  cursor: pointer;
 }
 
 .immersiveScore .scoreLabelText {
@@ -1472,6 +1474,52 @@
   color: #fecdd3;
 }
 
+.likeBtnPulse svg {
+  animation: frHeartPop 280ms ease;
+}
+
+@keyframes frHeartPop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.freshBadge {
+  position: absolute;
+  /* Clear the floating shell hamburger so the full label stays readable. */
+  top: calc(12px + var(--fr-safe-top, env(safe-area-inset-top, 0px)));
+  left: calc(58px + env(safe-area-inset-left, 0px));
+  z-index: 3;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 14, 20, 0.55);
+  color: #f8f4ee;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.rateNotice {
+  margin: 6px 0 0;
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .likeBtnPulse svg {
+    animation: none;
+  }
+}
+
 .likeBtn:disabled,
 .likeBtnOn:disabled,
 .scoreSelect:disabled {
@@ -1484,12 +1532,14 @@
   align-items: center;
   gap: 5px;
   min-height: 28px;
-  padding: 0 4px 0 8px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.04);
   color: var(--fr-muted);
+  font: inherit;
   font-size: 11px;
+  cursor: pointer;
 }
 
 .scoreLabelText {
@@ -1838,6 +1888,8 @@
   max-height: min(88dvh, 720px);
   max-height: min(88dvh, var(--fr-visible-height, 88dvh), 720px);
   margin: 0 auto;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   border-radius: 22px 22px 18px 18px;
   border: 1px solid rgba(244, 114, 182, 0.22);
   background:
@@ -1932,11 +1984,52 @@
 
 .chatForm {
   display: flex;
+  flex-direction: column;
   gap: 8px;
-  align-items: center;
+  min-width: 0;
+  max-width: 100%;
   padding: 10px 14px 14px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(0, 0, 0, 0.18);
+}
+
+.chatFormRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.quickRow {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+.quickRow::-webkit-scrollbar {
+  display: none;
+}
+
+.quickChip {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f8f4ee;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
 .chatError {

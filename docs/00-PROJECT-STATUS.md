@@ -9,9 +9,30 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 11:15 Asia/Jerusalem — Social Engagement Phase 1 final verification ready for owner approval · not merged · not deployed · KISS
+**Last updated:** 2027-01-01 12:51 Asia/Jerusalem — Social Engagement Phase 2 ready for visual review · not merged · not deployed · KISS
 
-**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` / PR #613 for final approval. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+**Current stop:** Phase 1 is live, Samsung-tested, and accepted. Phase 2 Social Engagement is on `cursor/social-phase2-engagement-77c6` for visual review. Do not start Phase 3–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+
+
+## REVIEW — Social Engagement Phase 2: likes, ratings, comments (2027-01-01 Asia/Jerusalem)
+
+**Branch:** `cursor/social-phase2-engagement-77c6` · starts from `main` @ `d0b27e7e` · **not merged · not deployed**.
+
+**Likes:** double-tap like and the existing heart burst stay. The heart button fills immediately, with a short pulse. A lock ignores a second tap while the request is in flight. A failed like or unlike restores the previous heart and count.
+
+**Ratings:** the native 1–10 dropdown is replaced by a compact bottom sheet titled **Rate this look ✨**. Numbers 1–10 sit in two rows of large taps. The current rating is highlighted. The look stays visible behind the sheet. Tapping a number submits immediately and shows **Rated 9/10 ⭐**. Ratings can still be changed. Existing scoring rules and backend stay.
+
+**Quick comments:** a horizontally scrollable row above the existing input offers 🔥 😍 ❤️ 👏 ✨ Love it! I'd wear this! So creative! A tap inserts the suggestion. Send still publishes. Suggestions can be combined with custom text. Live comments, moderation, and comment likes stay. An empty thread shows **Be the first 💬**.
+
+**Fresh look:** recently published looks (≤ 72 hours) with little real engagement (likes + ratings + comments ≤ 2) can show a small **✨ Fresh look** badge. The badge stays hidden when a rank badge is present. Discover ranking is unchanged. Counts are not invented.
+
+**Notifications:** existing like, rating, and comment notifications are reused. A like or rating tap opens `/studio/fashionrise?item=<id>`. A comment tap opens the same look with comments. Duplicate destinations were already collapsed by the existing push handler.
+
+**Unchanged:** canvas, Studio Lab, Stars, AI generation, publishing consent, and database schema. No paid AI. No production engagement.
+
+**Verify:** Fresh look, quick-comment, rating-sheet, like-lock, rollback, and notification destination tests; `tsc -b`. Chrome at 360×601, 390×844, tablet, and desktop against local mock looks. Rapid like taps sent one request. Failed like, unlike, and rating restored the previous state. Rating change, quick comments plus custom text, Send, and a short keyboard-height viewport were checked. Like and comment notification URLs opened the matching look. No production likes, ratings, or comments.
+
+---
 
 
 ## REVIEW — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)

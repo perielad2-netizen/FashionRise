@@ -969,13 +969,49 @@
 
 .lookScoreLabel {
   padding-right: 8px;
+  cursor: pointer;
+  font: inherit;
 }
 
-.lookScoreSelect {
-  border: 0;
-  background: transparent;
-  color: inherit;
+.lookSocialPulse svg {
+  animation: frLookHeartPop 280ms ease;
+}
+
+@keyframes frLookHeartPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+
+.quickRow {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+.quickChip {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #f8f4ee;
   font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lookSocialPulse svg {
+    animation: none;
+  }
 }
 
 .lookComments {

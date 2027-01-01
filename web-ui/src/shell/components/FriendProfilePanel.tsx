@@ -32,6 +32,8 @@ import {
   type PublicProfile,
 } from '@/services/profilesApi'
 import { AvatarCropDialog } from './AvatarCropDialog'
+import { RateLookSheet } from './RateLookSheet'
+import { insertQuickComment, QUICK_COMMENTS } from '@/shell/quickComments'
 import styles from './FriendProfilePanel.module.css'
 
 /** Minimal designer identity — friends circle or gallery creator. */
@@ -921,6 +923,25 @@ function PublishedLookLightbox({
   const [actionError, setActionError] = useState<string | null>(null)
   const [comments, setComments] = useState<GalleryComment[] | null>(null)
   const [draft, setDraft] = useState('')
+  const [rateOpen, setRateOpen] = useState(false)
+  const [rateNotice, setRateNotice] = useState<string | null>(null)
+  const [heartPulse, setHeartPulse] = useState(false)
+  const likeLockRef = useRef(false)
+  const scoreLockRef = useRef(false)
+  const itemRef = useRef(item)
+  itemRef.current = item
+
+  useEffect(() => {
+    if (!rateNotice) return
+    const timer = window.setTimeout(() => setRateNotice(null), 1600)
+    return () => window.clearTimeout(timer)
+  }, [rateNotice])
+
+  useEffect(() => {
+    if (!heartPulse) return
+    const timer = window.setTimeout(() => setHeartPulse(false), 280)
+    return () => window.clearTimeout(timer)
+  }, [heartPulse])
 
   useEffect(() => {
     if (mediaGone) onUnavailable()
@@ -947,37 +968,75 @@ function PublishedLookLightbox({
   }, [item.id, onItemChange])
 
   const onToggleLike = useCallback(async () => {
-    if (!canReact || busy) return
+    if (!canReact || likeLockRef.current) return
+    likeLockRef.current = true
     setBusy('like')
     setActionError(null)
+    setHeartPulse(true)
+    const current = itemRef.current
+    const prevLiked = Boolean(current.liked_by_me)
+    const prevCount = current.likes_count ?? 0
+    onItemChange({
+      ...current,
+      liked_by_me: !prevLiked,
+      likes_count: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
+    })
     try {
-      if (item.liked_by_me) await unlikeGalleryItem(item.id)
-      else await likeGalleryItem(item.id)
-      await refresh()
+      if (prevLiked) await unlikeGalleryItem(current.id)
+      else await likeGalleryItem(current.id)
     } catch (err) {
+      const latest = itemRef.current
+      if (latest.id === current.id) {
+        onItemChange({ ...latest, liked_by_me: prevLiked, likes_count: prevCount })
+      }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like')
+      likeLockRef.current = false
+      setBusy(null)
+      return
+    }
+    try {
+      await refresh()
+    } catch {
+      // Like already saved.
     } finally {
+      likeLockRef.current = false
       setBusy(null)
     }
-  }, [busy, canReact, item.id, item.liked_by_me, refresh])
+  }, [canReact, onItemChange, refresh])
 
   const onScore = useCallback(
-    async (value: string) => {
-      if (!canReact || busy) return
-      const score = Number(value)
-      if (!Number.isFinite(score) || score < 1 || score > 10) return
+    async (score: number) => {
+      if (!canReact || scoreLockRef.current) return
+      if (!Number.isInteger(score) || score < 1 || score > 10) return
+      scoreLockRef.current = true
       setBusy('score')
       setActionError(null)
+      const current = itemRef.current
+      const prevScore = current.my_score ?? null
+      onItemChange({ ...current, my_score: score })
+      setRateOpen(false)
+      setRateNotice(`Rated ${score}/10 ⭐`)
       try {
-        await rateGalleryItem(item.id, score)
-        await refresh()
+        await rateGalleryItem(current.id, score)
       } catch (err) {
+        const latest = itemRef.current
+        if (latest.id === current.id) onItemChange({ ...latest, my_score: prevScore })
+        setRateNotice(null)
         setActionError(err instanceof ApiError ? err.message : 'Could not save score')
+        scoreLockRef.current = false
+        setBusy(null)
+        return
+      }
+      try {
+        await refresh()
+      } catch {
+        // Rating already saved.
       } finally {
+        scoreLockRef.current = false
         setBusy(null)
       }
     },
-    [busy, canReact, item.id, refresh],
+    [canReact, onItemChange, refresh],
   )
 
   const onSendComment = useCallback(async () => {
@@ -1037,9 +1096,11 @@ function PublishedLookLightbox({
           {canReact ? (
             <button
               type="button"
-              className={item.liked_by_me ? styles.lookSocialOn : styles.lookSocialBtn}
+              className={`${item.liked_by_me ? styles.lookSocialOn : styles.lookSocialBtn}${
+                heartPulse ? ` ${styles.lookSocialPulse}` : ''
+              }`}
               aria-pressed={Boolean(item.liked_by_me)}
-              disabled={busy === 'like'}
+              aria-busy={busy === 'like'}
               onClick={() => void onToggleLike()}
             >
               <Heart size={16} aria-hidden fill={item.liked_by_me ? 'currentColor' : 'none'} />
@@ -1052,25 +1113,20 @@ function PublishedLookLightbox({
             </span>
           )}
           {canReact ? (
-            <label className={styles.lookScoreLabel}>
+            <button
+              type="button"
+              className={styles.lookScoreLabel}
+              aria-label="Rate look from 1 to 10"
+              aria-haspopup="dialog"
+              aria-expanded={rateOpen}
+              onClick={() => {
+                setActionError(null)
+                setRateOpen(true)
+              }}
+            >
               <Star size={16} aria-hidden />
-              <select
-                className={styles.lookScoreSelect}
-                aria-label="Rate look from 1 to 10"
-                value={item.my_score ?? ''}
-                disabled={busy === 'score'}
-                onChange={(e) => void onScore(e.target.value)}
-              >
-                <option value="" disabled>
-                  {item.my_score ? `Yours ${item.my_score}` : 'Rate'}
-                </option>
-                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {item.my_score ? item.my_score : 'Rate'}
+            </button>
           ) : (
             <span className={styles.lookSocialChip}>
               <Star size={16} aria-hidden />
@@ -1082,17 +1138,29 @@ function PublishedLookLightbox({
             {comments?.length ?? item.comments_count ?? 0}
           </span>
         </div>
+        {rateNotice ? (
+          <p className={styles.status} role="status">
+            {rateNotice}
+          </p>
+        ) : null}
         {actionError ? (
           <p className={styles.status} role="alert">
             {actionError}
           </p>
         ) : null}
+        <RateLookSheet
+          open={rateOpen}
+          currentScore={item.my_score ?? null}
+          busy={busy === 'score'}
+          onClose={() => setRateOpen(false)}
+          onPick={(score) => void onScore(score)}
+        />
         <div className={styles.lookComments}>
           <p className={styles.lookCommentsTitle}>Comments</p>
           {comments == null ? (
             <p className={styles.lookDialogMeta}>Loading…</p>
           ) : comments.length === 0 ? (
-            <p className={styles.lookDialogMeta}>Be the first to comment.</p>
+            <p className={styles.lookDialogMeta}>Be the first 💬</p>
           ) : (
             <ul className={styles.lookCommentList}>
               {comments.map((row) => (
@@ -1104,6 +1172,19 @@ function PublishedLookLightbox({
             </ul>
           )}
           {viewerId ? (
+            <>
+            <div className={styles.quickRow} data-testid="profile-quick-comments">
+              {QUICK_COMMENTS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  className={styles.quickChip}
+                  onClick={() => setDraft((current) => insertQuickComment(current, suggestion))}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
             <div className={styles.lookCommentCompose}>
               <input
                 className={styles.lookCommentInput}
@@ -1129,6 +1210,7 @@ function PublishedLookLightbox({
                 {busy === 'comment' ? 'Sending…' : 'Send'}
               </button>
             </div>
+            </>
           ) : null}
         </div>
       </div>

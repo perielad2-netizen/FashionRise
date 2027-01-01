@@ -774,10 +774,12 @@ describe('RunwayScreen', () => {
     await waitFor(() => expect(getGalleryItem).toHaveBeenCalledWith('circle-1'))
     expect(await within(circle).findByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
 
-    const score = within(circle).getByLabelText(/Score Friend circle look from 1 to 10/i)
-    fireEvent.change(score, { target: { value: '9' } })
+    fireEvent.click(within(circle).getByLabelText(/Score Friend circle look from 1 to 10/i))
+    const sheet = await screen.findByTestId('rate-look-sheet')
+    expect(within(sheet).getByRole('heading', { name: 'Rate this look ✨' })).toBeInTheDocument()
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Rate 9' }))
     await waitFor(() => expect(rateGalleryItem).toHaveBeenCalledWith('circle-1', 9))
-    await waitFor(() => expect((score as HTMLSelectElement).value).toBe('9'))
+    expect(await screen.findByText('Rated 9/10 ⭐')).toBeInTheDocument()
   })
 
   it('opens chat popup, posts, and likes on a circle look', async () => {
@@ -809,7 +811,7 @@ describe('RunwayScreen', () => {
 
     render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
     const circle = await openCircleSheet()
-    fireEvent.click(within(circle).getByRole('button', { name: /Chat/i }))
+    fireEvent.click(within(circle).getByRole('button', { name: 'Comments' }))
     await waitFor(() =>
       expect(listGalleryComments).toHaveBeenCalledWith('circle-1', expect.any(AbortSignal)),
     )
@@ -835,7 +837,7 @@ describe('RunwayScreen', () => {
       fireEvent.pointerDown(unlikeBtn, { button: 0, pointerType: 'touch' })
       expect(document.activeElement).toBe(commentInput)
       // Mobile soft-keyboard: first pointerdown on Post must not blur-only; click still posts.
-      const postBtn = within(dialog).getByRole('button', { name: /^Post$/i })
+      const postBtn = within(dialog).getByRole('button', { name: /^Send$/i })
       fireEvent.pointerDown(postBtn, { button: 0, pointerType: 'touch' })
       expect(document.activeElement).toBe(commentInput)
       fireEvent.click(postBtn)
@@ -866,7 +868,7 @@ describe('RunwayScreen', () => {
     listGalleryComments.mockResolvedValue([])
     render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
     const circle = await openCircleSheet()
-    fireEvent.click(within(circle).getByRole('button', { name: /Chat/i }))
+    fireEvent.click(within(circle).getByRole('button', { name: 'Comments' }))
     const dialog = await screen.findByRole('dialog', { name: /Friend circle look/i })
     expect(dialog).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Escape' })
@@ -1493,5 +1495,64 @@ describe('RunwayScreen', () => {
     )
     expect(await screen.findByText(/Second pin/i)).toBeInTheDocument()
     expect(screen.queryByText(/First pin/i)).not.toBeInTheDocument()
+  })
+
+  it('ignores a second like tap while the first request is in flight and rolls back a failure', async () => {
+    let rejectLike: ((reason?: unknown) => void) | undefined
+    likeGalleryItem.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectLike = reject
+        }),
+    )
+    getGalleryItem.mockResolvedValue({ ...circleItem, liked_by_me: false, likes_count: 0 })
+
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    const likeBtn = await screen.findByRole('button', { name: /Like look/i })
+    fireEvent.click(likeBtn)
+    fireEvent.click(likeBtn)
+    expect(likeGalleryItem).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: /Unlike look/i })).toBeInTheDocument()
+
+    rejectLike?.(new Error('network'))
+    expect(await screen.findByRole('button', { name: /Like look/i })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Could not update like/i)
+  })
+
+  it('restores the previous rating when a score request fails', async () => {
+    rateGalleryItem.mockRejectedValue(new Error('nope'))
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText(/Score Discover look from 1 to 10/i))
+    fireEvent.click(await screen.findByRole('button', { name: 'Rate 8' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not save score/i)
+    expect(screen.queryByText('Rated 8/10 ⭐')).not.toBeInTheDocument()
+  })
+
+  it('inserts a quick comment without sending until Send', async () => {
+    listGalleryComments.mockResolvedValue([])
+    postGalleryComment.mockResolvedValue({
+      id: 'c-quick',
+      gallery_item_id: 'discover-1',
+      user_id: 'viewer-1',
+      body: 'Love it! Soft drape',
+      moderation_status: 'ok',
+      likes_count: 0,
+      created_at: '2026-11-07T00:01:00Z',
+      username: 'viewer',
+      liked_by_me: false,
+    })
+    render(<RunwayScreen onOpenCreate={vi.fn()} onOpenLooks={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Comments' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Be the first 💬')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Love it!' }))
+    const input = within(dialog).getByLabelText(/Add a comment/i)
+    expect(input).toHaveValue('Love it!')
+    fireEvent.change(input, { target: { value: 'Love it! Soft drape' } })
+    expect(postGalleryComment).not.toHaveBeenCalled()
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Send$/i }))
+    await waitFor(() =>
+      expect(postGalleryComment).toHaveBeenCalledWith('discover-1', 'Love it! Soft drape'),
+    )
   })
 })

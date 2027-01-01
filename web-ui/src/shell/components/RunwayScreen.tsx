@@ -33,6 +33,9 @@ import {
   X,
 } from 'lucide-react'
 import { ConfirmDialog } from '@/components/studio/ConfirmDialog'
+import { isFreshLook } from '@/shell/freshLook'
+import { insertQuickComment, QUICK_COMMENTS } from '@/shell/quickComments'
+import { RateLookSheet } from '@/shell/components/RateLookSheet'
 import { unpublishLookFromRunway } from '@/services/looksApi'
 import {
   fetchGalleryImageBlob,
@@ -2114,6 +2117,11 @@ function RunwayCard({
   const tapStartRef = useRef<{ x: number; y: number } | null>(null)
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null)
   const [heartBurstKey, setHeartBurstKey] = useState(0)
+  const [heartPulseKey, setHeartPulseKey] = useState(0)
+  const likeLockRef = useRef(false)
+  const scoreLockRef = useRef(false)
+  const [rateOpen, setRateOpen] = useState(false)
+  const [rateNotice, setRateNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState<
     'like' | 'score' | 'comment' | 'follow' | 'tryon' | 'unpublish' | null
   >(null)
@@ -2202,6 +2210,18 @@ function RunwayCard({
   }, [heartBurstKey])
 
   useEffect(() => {
+    if (heartPulseKey <= 0) return
+    const timer = window.setTimeout(() => setHeartPulseKey(0), 320)
+    return () => window.clearTimeout(timer)
+  }, [heartPulseKey])
+
+  useEffect(() => {
+    if (!rateNotice) return
+    const timer = window.setTimeout(() => setRateNotice(null), 1600)
+    return () => window.clearTimeout(timer)
+  }, [rateNotice])
+
+  useEffect(() => {
     if (!mediaGone || !onMediaUnavailable) return
     onMediaUnavailable(item.id)
   }, [item.id, mediaGone, onMediaUnavailable])
@@ -2214,6 +2234,8 @@ function RunwayCard({
     setHighlightedCommentId(null)
     setCommentFocusNotice(null)
     setDraft('')
+    setRateOpen(false)
+    setRateNotice(null)
     // Only reset when the card switches looks — bumping comments_count after load must not clear rows.
   }, [item.id])
 
@@ -2345,6 +2367,7 @@ function RunwayCard({
 
   const openComments = useCallback(() => {
     setCommentFocusNotice(null)
+    setActionError(null)
     setCommentsOpen(true)
   }, [])
 
@@ -2371,51 +2394,79 @@ function RunwayCard({
   }, [closeComments, commentsOpen])
 
   const onToggleLike = useCallback(async () => {
-    if (!canReact || busy) return
+    if (!canReact || likeLockRef.current) return
+    likeLockRef.current = true
     setBusy('like')
     setActionError(null)
-    const prevLiked = liked
-    const prevCount = item.likes_count
+    setHeartPulseKey((n) => n + 1)
+    const current = itemRef.current
+    const prevLiked = Boolean(current.liked_by_me)
+    const prevCount = current.likes_count
     onItemChange({
-      ...item,
+      ...current,
       liked_by_me: !prevLiked,
       likes_count: Math.max(0, prevCount + (prevLiked ? -1 : 1)),
     })
     try {
-      if (prevLiked) await unlikeGalleryItem(item.id)
-      else await likeGalleryItem(item.id)
-      await refreshItem()
+      if (prevLiked) await unlikeGalleryItem(current.id)
+      else await likeGalleryItem(current.id)
     } catch (err) {
-      onItemChange({ ...item, liked_by_me: prevLiked, likes_count: prevCount })
+      const latest = itemRef.current
+      if (latest.id === current.id) {
+        onItemChange({ ...latest, liked_by_me: prevLiked, likes_count: prevCount })
+      }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like.')
+      likeLockRef.current = false
+      setBusy(null)
+      return
+    }
+    try {
+      await refreshItem()
+    } catch {
+      // The like already saved. Keep the optimistic count if the refresh fails.
     } finally {
+      likeLockRef.current = false
       setBusy(null)
     }
-  }, [busy, canReact, item, liked, onItemChange, refreshItem])
+  }, [canReact, onItemChange, refreshItem])
 
   const onDoubleTapLike = useCallback(async () => {
     if (!canReact) return
     // Always show the burst; double-tap never unlikes (Instagram pattern).
     setHeartBurstKey((n) => n + 1)
-    if (liked || busy) return
+    const current = itemRef.current
+    if (Boolean(current.liked_by_me) || likeLockRef.current) return
+    likeLockRef.current = true
     setBusy('like')
     setActionError(null)
-    const prevCount = item.likes_count
+    setHeartPulseKey((n) => n + 1)
+    const prevCount = current.likes_count
     onItemChange({
-      ...item,
+      ...current,
       liked_by_me: true,
       likes_count: prevCount + 1,
     })
     try {
-      await likeGalleryItem(item.id)
-      await refreshItem()
+      await likeGalleryItem(current.id)
     } catch (err) {
-      onItemChange({ ...item, liked_by_me: false, likes_count: prevCount })
+      const latest = itemRef.current
+      if (latest.id === current.id) {
+        onItemChange({ ...latest, liked_by_me: false, likes_count: prevCount })
+      }
       setActionError(err instanceof ApiError ? err.message : 'Could not update like.')
+      likeLockRef.current = false
+      setBusy(null)
+      return
+    }
+    try {
+      await refreshItem()
+    } catch {
+      // Keep the optimistic like if the follow-up read fails.
     } finally {
+      likeLockRef.current = false
       setBusy(null)
     }
-  }, [busy, canReact, item, liked, onItemChange, refreshItem])
+  }, [canReact, onItemChange, refreshItem])
 
   const onMediaPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (!canReact) return
@@ -2488,21 +2539,41 @@ function RunwayCard({
   }, [busy, isOwn, item.id, item.look_id, onHideReported])
 
   const onScore = useCallback(
-    async (raw: string) => {
-      const score = Number(raw)
-      if (!canReact || !Number.isInteger(score) || score < 1 || score > 10 || busy) return
+    async (score: number) => {
+      if (!canReact || !Number.isInteger(score) || score < 1 || score > 10 || scoreLockRef.current) {
+        return
+      }
+      scoreLockRef.current = true
       setBusy('score')
       setActionError(null)
+      const current = itemRef.current
+      const prevScore = current.my_score ?? null
+      onItemChange({ ...current, my_score: score })
+      setRateOpen(false)
+      setRateNotice(`Rated ${score}/10 ⭐`)
       try {
-        await rateGalleryItem(item.id, score)
-        await refreshItem()
+        await rateGalleryItem(current.id, score)
       } catch (err) {
+        const latest = itemRef.current
+        if (latest.id === current.id) {
+          onItemChange({ ...latest, my_score: prevScore })
+        }
+        setRateNotice(null)
         setActionError(err instanceof ApiError ? err.message : 'Could not save score.')
+        scoreLockRef.current = false
+        setBusy(null)
+        return
+      }
+      try {
+        await refreshItem()
+      } catch {
+        // Rating already saved. Keep the optimistic score if refresh fails.
       } finally {
+        scoreLockRef.current = false
         setBusy(null)
       }
     },
-    [busy, canReact, item.id, refreshItem],
+    [canReact, onItemChange, refreshItem],
   )
 
   const onPostComment = useCallback(
@@ -2655,13 +2726,21 @@ function RunwayCard({
       {canReact ? (
         <button
           type="button"
-          className={liked ? styles.likeBtnOn : styles.likeBtn}
+          className={`${liked ? styles.likeBtnOn : styles.likeBtn}${
+            heartPulseKey > 0 ? ` ${styles.likeBtnPulse}` : ''
+          }`}
           aria-pressed={liked}
           aria-label={liked ? 'Unlike look' : 'Like look'}
-          disabled={busy === 'like'}
+          aria-busy={busy === 'like'}
+          data-testid={`runway-like-${item.id}`}
           onClick={() => void onToggleLike()}
         >
-          <Heart size={immersive ? 26 : 13} aria-hidden fill={liked ? 'currentColor' : 'none'} />
+          <Heart
+            key={heartPulseKey}
+            size={immersive ? 26 : 13}
+            aria-hidden
+            fill={liked ? 'currentColor' : 'none'}
+          />
           <span className={immersive ? styles.actionCount : undefined}>
             {formatCount(item.likes_count)}
           </span>
@@ -2675,34 +2754,32 @@ function RunwayCard({
         </span>
       )}
       {canReact ? (
-        <label className={immersive ? styles.immersiveScore : styles.scoreLabel}>
+        <button
+          type="button"
+          className={immersive ? styles.immersiveScore : styles.scoreLabel}
+          aria-label={`Score ${item.title || 'look'} from 1 to 10`}
+          aria-haspopup="dialog"
+          aria-expanded={rateOpen}
+          data-testid={`runway-rate-${item.id}`}
+          onClick={() => {
+            setCommentsOpen(false)
+            setActionError(null)
+            setRateOpen(true)
+          }}
+        >
           <span className={styles.scoreLabelText}>
             <Star size={immersive ? 24 : 12} aria-hidden />
             <span className={immersive ? styles.actionCount : undefined}>
-              {item.rating_average != null
-                ? item.rating_average.toFixed(1)
-                : immersive
-                  ? 'Rate'
-                  : 'Score'}
+              {item.my_score
+                ? item.my_score
+                : item.rating_average != null
+                  ? item.rating_average.toFixed(1)
+                  : immersive
+                    ? 'Rate'
+                    : 'Score'}
             </span>
           </span>
-          <select
-            className={styles.scoreSelect}
-            aria-label={`Score ${item.title || 'look'} from 1 to 10`}
-            value={item.my_score ?? ''}
-            disabled={busy === 'score'}
-            onChange={(event) => void onScore(event.target.value)}
-          >
-            <option value="" disabled>
-              {item.my_score ? `Yours ${item.my_score}` : 'Rate'}
-            </option>
-            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
+        </button>
       ) : (
         <span className={styles.statChip} title="Others can score your look">
           <Star size={immersive ? 24 : 12} aria-hidden />
@@ -2716,6 +2793,7 @@ function RunwayCard({
         <button
           type="button"
           className={commentsOpen ? styles.commentBtnOn : styles.commentBtn}
+          aria-label="Comments"
           aria-haspopup="dialog"
           aria-expanded={commentsOpen}
           onClick={openComments}
@@ -2818,6 +2896,11 @@ function RunwayCard({
                 {rank <= 3 ? <Crown size={10} aria-hidden /> : null}#{rank}
               </span>
             ) : null}
+            {rank == null && isFreshLook(item) ? (
+              <span className={styles.freshBadge} data-testid={`runway-fresh-${item.id}`}>
+                ✨ Fresh look
+              </span>
+            ) : null}
             {src ? (
               <>
                 <img
@@ -2894,6 +2977,11 @@ function RunwayCard({
               {item.title?.trim() ? (
                 <p className={styles.immersiveCaption}>{item.title.trim()}</p>
               ) : null}
+              {rateNotice ? (
+                <p className={styles.rateNotice} role="status" data-testid={`runway-rate-notice-${item.id}`}>
+                  {rateNotice}
+                </p>
+              ) : null}
               {actionError && !commentsOpen ? (
                 <p className={styles.cardError} role="alert">
                   {actionError}
@@ -2909,6 +2997,11 @@ function RunwayCard({
             {rank != null ? (
               <span className={badgeClass}>
                 {rank <= 3 ? <Crown size={10} aria-hidden /> : null}#{rank}
+              </span>
+            ) : null}
+            {rank == null && isFreshLook(item) ? (
+              <span className={styles.freshBadge} data-testid={`runway-fresh-${item.id}`}>
+                ✨ Fresh look
               </span>
             ) : null}
             {src ? (
@@ -2954,6 +3047,11 @@ function RunwayCard({
             {isOwn ? (
               <p className={styles.ownHint}>Your look — likes & scores come from others</p>
             ) : null}
+            {rateNotice ? (
+              <p className={styles.rateNotice} role="status" data-testid={`runway-rate-notice-${item.id}`}>
+                {rateNotice}
+              </p>
+            ) : null}
             {actionError && !commentsOpen ? (
               <p className={styles.cardError} role="alert">
                 {actionError}
@@ -2962,6 +3060,13 @@ function RunwayCard({
           </div>
         </>
       )}
+      <RateLookSheet
+        open={rateOpen}
+        currentScore={item.my_score ?? null}
+        busy={busy === 'score'}
+        onClose={() => setRateOpen(false)}
+        onPick={(score) => void onScore(score)}
+      />
       {!isOwn && viewerId ? (
         <ReportLookSheet
           item={item}
@@ -3048,7 +3153,7 @@ function RunwayCard({
                   ) : comments == null ? (
                     <p className={styles.commentsStatus}>Loading comments…</p>
                   ) : comments.length === 0 ? (
-                    <p className={styles.commentsStatus}>No comments yet — say something nice.</p>
+                    <p className={styles.commentsStatus}>Be the first 💬</p>
                   ) : (
                     <ul className={styles.commentList} aria-label="Comments">
                       {commentFocusNotice ? (
@@ -3117,6 +3222,19 @@ function RunwayCard({
                 </div>
 
                 <form className={styles.chatForm} onSubmit={(e) => void onPostComment(e)}>
+                  <div className={styles.quickRow} data-testid="runway-quick-comments">
+                    {QUICK_COMMENTS.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        className={styles.quickChip}
+                        onClick={() => setDraft((current) => insertQuickComment(current, suggestion))}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                  <div className={styles.chatFormRow}>
                   <label className={styles.srOnly} htmlFor={chatInputId}>
                     Add a comment
                   </label>
@@ -3149,8 +3267,9 @@ function RunwayCard({
                     disabled={busy === 'comment' || !draft.trim()}
                     aria-busy={busy === 'comment'}
                   >
-                    {busy === 'comment' ? 'Posting…' : 'Post'}
+                    {busy === 'comment' ? 'Sending…' : 'Send'}
                   </button>
+                  </div>
                 </form>
                 {actionError ? (
                   <p className={styles.chatError} role="alert">
