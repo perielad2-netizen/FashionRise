@@ -4,19 +4,35 @@
 
 **Fast, simple development is the owner's explicit priority. All future ChatGPT/PM/Cursor sessions must respect this. Solve ONLY the requested problem; never expand a bug fix into an unsolicited roadmap, redesign, dashboard, audit, or improvement phase. Keep answers and fresh Cursor prompts short. Default workflow: fix → targeted tests → merge/deploy → owner checks → close. Do not create repeated review cycles, lengthy checklists, or additional tasks unless a concrete serious safety, security, or financial blocker requires it. If the owner accepts a result, close it; do not reopen or add polish. Ask before expanding scope. The owner chooses the next task, not the PM.**
 
-**Current stop: Stars deduction issue resolved; P4 and P5 closed by owner instruction. Keep all shipped functionality. No further Stars/Admin work, retest requirement, or automatic next phase. Await the owner's next request.**
+**Current stop: Phase 3 is live, Samsung-tested, and fully accepted. Phase 4 engagement analytics is ready for visual review and is not merged or deployed.**
 
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2027-01-01 14:40 Asia/Jerusalem — Social Engagement Phase 3 visually approved · not deployed · KISS
+**Last updated:** 2027-01-01 15:25 Asia/Jerusalem — Social Engagement Phase 3 accepted · Phase 4 in review · KISS
 
-**Current stop:** Phase 2 is live, Samsung-tested, and fully accepted. Phase 3 visual review is approved. The review branch is not merged or deployed. Do not start Phase 4. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
+**Current stop:** Phase 3 is live, Samsung-tested, and fully accepted. Phase 4 engagement analytics is on a review branch and is not merged or deployed. Stop for visual review. Canvas 2.0 remains paused. Studio Lab unchanged. No native store release.
 
 
-## REVIEW — Social Engagement Phase 3: recognition (2027-01-01 Asia/Jerusalem)
+## REVIEW — Social Engagement Phase 4: engagement analytics (2027-01-01 Asia/Jerusalem)
 
-**Branch:** `cursor/social-phase3-recognition-77c6` · from `main` `9cbf7763` · visual review approved · **not merged · not deployed**.
+**Branch:** `cursor/social-phase4-analytics-77c6` · from `main` `4bee63e6` · **not merged · not deployed**.
+
+**Admin:** Overview shows a compact Engagement table for the last 7 and 30 days: Magic users, generated looks, published looks, publishing conversion, users who liked, rated, or commented, and returning active users.
+
+**Source:** existing Magic jobs, gallery publishes, likes, ratings, and comments. Counts only. No private designs or photos.
+
+**Limits:** true returning login activity cannot be measured. There is no last-seen store. Returning active users means a recorded Magic, publish, like, rating, or comment in the window plus an earlier recorded action of those kinds. Removed likes are not counted. Dual Magic sides count as one look.
+
+**Unchanged:** rewards, ranking, notifications, paid AI, Canvas, and Studio Lab.
+
+## LIVE — Social Engagement Phase 3: recognition (#617) (2027-01-01 Asia/Jerusalem)
+
+**Accepted:** Phase 3 is live, Samsung-tested, and fully accepted.
+
+**Merged + deployed:** PR [#617](https://github.com/perielad2-netizen/FashionRise/pull/617) approved head **`26533429`** · merge **`4bee63e6`** · FE `/var/www/fashionrise/releases/4bee63e6-social-phase3` · `/version.json`=`4bee63e6` · BE `/opt/fashionrise/src` @ **`4bee63e6`** · API `/health` ok · `/ready` database ok. No database migration. No native store release.
+
+**Rollback FE:** `ln -sfn /var/www/fashionrise/releases/8cdd9ba0-social-phase2 /var/www/fashionrise/current && nginx -t && systemctl reload nginx` · preserved release `/var/www/fashionrise/releases/8cdd9ba0-social-phase2` · previous backend **`d0b27e7e`** · backup `/var/backups/fashionrise/social-phase3-20270101T131725Z/ROLLBACK.sh`
 
 **My Looks:** published looks show compact real counts: ❤️ Likes, ⭐ average rating, 💬 Comments. Tapping the stats opens the public look. Looks with zero engagement keep honest zeros and a short **✨ Get some love**. Zero engagement does not mean the look was just published.
 
@@ -24,7 +40,9 @@
 
 **Recognition:** existing rank and designer tier badges stay. Newcomers keep a positive badge.
 
-**Unchanged:** Stars, Canvas, Studio Lab, AI, notifications, and ranking rules. No fake engagement. No new rewards. Phase 4 not started.
+**Unchanged:** Stars, Canvas, Studio Lab, AI, notifications, and ranking rules. No fake engagement. No new rewards.
+
+**Live verify:** public `/version.json` and app shell report **`4bee63e6`**. Loopback `/health` **ok** and `/ready` database **ok**. Owner Samsung testing passed. Phase 3 is fully accepted.
 
 ## LIVE — Social Engagement Phase 2: likes, ratings, comments (#616) (2027-01-01 Asia/Jerusalem)
 

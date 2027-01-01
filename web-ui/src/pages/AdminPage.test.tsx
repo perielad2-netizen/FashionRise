@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AdminPage } from '@/pages/AdminPage'
 
 const fetchAdminOverview = vi.fn()
+const fetchAdminEngagement = vi.fn()
 const fetchAdminCustomers = vi.fn()
 const fetchAdminCustomer = vi.fn()
 const fetchAdminReports = vi.fn()
@@ -21,6 +22,7 @@ const deleteAdminCustomer = vi.fn()
 
 vi.mock('@/services/adminApi', () => ({
   fetchAdminOverview: (...args: unknown[]) => fetchAdminOverview(...args),
+  fetchAdminEngagement: (...args: unknown[]) => fetchAdminEngagement(...args),
   fetchAdminCustomers: (...args: unknown[]) => fetchAdminCustomers(...args),
   fetchAdminCustomer: (...args: unknown[]) => fetchAdminCustomer(...args),
   fetchAdminReports: (...args: unknown[]) => fetchAdminReports(...args),
@@ -207,6 +209,37 @@ describe('AdminPage', () => {
       is_admin: true,
     }
     fetchAdminOverview.mockReset()
+    fetchAdminEngagement.mockReset()
+    fetchAdminEngagement.mockResolvedValue({
+      audience: 'customers',
+      windows: {
+        last_7d: {
+          magic_users: 2,
+          generated_looks: 3,
+          published_looks: 1,
+          publishing_conversion_pct: 33.3,
+          like_users: 4,
+          rating_users: 1,
+          comment_users: 2,
+          returning_active_users: 1,
+        },
+        last_30d: {
+          magic_users: 5,
+          generated_looks: 8,
+          published_looks: 3,
+          publishing_conversion_pct: 37.5,
+          like_users: 6,
+          rating_users: 2,
+          comment_users: 3,
+          returning_active_users: 2,
+        },
+      },
+      notes: [
+        'Counts use existing Magic jobs, published looks, likes, ratings, and comments. No images or private designs are returned.',
+        'True returning login activity cannot be measured accurately. There is no last-seen or session activity store.',
+      ],
+      unavailable: ['returning_login_activity'],
+    })
     fetchAdminCustomers.mockReset()
     fetchAdminCustomer.mockReset()
     fetchAdminReports.mockReset()
@@ -365,6 +398,14 @@ describe('AdminPage', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/Audience filter: customers/i)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Needs attention' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Engagement' })).toBeInTheDocument()
+    expect(fetchAdminEngagement).toHaveBeenCalledWith(expect.objectContaining({ audience: 'customers' }))
+    const engagement = screen.getByRole('region', { name: 'Engagement analytics' })
+    expect(within(engagement).getByText('Magic users')).toBeInTheDocument()
+    expect(within(engagement).getByText('33.3%')).toBeInTheDocument()
+    expect(within(engagement).getByText(/cannot be measured accurately/)).toBeInTheDocument()
+    expect(within(engagement).getByText(/No private designs or photos/)).toBeInTheDocument()
+    expect(within(engagement).queryByText(/secret|image url/i)).toBeNull()
   })
 
   it('switches audience and reloads overview', async () => {
@@ -389,6 +430,11 @@ describe('AdminPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /All accounts/i }))
     await waitFor(() =>
       expect(fetchAdminOverview).toHaveBeenCalledWith(
+        expect.objectContaining({ audience: 'all' }),
+      ),
+    )
+    await waitFor(() =>
+      expect(fetchAdminEngagement).toHaveBeenCalledWith(
         expect.objectContaining({ audience: 'all' }),
       ),
     )

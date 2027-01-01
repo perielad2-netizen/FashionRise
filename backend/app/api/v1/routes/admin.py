@@ -22,6 +22,7 @@ from app.models.admin_stars_grant import ADMIN_GRANT_REASONS
 from app.models.user import User
 from app.services import (
     admin_analytics,
+    admin_engagement,
     admin_stars_grants,
     admin_stars_integrity,
     google_play_reconcile,
@@ -86,6 +87,18 @@ def admin_overview(
         return admin_analytics.overview(
             db, range_key=range, audience=audience, start=start, end=end
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.get("/engagement")
+def admin_engagement_summary(
+    _admin: AdminUser,
+    db: Session = Depends(get_db),
+    audience: str = Query(default="customers"),
+) -> dict[str, Any]:
+    try:
+        return admin_engagement.engagement_summary(db, audience=audience)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

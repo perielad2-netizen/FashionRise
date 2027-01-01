@@ -7,6 +7,7 @@ import { useAuth } from '@/services/auth/AuthProvider'
 import {
   fetchAdminCustomer,
   fetchAdminCustomers,
+  fetchAdminEngagement,
   fetchAdminOverview,
   fetchAdminReports,
   applyStarsGrantToCustomerDetail,
@@ -19,6 +20,7 @@ import {
   type AccountClassification,
   type AdminCustomer,
   type AdminCustomerDetail,
+  type AdminEngagement,
   type AdminOverview,
   type AdminRangeKey,
   type AdminReport,
@@ -88,6 +90,12 @@ function isAdminUser(username: string | undefined, isAdminFlag: boolean | undefi
   return ADMIN_USERNAMES.has((username || '').trim().toLowerCase())
 }
 
+function formatEngagement(value: number | null, key: string): string {
+  if (value == null) return '—'
+  if (key === 'publishing_conversion_pct') return `${value}%`
+  return fmt(value)
+}
+
 function fmt(n: number | undefined | null): string {
   if (n == null || Number.isNaN(n)) return '—'
   return new Intl.NumberFormat('en-US').format(n)
@@ -120,6 +128,7 @@ function AdminShell() {
   const [audience, setAudience] = useState('customers')
   const [menuOpen, setMenuOpen] = useState(false)
   const [overview, setOverview] = useState<AdminOverview | null>(null)
+  const [engagement, setEngagement] = useState<AdminEngagement | null>(null)
   const [reports, setReports] = useState<AdminReport[]>([])
   const [reportFilter, setReportFilter] = useState('open')
   const [customers, setCustomers] = useState<AdminCustomer[]>([])
@@ -154,8 +163,10 @@ function AdminShell() {
     try {
       if (section === 'overview' || section === 'revenue' || section === 'ai') {
         const ov = await fetchAdminOverview({ range, audience })
+        const stats = section === 'overview' ? await fetchAdminEngagement({ audience }) : null
         if (gen !== loadGen.current) return
         setOverview(ov)
+        if (stats) setEngagement(stats)
       } else if (section === 'grants') {
         const [ov, grants] = await Promise.all([
           fetchAdminOverview({ range, audience }),
@@ -619,6 +630,59 @@ function AdminShell() {
                     </div>
                   </div>
                 </section>
+
+                {engagement ? (
+                  <section className={styles.card} aria-label="Engagement analytics">
+                    <h2>Engagement</h2>
+                    <p className={styles.note}>
+                      Last 7 and 30 days for the selected audience. This table does not follow the range filter above.
+                    </p>
+                    <div className={styles.tableWrap}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Metric</th>
+                            <th>7 days</th>
+                            <th>30 days</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(
+                            [
+                              ['Magic users', 'magic_users'],
+                              ['Generated looks', 'generated_looks'],
+                              ['Published looks', 'published_looks'],
+                              ['Publish conversion', 'publishing_conversion_pct'],
+                              ['Users who liked', 'like_users'],
+                              ['Users who rated', 'rating_users'],
+                              ['Users who commented', 'comment_users'],
+                              ['Returning active users', 'returning_active_users'],
+                            ] as const
+                          ).map(([label, key]) => (
+                            <tr key={key}>
+                              <td>{label}</td>
+                              <td>{formatEngagement(engagement.windows.last_7d[key], key)}</td>
+                              <td>{formatEngagement(engagement.windows.last_30d[key], key)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <p className={styles.note}>
+                      Counts only. No private designs or photos.
+                    </p>
+                    <p className={styles.note}>
+                      Returning login activity cannot be measured accurately. Returning active users
+                      are people with a recorded Magic, publish, like, rating, or comment in the
+                      window who also have an earlier recorded action of those kinds.
+                    </p>
+                    <p className={styles.note}>
+                      Removed likes are not counted. Front and back of the same Magic look count
+                      once. Publish conversion is looks generated in the window that are currently
+                      public, divided by looks generated in the window.
+                    </p>
+                  </section>
+                ) : null}
 
                 {overview.needs_attention && overview.needs_attention.length > 0 ? (
                   <section className={styles.card} aria-label="Needs attention">

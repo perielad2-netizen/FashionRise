@@ -436,6 +436,33 @@ function qs(params: Record<string, string | number | undefined | null>): string 
   return s ? `?${s}` : ''
 }
 
+export type AdminEngagementWindow = {
+  magic_users: number
+  generated_looks: number
+  published_looks: number
+  publishing_conversion_pct: number | null
+  like_users: number
+  rating_users: number
+  comment_users: number
+  returning_active_users: number | null
+}
+
+export type AdminEngagement = {
+  audience: string
+  windows: {
+    last_7d: AdminEngagementWindow
+    last_30d: AdminEngagementWindow
+  }
+  notes: string[]
+  unavailable: string[]
+}
+
+export async function fetchAdminEngagement(opts?: {
+  audience?: AdminAudience | string
+}): Promise<AdminEngagement> {
+  return apiRequest<AdminEngagement>(`/admin/engagement${qs({ audience: opts?.audience })}`)
+}
+
 export async function fetchAdminOverview(opts?: {
   range?: AdminRangeKey | string
   audience?: AdminAudience | string
