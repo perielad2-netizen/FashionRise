@@ -33,12 +33,13 @@ describe('MagicLookPanel', () => {
     expect(img.className).toMatch(/image/)
 
     expect(screen.getByRole('button', { name: 'Compare sketch' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Download look' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'View in My Looks' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Back to sketch' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Close Magic' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Download look' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
     expect(onDownload).toHaveBeenCalledTimes(1)
     expect(await screen.findByTestId('magic-download-notice')).toHaveTextContent('Saved ✓')
 
@@ -81,8 +82,8 @@ describe('MagicLookPanel', () => {
     expect(screen.getByAltText('Try On Person preview')).toBeTruthy()
     expect(screen.queryByText('Not a faithful try-on')).toBeNull()
     expect(screen.getByRole('button', { name: 'Compare original' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Download preview' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Save in My Looks' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save in My Looks' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Compare original' }))
     expect(screen.getByAltText('Original model photo')).toBeTruthy()
     expect(screen.getByAltText('Try On Person preview')).toBeTruthy()
@@ -129,8 +130,9 @@ describe('MagicLookPanel', () => {
     expect(screen.getByText('Not a faithful try-on')).toBeTruthy()
     expect(screen.getByText(/Separate trouser legs are missing or merged/i)).toBeTruthy()
     expect(screen.getByAltText(/structural mismatch flagged/i)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Save in My Looks' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Download preview' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
+    expect(screen.queryByText('Automatically saved to My Looks')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
   })
 
   it('keeps dual Front/Back Magic look downloads with success notice', async () => {
@@ -189,7 +191,7 @@ describe('MagicLookPanel', () => {
     )
     expect(screen.getByTestId('magic-dual-hero')).toBeTruthy()
     expect(screen.getAllByAltText('Magic fashion look (front)').length).toBeGreaterThan(0)
-    fireEvent.click(screen.getByRole('button', { name: 'Download front' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }))
     expect(onDownloadSide).toHaveBeenCalledWith('front')
     expect(await screen.findByTestId('magic-download-notice')).toHaveTextContent(
       'Saved to your gallery ✓',
@@ -198,8 +200,68 @@ describe('MagicLookPanel', () => {
     expect(onViewSide).toHaveBeenCalledWith('back')
   })
 
-  it('offers View in My Looks when ready and a handler is provided', () => {
-    const onViewInMyLooks = vi.fn()
+  it('offers Publish to FashionRise for an eligible dual Front/Back Magic result', () => {
+    render(
+      <MagicLookPanel
+        open
+        phase="ready"
+        result={null}
+        lookObjectUrl={null}
+        sketchObjectUrl={null}
+        error={null}
+        canRecover={false}
+        dual={{
+          operationId: 'op-1',
+          viewSide: 'back',
+          onViewSide: () => undefined,
+          front: {
+            phase: 'ready',
+            result: {
+              jobId: 'jf',
+              status: 'completed',
+              summary: 'Front look',
+              bullets: [],
+              hasImage: true,
+            },
+            lookObjectUrl: 'blob:front',
+            sketchObjectUrl: 'blob:sk-front',
+            error: null,
+            canRetry: false,
+          },
+          back: {
+            phase: 'ready',
+            result: {
+              jobId: 'jb',
+              status: 'completed',
+              summary: 'Back look',
+              bullets: [],
+              hasImage: true,
+            },
+            lookObjectUrl: 'blob:back',
+            sketchObjectUrl: 'blob:sk-back',
+            error: null,
+            canRetry: false,
+          },
+          onRetrySide: () => undefined,
+          onDownloadSide: () => undefined,
+        }}
+        onClose={() => undefined}
+        onCancel={() => undefined}
+        onDownload={() => undefined}
+        onRecover={() => undefined}
+        onBackToSketch={() => undefined}
+        savedToMyLooks
+        onPublish={() => undefined}
+      />,
+    )
+    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Automatically saved to My Looks')
+    expect(screen.getByRole('button', { name: /Publish to FashionRise/ }).className).toMatch(/primary/)
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Compare sketch' })).toBeTruthy()
+  })
+
+  it('asks for the existing publish consent and does not publish until it is confirmed', async () => {
+    const onPublish = vi.fn(async () => undefined)
     render(
       <MagicLookPanel
         open
@@ -220,11 +282,85 @@ describe('MagicLookPanel', () => {
         onDownload={() => undefined}
         onRecover={() => undefined}
         onBackToSketch={() => undefined}
-        onViewInMyLooks={onViewInMyLooks}
+        savedToMyLooks
+        onPublish={onPublish}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: 'View in My Looks' }))
-    expect(onViewInMyLooks).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('magic-saved-look')).toHaveTextContent('Automatically saved to My Looks')
+    const publish = screen.getByRole('button', { name: /Publish to FashionRise/ })
+    expect(publish.className).toMatch(/primary/)
+    fireEvent.click(publish)
+    expect(onPublish).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Publish to FashionRise' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Publish$/ })).toBeDisabled()
+    fireEvent.click(screen.getByTestId('runway-share-consent'))
+    fireEvent.click(screen.getByRole('button', { name: /^Publish$/ }))
+    expect(await screen.findByRole('button', { name: /Publish to FashionRise/ })).toBeTruthy()
+    expect(onPublish).toHaveBeenCalledTimes(1)
+  })
+
+  it('changes the published result action to View on FashionRise', () => {
+    const onViewOnFashionRise = vi.fn()
+    render(
+      <MagicLookPanel
+        open
+        phase="ready"
+        result={{
+          jobId: 'job-1',
+          status: 'completed',
+          summary: 'A couture look',
+          bullets: [],
+          hasImage: true,
+        }}
+        lookObjectUrl="blob:look"
+        sketchObjectUrl="blob:sketch"
+        error={null}
+        canRecover={false}
+        onClose={() => undefined}
+        onCancel={() => undefined}
+        onDownload={() => undefined}
+        onRecover={() => undefined}
+        onBackToSketch={() => undefined}
+        savedToMyLooks
+        publishedItemId="item-1"
+        onPublish={() => undefined}
+        onViewOnFashionRise={onViewOnFashionRise}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /View on FashionRise/ }))
+    expect(onViewOnFashionRise).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers the same publish action for an eligible Try On Person result', () => {
+    render(
+      <MagicLookPanel
+        open
+        phase="ready"
+        resultMode="try_on"
+        result={{
+          jobId: 'job-try',
+          status: 'completed',
+          summary: 'Try On Person preview ready',
+          bullets: [],
+          hasImage: true,
+        }}
+        lookObjectUrl="blob:tryon"
+        sketchObjectUrl="blob:garment"
+        originalPhotoUrl="blob:photo"
+        error={null}
+        canRecover={false}
+        onClose={() => undefined}
+        onCancel={() => undefined}
+        onDownload={() => undefined}
+        onRecover={() => undefined}
+        onBackToSketch={() => undefined}
+        savedToMyLooks
+        onPublish={() => undefined}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Publish to FashionRise/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Compare original' })).toBeTruthy()
   })
 
   it('does not render when closed', () => {
@@ -332,7 +468,7 @@ describe('MagicLookPanel', () => {
     expect(screen.queryByTestId('try-on-experiment-meta')).toBeNull()
     expect(screen.queryByText(/Accepted/i)).toBeNull()
     expect(screen.queryByText(/Experiment ·/i)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save in My Looks' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
   })
 
   it('keeps owner experiment verdict controls when experiment provenance is true (#179)', () => {
@@ -379,7 +515,8 @@ describe('MagicLookPanel', () => {
     expect(screen.getByTestId('try-on-experiment-meta')).toBeTruthy()
     expect(screen.getByTestId('try-on-experiment-verdict')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Accepted' })).toBeTruthy()
-    // Experiment results block Save in My Looks.
-    expect(screen.queryByRole('button', { name: 'Save in My Looks' })).toBeNull()
+    // Experiment results stay private.
+    expect(screen.queryByRole('button', { name: /Publish to FashionRise/ })).toBeNull()
+    expect(screen.queryByText('Automatically saved to My Looks')).toBeNull()
   })
 })

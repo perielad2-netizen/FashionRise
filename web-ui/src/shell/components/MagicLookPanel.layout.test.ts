@@ -104,6 +104,16 @@ describe('MagicLookPanel mobile viewport contract (#180)', () => {
     expect(panel).toContain('900px')
   })
 
+  it('keeps the saved note above the full-width publish action on phone footers', () => {
+    const saved = rule(css, '.savedNote')
+    const publish = rule(css, '.publish')
+    expect(saved).toContain('flex: 1 1 100%')
+    expect(saved).toContain('order: -2')
+    expect(publish).toContain('flex: 1 1 100%')
+    expect(publish).toContain('width: 100%')
+    expect(publish).toContain('order: -1')
+  })
+
   it('applies Create Model pink-glass theme tokens to panel + generating chrome', () => {
     const panel = rule(css, '.panel')
     expect(panel).toContain('rgba(214, 51, 132')
