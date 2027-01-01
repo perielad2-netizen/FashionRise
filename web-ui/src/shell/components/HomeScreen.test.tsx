@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GalleryItem } from '@/services/galleryApi'
 import type { AuthorizedHomeExample } from '@/shell/homeAuthorizedExamples'
-import { clearHomeTrendingSession } from '@/shell/homeTrending'
+import { clearHomeTrendingSession, writeHomeTrendingSession } from '@/shell/homeTrending'
 import { HomeScreen } from './HomeScreen'
 
 const { listGallery } = vi.hoisted(() => ({
@@ -164,5 +164,62 @@ describe('HomeScreen', () => {
     await waitFor(() => expect(listGallery).toHaveBeenCalled())
     expect(screen.queryByTestId('home-trending')).toBeNull()
     expect(screen.getByTestId('home-start-creating')).toBeInTheDocument()
+  })
+
+  it('does not show stale session looks before the gallery refresh, and drops removed looks', async () => {
+    writeHomeTrendingSession('viewer-1', [galleryItem('stale-1', 'maya', 40)])
+    const pending: Array<(rows: GalleryItem[]) => void> = []
+    listGallery.mockImplementation(
+      () =>
+        new Promise<GalleryItem[]>((resolve) => {
+          pending.push(resolve)
+        }),
+    )
+    render(<HomeScreen username="Maya Designer" viewerId="viewer-1" onNavigate={vi.fn()} />)
+    expect(screen.getByTestId('home-start-creating')).toBeInTheDocument()
+    expect(screen.queryByTestId('home-trending-card-stale-1')).toBeNull()
+    await waitFor(() => expect(pending.length).toBe(2))
+    for (const resolve of pending) resolve([galleryItem('fresh-1', 'lee', 3)])
+    expect(await screen.findByTestId('home-trending-card-fresh-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('home-trending-card-stale-1')).toBeNull()
+  })
+
+  it('hides cached trending cards when the refresh fails', async () => {
+    writeHomeTrendingSession('viewer-1', [galleryItem('stale-1', 'maya', 40)])
+    listGallery.mockRejectedValue(new Error('offline'))
+    render(<HomeScreen username="Maya Designer" viewerId="viewer-1" onNavigate={vi.fn()} />)
+    await waitFor(() => expect(listGallery).toHaveBeenCalled())
+    expect(screen.queryByTestId('home-trending')).toBeNull()
+    expect(screen.getByTestId('home-start-creating')).toBeEnabled()
+  })
+
+  it('keeps Home usable when sessionStorage is unavailable', async () => {
+    const blocked = {
+      getItem() {
+        throw new Error('sessionStorage unavailable')
+      },
+      setItem() {
+        throw new Error('sessionStorage unavailable')
+      },
+      removeItem() {
+        throw new Error('sessionStorage unavailable')
+      },
+      clear() {
+        throw new Error('sessionStorage unavailable')
+      },
+      key() {
+        throw new Error('sessionStorage unavailable')
+      },
+      length: 0,
+    }
+    vi.stubGlobal('sessionStorage', blocked)
+    listGallery.mockResolvedValue([galleryItem('fresh-1', 'lee', 3)])
+    try {
+      render(<HomeScreen username="Maya Designer" viewerId="viewer-1" onNavigate={vi.fn()} />)
+      expect(screen.getByTestId('home-start-creating')).toBeEnabled()
+      expect(await screen.findByTestId('home-trending-card-fresh-1')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

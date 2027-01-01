@@ -265,7 +265,9 @@ describe('MagicLookPanel', () => {
     expect(screen.getByRole('button', { name: 'Compare sketch' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
     expect(screen.getByTestId('magic-publish-preview')).toHaveAttribute('src', 'blob:front')
-    expect(screen.getByText(/FashionRise shows the front look/i)).toBeTruthy()
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. FashionRise shows the front look. Your original sketches stay private.',
+    )
   })
 
   it('asks for the existing publish consent and does not publish until it is confirmed', async () => {
@@ -301,7 +303,11 @@ describe('MagicLookPanel', () => {
     expect(onPublish).not.toHaveBeenCalled()
     expect(screen.getByRole('heading', { name: 'Publish to FashionRise' })).toBeTruthy()
     expect(screen.getByTestId('magic-publish-preview')).toBeTruthy()
-    expect(screen.getByText(/sketch and comparison stay private/i)).toBeTruthy()
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. Your original sketch stays private.',
+    )
+    expect(screen.getByTestId('runway-share-consent')).not.toBeChecked()
+    expect(screen.getByText(/Publish & Earn/i)).toBeTruthy()
     expect(screen.getByRole('button', { name: /^Publish$/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onPublish).not.toHaveBeenCalled()
@@ -450,6 +456,11 @@ describe('MagicLookPanel', () => {
     )
     expect(screen.getByRole('button', { name: /Publish to FashionRise/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Compare original' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Publish to FashionRise/ }))
+    expect(screen.getByTestId('magic-publish-intro')).toHaveTextContent(
+      'Your look will be public on FashionRise. Your original photo and sketch stay private.',
+    )
+    expect(screen.getByTestId('runway-share-consent')).not.toBeChecked()
   })
 
   it('does not render when closed', () => {

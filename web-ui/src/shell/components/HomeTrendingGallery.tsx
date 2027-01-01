@@ -3,6 +3,7 @@ import { useAuthGalleryImage } from '@/hooks/useAuthGalleryImage'
 import { listGallery, type GalleryItem } from '@/services/galleryApi'
 import {
   HOME_TRENDING_FETCH,
+  clearHomeTrendingSession,
   readHomeTrendingSession,
   selectHomeTrendingLooks,
   stabilizeHomeTrending,
@@ -11,6 +12,7 @@ import {
 import styles from './HomeTrendingGallery.module.css'
 
 type Props = {
+  viewerId?: string | null
   onOpenItem: (itemId: string) => void
   onSeeAll: () => void
 }
@@ -33,7 +35,7 @@ function TrendingCard({
 }) {
   const hostRef = useRef<HTMLButtonElement>(null)
   const [visible, setVisible] = useState(eager)
-  const image = useAuthGalleryImage(item.id, visible)
+  const image = useAuthGalleryImage(item.id, visible, 'thumb')
   const rating = formatRating(item)
   const username = item.username?.trim() || 'Designer'
 
@@ -83,8 +85,9 @@ function TrendingCard({
   )
 }
 
-export function HomeTrendingGallery({ onOpenItem, onSeeAll }: Props) {
-  const [items, setItems] = useState<GalleryItem[]>(() => readHomeTrendingSession())
+export function HomeTrendingGallery({ viewerId, onOpenItem, onSeeAll }: Props) {
+  const accountId = viewerId?.trim() || 'anon'
+  const [items, setItems] = useState<GalleryItem[]>([])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -96,18 +99,21 @@ export function HomeTrendingGallery({ onOpenItem, onSeeAll }: Props) {
       .then(([trending, newest]) => {
         if (cancelled) return
         const selected = selectHomeTrendingLooks(trending, newest)
-        const next = stabilizeHomeTrending(readHomeTrendingSession(), selected)
-        writeHomeTrendingSession(next)
+        const next = stabilizeHomeTrending(readHomeTrendingSession(accountId), selected)
+        writeHomeTrendingSession(accountId, next)
         setItems(next)
       })
       .catch(() => {
-        /* Gallery failures must never break Home. Keep any session cards already shown. */
+        if (cancelled) return
+        // Do not keep session cards after a failed refresh; they may now be ineligible.
+        clearHomeTrendingSession(accountId)
+        setItems([])
       })
     return () => {
       cancelled = true
       controller.abort()
     }
-  }, [])
+  }, [accountId])
 
   if (items.length === 0) return null
 
@@ -123,7 +129,7 @@ export function HomeTrendingGallery({ onOpenItem, onSeeAll }: Props) {
       </div>
       <div className={styles.track} data-testid="home-trending-track">
         {items.map((item, index) => (
-          <TrendingCard key={item.id} item={item} eager={index < 4} onOpen={onOpenItem} />
+          <TrendingCard key={item.id} item={item} eager={index < 3} onOpen={onOpenItem} />
         ))}
       </div>
     </section>

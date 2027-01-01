@@ -325,13 +325,13 @@ export function MagicLookPanel({
   const publishPreviewUrl = dualActive
     ? dual?.front.lookObjectUrl || dual?.back.lookObjectUrl || activeLookUrl
     : activeLookUrl
-  const publishPrivacyNote = tryOn
-    ? 'Your original photo stays private.'
+  const publishIntro = tryOn
+    ? 'Your look will be public on FashionRise. Your original photo and sketch stay private.'
     : dualActive
       ? dual?.front.lookObjectUrl
-        ? 'FashionRise shows the front look. Your sketches stay private.'
-        : 'FashionRise shows the back look. Your sketches stay private.'
-      : 'Your sketch and comparison stay private.'
+        ? 'Your look will be public on FashionRise. FashionRise shows the front look. Your original sketches stay private.'
+        : 'Your look will be public on FashionRise. FashionRise shows the back look. Your original sketches stay private.'
+      : 'Your look will be public on FashionRise. Your original sketch stays private.'
   const downloadLabel = downloadBusy ? 'Saving…' : 'Download'
   const tryOnCompareLabel =
     tryOnCompare === 'result'
@@ -852,16 +852,7 @@ export function MagicLookPanel({
               data-testid="magic-publish-preview"
             />
           ) : null}
-          <p>
-            This publishes the generated look. It stays saved privately in My Looks, and sharing
-            outside FashionRise is a separate action.
-          </p>
-          <p>{publishPrivacyNote}</p>
-          <p>
-            Publishing makes this look visible to other FashionRise users on the Runway community
-            feed. This is separate from private Create Model upload — upload consent does not
-            authorize public publishing.
-          </p>
+          <p data-testid="magic-publish-intro">{publishIntro}</p>
           <LegalConsentField
             checked={publishAgreed}
             onCheckedChange={setPublishAgreed}

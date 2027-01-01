@@ -654,10 +654,20 @@ function LookDetailDialog({
             },
           ]}
         >
-          <p>
-            Publishing makes this look visible to other FashionRise users on the Runway community
-            feed. This is separate from private Create Model upload — upload consent does not
-            authorize public publishing.
+          {frontImg.url ? (
+            <img
+              className={styles.publishPreview}
+              src={frontImg.url}
+              alt="Generated look that will be published"
+              data-testid="look-publish-preview"
+            />
+          ) : null}
+          <p data-testid="look-publish-intro">
+            {look.kind === 'dual'
+              ? 'Your look will be public on FashionRise. FashionRise shows the front look. Your original sketches stay private.'
+              : /try on/i.test(look.front?.summary || '')
+                ? 'Your look will be public on FashionRise. Your original photo and sketch stay private.'
+                : 'Your look will be public on FashionRise. Your original sketch stays private.'}
           </p>
           <LegalConsentField
             className={styles.runwayConsent}

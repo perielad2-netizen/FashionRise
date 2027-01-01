@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import uuid
 
+from PIL import Image
+
 from app.models.gallery_item import GalleryItem
+from app.storage.local import LocalStorageBackend
 from app.models.user_consent_event import PURPOSE_RUNWAY_SHARE, UserConsentEvent
 from tests.auth_test_helpers import register_with_invite
 from tests.runway_publish_helpers import runway_publish_body
@@ -304,3 +308,53 @@ def test_feed_excludes_orphaned_deleted_look_publish(client, db_session):
     profile = client.get(f"/api/v1/gallery/user/{uid}", headers=_auth(viewer))
     assert profile.status_code == 200
     assert all(row["id"] != str(runway_id) for row in profile.json())
+
+
+def _store_portrait_png() -> str:
+    import os
+
+    image = Image.frombytes("RGB", (1024, 1536), os.urandom(1024 * 1536 * 3))
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    storage = LocalStorageBackend()
+    key = f"ai/{uuid.uuid4().hex}_look.png"
+    return storage.save_file(key=key, data=io.BytesIO(buf.getvalue()), content_type="image/png")
+
+
+def test_gallery_thumb_is_smaller_and_hidden_after_unpublish(client, db_session):
+    tokens = register_with_invite(client, db_session, "runway_thumb@example.com", "runway_thumb")
+    viewer = register_with_invite(client, db_session, "runway_thumb_v@example.com", "runway_thumbv")
+    me = client.get("/api/v1/auth/me", headers=_auth(tokens)).json()
+    uid = uuid.UUID(me["id"])
+    job = _add_job(db_session, user_id=uid, image_url=_store_portrait_png(), summary="thumb look")
+    look_id = str(job.id)
+    published = client.post(
+        f"/api/v1/looks/{look_id}/publish",
+        headers=_auth(tokens),
+        json=runway_publish_body(),
+    )
+    assert published.status_code == 200, published.text
+    runway_id = published.json()["runway_item_id"]
+
+    full = client.get(f"/api/v1/gallery/{runway_id}/image", headers=_auth(viewer))
+    thumb = client.get(
+        f"/api/v1/gallery/{runway_id}/image?variant=thumb",
+        headers=_auth(viewer),
+    )
+    assert full.status_code == 200, full.text
+    assert thumb.status_code == 200, thumb.text
+    assert thumb.headers["content-type"].startswith("image/jpeg")
+    assert len(thumb.content) < len(full.content)
+    with Image.open(io.BytesIO(thumb.content)) as decoded:
+        assert decoded.size[0] <= 360
+        assert decoded.size[1] <= 720
+
+    removed = client.delete(f"/api/v1/looks/{look_id}/publish", headers=_auth(tokens))
+    assert removed.status_code == 200, removed.text
+    assert (
+        client.get(
+            f"/api/v1/gallery/{runway_id}/image?variant=thumb",
+            headers=_auth(viewer),
+        ).status_code
+        == 404
+    )

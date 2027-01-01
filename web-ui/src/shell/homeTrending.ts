@@ -2,7 +2,20 @@ import type { GalleryItem } from '@/services/galleryApi'
 
 export const HOME_TRENDING_LIMIT = 8
 export const HOME_TRENDING_FETCH = 20
-const SESSION_KEY = 'fr-home-trending-v1'
+const SESSION_PREFIX = 'fr-home-trending-v2:'
+const LEGACY_SESSION_KEY = 'fr-home-trending-v1'
+
+function sessionStore(): Storage | null {
+  try {
+    return globalThis.sessionStorage ?? null
+  } catch {
+    return null
+  }
+}
+
+function sessionKey(userId: string): string {
+  return `${SESSION_PREFIX}${userId.trim() || 'anon'}`
+}
 
 export function isHomeTrendingEligible(item: GalleryItem | null | undefined): boolean {
   if (!item?.id) return false
@@ -96,10 +109,11 @@ export function stabilizeHomeTrending(
   return kept
 }
 
-export function readHomeTrendingSession(): GalleryItem[] {
-  if (typeof sessionStorage === 'undefined') return []
+export function readHomeTrendingSession(userId: string): GalleryItem[] {
+  const store = sessionStore()
+  if (!store) return []
   try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
+    const raw = store.getItem(sessionKey(userId))
     if (!raw) return []
     const parsed = JSON.parse(raw) as GalleryItem[]
     return Array.isArray(parsed) ? parsed.filter(isHomeTrendingEligible) : []
@@ -108,19 +122,30 @@ export function readHomeTrendingSession(): GalleryItem[] {
   }
 }
 
-export function writeHomeTrendingSession(items: readonly GalleryItem[]): void {
-  if (typeof sessionStorage === 'undefined') return
+export function writeHomeTrendingSession(userId: string, items: readonly GalleryItem[]): void {
+  const store = sessionStore()
+  if (!store) return
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(items))
+    store.setItem(sessionKey(userId), JSON.stringify(items.filter(isHomeTrendingEligible)))
   } catch {
     /* session storage can be unavailable */
   }
 }
 
-export function clearHomeTrendingSession(): void {
-  if (typeof sessionStorage === 'undefined') return
+export function clearHomeTrendingSession(userId?: string): void {
+  const store = sessionStore()
+  if (!store) return
   try {
-    sessionStorage.removeItem(SESSION_KEY)
+    if (userId != null) {
+      store.removeItem(sessionKey(userId))
+      return
+    }
+    const doomed: string[] = []
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i)
+      if (key === LEGACY_SESSION_KEY || key?.startsWith(SESSION_PREFIX)) doomed.push(key)
+    }
+    for (const key of doomed) store.removeItem(key)
   } catch {
     /* ignore */
   }

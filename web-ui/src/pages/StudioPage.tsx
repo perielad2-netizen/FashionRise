@@ -215,6 +215,7 @@ export function StudioPage() {
         {view === 'home' ? (
           <HomeScreen
             username={editor.user?.username ?? 'Creator'}
+            viewerId={editor.user?.id ?? null}
             onNavigate={onShellNavigate}
             onOpenFashionRiseItem={(itemId) =>
               navigate(`${FASHIONRISE_PATH}?item=${encodeURIComponent(itemId)}`)

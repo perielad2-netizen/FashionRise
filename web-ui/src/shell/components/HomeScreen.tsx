@@ -12,6 +12,7 @@ const HOME_SCROLL_KEY = 'fr-home-scroll-top'
 
 type Props = {
   username: string
+  viewerId?: string | null
   onNavigate: (destination: NavDestination) => void
   onOpenFashionRiseItem?: (itemId: string) => void
   /** Test-only override for V2-0031 authorized examples. */
@@ -56,6 +57,7 @@ const DESTINATIONS: Array<{
 
 export function HomeScreen({
   username: _username,
+  viewerId,
   onNavigate,
   onOpenFashionRiseItem,
   homeExamples,
@@ -72,30 +74,49 @@ export function HomeScreen({
   useEffect(() => {
     const el = screenRef.current
     if (!el) return
-    const saved = Number(sessionStorage.getItem(HOME_SCROLL_KEY) || '0')
+    let saved = 0
+    try {
+      saved = Number(sessionStorage.getItem(HOME_SCROLL_KEY) || '0')
+    } catch {
+      saved = 0
+    }
+    let restored = false
     const restore = () => {
-      if (Number.isFinite(saved) && saved > 0) el.scrollTop = saved
+      if (restored || !Number.isFinite(saved) || saved <= 0) return
+      // Trending loads after the first paint, so wait until the page is tall enough.
+      if (el.scrollHeight - el.clientHeight < saved) return
+      el.scrollTop = saved
+      restored = true
     }
     restore()
     const raf = window.requestAnimationFrame(restore)
     const later = window.setTimeout(restore, 80)
-    const persist = () => {
+    const observer =
+      typeof MutationObserver === 'undefined'
+        ? null
+        : new MutationObserver(() => {
+            restore()
+          })
+    observer?.observe(el, { childList: true, subtree: true })
+    const persist = (fromUnmount = false) => {
       try {
         const top = el.scrollTop
         const previous = Number(sessionStorage.getItem(HOME_SCROLL_KEY) || '0')
-        // Unmount can clamp scrollTop to 0 after the card click already saved the position.
-        if (!el.isConnected && top === 0 && previous > 0) return
+        // Leaving Home can clamp scrollTop to 0 before the saved position is restored.
+        if (top === 0 && previous > 0 && (fromUnmount || !el.isConnected)) return
         sessionStorage.setItem(HOME_SCROLL_KEY, String(top))
       } catch {
         /* ignore */
       }
     }
-    el.addEventListener('scroll', persist, { passive: true })
+    const onScroll = () => persist()
+    el.addEventListener('scroll', onScroll, { passive: true })
     return () => {
-      persist()
+      persist(true)
       window.cancelAnimationFrame(raf)
       window.clearTimeout(later)
-      el.removeEventListener('scroll', persist)
+      observer?.disconnect()
+      el.removeEventListener('scroll', onScroll)
     }
   }, [])
 
@@ -140,6 +161,8 @@ export function HomeScreen({
       </div>
 
       <HomeTrendingGallery
+        key={viewerId ?? 'anon'}
+        viewerId={viewerId}
         onSeeAll={() => onNavigate('fashionrise')}
         onOpenItem={(itemId) => {
           const el = screenRef.current

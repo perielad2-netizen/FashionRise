@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { GalleryItem } from '@/services/galleryApi'
 import {
+  clearHomeTrendingSession,
   isHomeTrendingEligible,
+  readHomeTrendingSession,
   selectHomeTrendingLooks,
   stabilizeHomeTrending,
+  writeHomeTrendingSession,
 } from './homeTrending'
 
 function item(partial: Partial<GalleryItem> & Pick<GalleryItem, 'id' | 'user_id'>): GalleryItem {
@@ -71,5 +74,36 @@ describe('home trending selection', () => {
       'b:11',
       'c:1',
     ])
+  })
+
+  it('keeps session cards scoped to the signed-in account and drops ineligible rows', () => {
+    clearHomeTrendingSession()
+    writeHomeTrendingSession('viewer-1', [
+      item({ id: 'keep', user_id: 'maya' }),
+      item({ id: 'gone', user_id: 'lee', visibility: 'private' }),
+    ])
+    writeHomeTrendingSession('viewer-2', [item({ id: 'other', user_id: 'rio' })])
+    expect(readHomeTrendingSession('viewer-1').map((row) => row.id)).toEqual(['keep'])
+    expect(readHomeTrendingSession('viewer-2').map((row) => row.id)).toEqual(['other'])
+    clearHomeTrendingSession('viewer-1')
+    expect(readHomeTrendingSession('viewer-1')).toEqual([])
+    expect(readHomeTrendingSession('viewer-2').map((row) => row.id)).toEqual(['other'])
+  })
+
+  it('does not throw when sessionStorage is unavailable', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new Error('blocked')
+      },
+    })
+    try {
+      expect(readHomeTrendingSession('viewer-1')).toEqual([])
+      expect(() => writeHomeTrendingSession('viewer-1', [item({ id: 'a', user_id: 'maya' })])).not.toThrow()
+      expect(() => clearHomeTrendingSession()).not.toThrow()
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'sessionStorage', original)
+    }
   })
 })
