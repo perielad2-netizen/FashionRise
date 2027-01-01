@@ -50,6 +50,7 @@ type Props = {
   onBackToStudio: () => void
   onFocusConsumed?: () => void
   onOpenTechpack?: (draftId: string) => void
+  onOpenFashionRise?: (itemId: string) => void
 }
 
 type LoadState =
@@ -137,6 +138,7 @@ function LookDetailDialog({
   onUpdated,
   onAskDelete,
   onCreateRealDesign,
+  onOpenFashionRise,
   deleteBusy,
 }: {
   look: LookRecord
@@ -144,6 +146,7 @@ function LookDetailDialog({
   onUpdated: (next: LookRecord) => void
   onAskDelete: (look: LookRecord) => void
   onCreateRealDesign?: (look: LookRecord) => void
+  onOpenFashionRise?: (itemId: string) => void
   deleteBusy: boolean
 }) {
   const titleId = useId()
@@ -176,6 +179,7 @@ function LookDetailDialog({
     }
   }
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false)
+  const [unpublishConfirmOpen, setUnpublishConfirmOpen] = useState(false)
   const [runwayShareAgreed, setRunwayShareAgreed] = useState(false)
   const renameInputRef = useRef<HTMLInputElement | null>(null)
   const [mobileSide, setMobileSide] = useState<'front' | 'back'>(
@@ -189,11 +193,11 @@ function LookDetailDialog({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !publishConfirmOpen) onClose()
+      if (e.key === 'Escape' && !publishConfirmOpen && !unpublishConfirmOpen) onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, publishConfirmOpen])
+  }, [onClose, publishConfirmOpen, unpublishConfirmOpen])
 
   // looksRise transform on the screen can trap position:fixed — portal + lock.
   useEffect(() => {
@@ -239,18 +243,30 @@ function LookDetailDialog({
     }
   }
 
+  const openPublishedLook = () => {
+    const itemId = look.runway_item_id
+    if (!itemId) return
+    onOpenFashionRise?.(itemId)
+  }
+
+  const confirmUnpublish = async () => {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await unpublishLookFromRunway(look.id)
+      onUpdated(next)
+      setUnpublishConfirmOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove this look from FashionRise')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const toggleRunway = async () => {
     if (look.runway_item_id) {
-      setBusy(true)
-      setError(null)
-      try {
-        const next = await unpublishLookFromRunway(look.id)
-        onUpdated(next)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not update Runway publish')
-      } finally {
-        setBusy(false)
-      }
+      openPublishedLook()
       return
     }
     setRunwayShareAgreed(false)
@@ -290,7 +306,7 @@ function LookDetailDialog({
       onClick={() => {
         // Ignore dismiss while the nested Publish confirm is open — otherwise a
         // checkbox / button tap that reaches this overlay closes the whole look.
-        if (publishConfirmOpen) return
+        if (publishConfirmOpen || unpublishConfirmOpen) return
         onClose()
       }}
     >
@@ -526,22 +542,40 @@ function LookDetailDialog({
             <button
               type="button"
               className={look.runway_item_id ? styles.actionIconBtnOn : styles.actionIconBtn}
-              disabled={busy || deleteBusy || look.is_archived}
+              disabled={busy || deleteBusy || (look.is_archived && !look.runway_item_id)}
               onClick={() => void toggleRunway()}
               data-testid="look-publish-runway"
               title={
                 look.is_archived
                   ? 'Unarchive before publishing to FashionRise'
                   : look.runway_item_id
-                    ? 'Remove from FashionRise'
+                    ? 'View on FashionRise'
                     : 'Publish to FashionRise'
               }
             >
               <span className={styles.actionIconGlyph} aria-hidden>
                 <Star size={18} strokeWidth={1.75} fill={look.runway_item_id ? 'currentColor' : 'none'} />
               </span>
-              <span>{look.runway_item_id ? 'To FashionRise' : 'Publish'}</span>
+              <span>{look.runway_item_id ? 'View on FashionRise' : 'Publish'}</span>
             </button>
+            {look.runway_item_id ? (
+              <button
+                type="button"
+                className={styles.actionIconBtn}
+                disabled={busy || deleteBusy}
+                onClick={() => {
+                  setError(null)
+                  setUnpublishConfirmOpen(true)
+                }}
+                data-testid="look-remove-fashionrise"
+                title="Remove from FashionRise"
+              >
+                <span className={styles.actionIconGlyph} aria-hidden>
+                  <Star size={18} strokeWidth={1.75} />
+                </span>
+                <span>Remove from FashionRise</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className={look.is_favorite ? styles.actionIconBtnOn : styles.actionIconBtn}
@@ -643,6 +677,39 @@ function LookDetailDialog({
           ) : null}
         </ConfirmDialog>
       ) : null}
+      {unpublishConfirmOpen ? (
+        <ConfirmDialog
+          title="Remove from FashionRise?"
+          busy={busy}
+          onEscape={() => {
+            if (!busy) setUnpublishConfirmOpen(false)
+          }}
+          actions={[
+            {
+              label: 'Cancel',
+              variant: 'ghost',
+              onClick: () => {
+                if (!busy) setUnpublishConfirmOpen(false)
+              },
+            },
+            {
+              label: 'Remove',
+              variant: 'danger',
+              disabled: busy,
+              onClick: () => {
+                void confirmUnpublish()
+              },
+            },
+          ]}
+        >
+          <p>Your look will stay in My Looks.</p>
+          {error ? (
+            <p className={styles.errorInline} role="alert">
+              {error}
+            </p>
+          ) : null}
+        </ConfirmDialog>
+      ) : null}
     </div>
   )
 
@@ -655,6 +722,7 @@ export function MyLooksScreen({
   onBackToStudio,
   onFocusConsumed,
   onOpenTechpack,
+  onOpenFashionRise,
 }: Props) {
   const [filter, setFilter] = useState<LookFilter>('all')
   const [query, setQuery] = useState('')
@@ -1018,6 +1086,7 @@ export function MyLooksScreen({
           onUpdated={onUpdated}
           onAskDelete={askDelete}
           onCreateRealDesign={onOpenTechpack ? (look) => void createRealDesign(look) : undefined}
+          onOpenFashionRise={onOpenFashionRise}
           deleteBusy={Boolean(deleteBusy) || techpackBusy}
         />
       ) : null}

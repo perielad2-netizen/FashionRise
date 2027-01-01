@@ -9,7 +9,26 @@
 **Purpose:** Single page to align **new chat sessions** and humans on **what exists**, **where it lives**, and **what to do next**.
 **Maintenance:** After each meaningful milestone, update the **last updated** line, **milestone table**, and **suggested next steps**. Keep historical sections below as an archive — do not silently truncate milestones.
 
-**Last updated:** 2026-12-26 20:07 Asia/Jerusalem — FashionRise feed image preload LIVE (#608) · KISS
+**Last updated:** 2027-01-01 09:45 Asia/Jerusalem — Social Engagement Phase 1 ready for owner review · not merged · not deployed · KISS
+
+**Current stop:** Phase 1 Social Discovery & Publishing is on `cursor/social-phase1-discovery-77c6` for visual review. Do not start Phase 2–4. Canvas 2.0 remains paused. Studio Lab unchanged. Do not merge, deploy, or cut native store builds until the owner approves.
+
+
+## REVIEW — Social Engagement Phase 1: discovery & publishing (2027-01-01 Asia/Jerusalem)
+
+**Branch:** `cursor/social-phase1-discovery-77c6` · continues publishing baseline `cursor/magic-result-publish-77c6` @ `e4cadc90` · **not merged · not deployed**.
+
+**Home:** keeps branding, before/after gallery, and Start creating. Social button is **✨ See Designers’ Magic** and still opens the FashionRise feed. Compact **🔥 Trending** row uses existing public gallery lists (`trending` + `newest`), real likes/ratings, creator diversity, and session-stable order. Empty or failed gallery hides the section. Cards open `/studio/fashionrise?item=<id>`; Back restores Home scroll. Home thumbnail loads do not record Discover impressions. Discover ranking unchanged.
+
+**Results:** Magic, Try On Person, and Front/Back Magic show **✓ Saved to My Looks**, primary **✨ Publish to FashionRise**, and a small **Get some love ❤️** line. Existing legal consent stays. Confirmation previews the generated image that FashionRise will show (front look for dual). Success shows a small **🎉 You're live!** with **View my look** and **Explore more ✨**. Already-published looks show **✓ View on FashionRise**.
+
+**My Looks:** published looks use **View on FashionRise** (opens the exact post) and a separate **Remove from FashionRise** action with confirmation. Soft-unpublish is unchanged, so republish restores the same gallery record. Delete behavior unchanged.
+
+**Verify:** Home / Magic / My Looks / trending unit tests; `tsc -b`; production `npm run build`; Chrome at 360×601, 390×844, tablet, and desktop against local mock fixtures. No paid AI. No production publications or engagement edits.
+
+**Limitations:** gallery images reuse the existing authenticated `/gallery/{id}/image` bytes (no new thumbnail endpoint). Try On recovery still may not restore the original photo, so Compare can read **Compare garment**. Fixture images include the existing AI Look badge.
+
+---
 
 
 ## LIVE — FashionRise feed: no blank cards, preload next 3 (#608) (2026-12-26 Asia/Jerusalem)

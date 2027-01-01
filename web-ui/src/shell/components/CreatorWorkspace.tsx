@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { sha256Hex } from '@/lib/personalCroquisNotices'
 import {
   RUNWAY_SHARE_NOTICE_TEXT,
@@ -48,6 +48,7 @@ type Props = {
   onOpenLibrary?: () => void
   onOpenLooks?: (lookId?: string) => void
   onOpenFashionRise?: (itemId: string) => void
+  onExploreFashionRise?: () => void
 }
 
 const FOCUSABLE =
@@ -73,8 +74,19 @@ function fullscreenElement(): Element | null {
   return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null
 }
 
-export function CreatorWorkspace({ editor, onOpenLibrary, onOpenFashionRise }: Props) {
+export function CreatorWorkspace({
+  editor,
+  onOpenLibrary,
+  onOpenFashionRise,
+  onExploreFashionRise,
+}: Props) {
   const [savedLook, setSavedLook] = useState<{ id: string; runwayItemId: string | null } | null>(null)
+  const [lookLookupFailed, setLookLookupFailed] = useState(false)
+  const [lookLookupToken, setLookLookupToken] = useState(0)
+  const [justPublishedItemId, setJustPublishedItemId] = useState<string | null>(null)
+  const publishInFlight = useRef(false)
+  const magicLookIdRef = useRef<string | null>(null)
+  const loadedForLookId = useRef<string | null>(null)
 
   const magicLookId =
     editor.magicDualActive && editor.magicOperationId
@@ -83,36 +95,72 @@ export function CreatorWorkspace({ editor, onOpenLibrary, onOpenFashionRise }: P
   const magicBlockedFromLooks = Boolean(
     editor.magicResult?.structureRejected || editor.magicResult?.experimentMeta?.experiment,
   )
+  useLayoutEffect(() => {
+    magicLookIdRef.current = magicLookId
+  }, [magicLookId])
 
   useEffect(() => {
+    setSavedLook(null)
+    setLookLookupFailed(false)
+    setJustPublishedItemId(null)
+    loadedForLookId.current = null
     if (!editor.magicOpen || editor.magicPhase !== 'ready' || !magicLookId || magicBlockedFromLooks) {
-      setSavedLook(null)
       return
     }
+    const lookId = magicLookId
     let cancelled = false
-    void getLook(magicLookId)
-      .then((record) => {
-        if (cancelled || !record?.id) return
-        setSavedLook({ id: record.id, runwayItemId: record.runway_item_id ?? null })
-      })
-      .catch(() => {
-        if (!cancelled) setSavedLook(null)
-      })
+    const load = async () => {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        try {
+          const record = await getLook(lookId)
+          if (cancelled || magicLookIdRef.current !== lookId) return
+          if (!record?.id) throw new Error('Look lookup returned no record')
+          loadedForLookId.current = lookId
+          setSavedLook({ id: record.id, runwayItemId: record.runway_item_id ?? null })
+          setLookLookupFailed(false)
+          return
+        } catch {
+          if (cancelled || magicLookIdRef.current !== lookId) return
+          if (attempt < 3) {
+            await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)))
+          }
+        }
+      }
+      if (!cancelled && magicLookIdRef.current === lookId) {
+        setSavedLook(null)
+        setLookLookupFailed(true)
+      }
+    }
+    void load()
     return () => {
       cancelled = true
     }
-  }, [editor.magicOpen, editor.magicPhase, magicLookId, magicBlockedFromLooks])
+  }, [editor.magicOpen, editor.magicPhase, magicLookId, magicBlockedFromLooks, lookLookupToken])
 
   const publishSavedLook = async () => {
-    if (!savedLook) throw new Error('This look is not in My Looks yet.')
-    const notice_text_hash = await sha256Hex(RUNWAY_SHARE_NOTICE_TEXT)
-    const next = await publishLookToRunway(savedLook.id, {
-      runway_share_attested: true,
-      notice_version: RUNWAY_SHARE_NOTICE_VERSION,
-      notice_text_hash,
-    })
-    if (!next.runway_item_id) throw new Error('Publish finished without a FashionRise item.')
-    setSavedLook({ id: next.id, runwayItemId: next.runway_item_id })
+    const look = savedLook
+    const lookId = magicLookIdRef.current
+    if (!look || !lookId || loadedForLookId.current !== lookId) {
+      throw new Error('This result changed. Open Publish again.')
+    }
+    if (publishInFlight.current) throw new Error('Publishing is already in progress.')
+    publishInFlight.current = true
+    try {
+      const notice_text_hash = await sha256Hex(RUNWAY_SHARE_NOTICE_TEXT)
+      const next = await publishLookToRunway(look.id, {
+        runway_share_attested: true,
+        notice_version: RUNWAY_SHARE_NOTICE_VERSION,
+        notice_text_hash,
+      })
+      if (magicLookIdRef.current !== lookId || loadedForLookId.current !== lookId) {
+        throw new Error('This result changed. Open Publish again.')
+      }
+      if (!next.runway_item_id) throw new Error('Publish finished without a FashionRise item.')
+      setSavedLook({ id: next.id, runwayItemId: next.runway_item_id })
+      setJustPublishedItemId(next.runway_item_id)
+    } finally {
+      publishInFlight.current = false
+    }
   }
   const [dock, setDock] = useState<Dock>(null)
   const [immersive, setImmersive] = useState(false)
@@ -639,6 +687,11 @@ export function CreatorWorkspace({ editor, onOpenLibrary, onOpenFashionRise }: P
         onBackToSketch={editor.backToSketchFromMagic}
         savedToMyLooks={Boolean(savedLook)}
         publishedItemId={savedLook?.runwayItemId ?? null}
+        justPublished={Boolean(
+          justPublishedItemId && savedLook?.runwayItemId === justPublishedItemId,
+        )}
+        lookLookupFailed={lookLookupFailed}
+        onRetryLookLookup={() => setLookLookupToken((n) => n + 1)}
         onPublish={savedLook ? publishSavedLook : undefined}
         onViewOnFashionRise={
           savedLook?.runwayItemId && onOpenFashionRise
@@ -647,6 +700,14 @@ export function CreatorWorkspace({ editor, onOpenLibrary, onOpenFashionRise }: P
                 if (!itemId) return
                 editor.closeMagicPanel()
                 onOpenFashionRise(itemId)
+              }
+            : undefined
+        }
+        onExploreFashionRise={
+          onExploreFashionRise
+            ? () => {
+                editor.closeMagicPanel()
+                onExploreFashionRise()
               }
             : undefined
         }

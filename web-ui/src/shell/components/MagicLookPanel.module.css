@@ -762,6 +762,93 @@
   order: -1;
 }
 
+.loveNote {
+  flex: 1 1 100%;
+  order: -1;
+  margin: -2px 0 2px;
+  color: rgba(249, 168, 212, 0.72);
+  font-size: 0.72rem;
+  font-weight: 550;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.publishRetry {
+  flex: 1 1 100%;
+  order: -1;
+  min-height: 42px;
+}
+
+.celebrate {
+  position: relative;
+  flex: 1 1 100%;
+  order: -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 4px;
+  border-radius: 16px;
+  background: rgba(236, 72, 153, 0.1);
+  border: 1px solid rgba(249, 168, 212, 0.28);
+}
+
+.celebrateTitle {
+  margin: 0;
+  text-align: center;
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 750;
+}
+
+.celebrateSpark {
+  position: absolute;
+  top: 6px;
+  right: 12px;
+  animation: magicCelebrate 900ms ease-out both;
+}
+
+.celebrate .publish,
+.celebrate .celebrateSecondary {
+  order: 0;
+}
+
+.celebrateSecondary {
+  min-height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(249, 168, 212, 0.35);
+  background: transparent;
+  color: #fce7f3;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.publishPreview {
+  display: block;
+  width: min(160px, 46%);
+  max-height: 180px;
+  margin: 0 auto 10px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #0c1220;
+}
+
+@keyframes magicCelebrate {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .celebrateSpark {
+    animation: none;
+  }
+}
+
 .error {
   margin: 0;
   padding: 10px 12px;
@@ -880,4 +967,11 @@
     width: 28px;
     height: 28px;
   }
+}
+
+/* Keep the celebration heading above its actions on small screens. */
+.celebrate .primary,
+.celebrate .publish,
+.celebrate .celebrateSecondary {
+  order: 0;
 }

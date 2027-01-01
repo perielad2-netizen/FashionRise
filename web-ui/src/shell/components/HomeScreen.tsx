@@ -1,14 +1,19 @@
-import { ChevronRight, FolderHeart, Images, Shirt, Sparkles, Star, UserRound } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { ChevronRight, FolderHeart, Images, Shirt, Sparkles, UserRound } from 'lucide-react'
 import { isFittingRoomUiEnabled } from '@/config/fittingRoomUi'
 import { isMyCroquisUiEnabled } from '@/config/myCroquisUi'
 import type { NavDestination } from '@/shell/components/GlobalNavigation'
 import { HomeBeforeAfterGallery } from '@/shell/components/HomeBeforeAfterGallery'
+import { HomeTrendingGallery } from '@/shell/components/HomeTrendingGallery'
 import type { AuthorizedHomeExample } from '@/shell/homeAuthorizedExamples'
 import styles from './HomeScreen.module.css'
+
+const HOME_SCROLL_KEY = 'fr-home-scroll-top'
 
 type Props = {
   username: string
   onNavigate: (destination: NavDestination) => void
+  onOpenFashionRiseItem?: (itemId: string) => void
   /** Test-only override for V2-0031 authorized examples. */
   homeExamples?: readonly AuthorizedHomeExample[]
 }
@@ -49,17 +54,53 @@ const DESTINATIONS: Array<{
   },
 ]
 
-export function HomeScreen({ username: _username, onNavigate, homeExamples }: Props) {
+export function HomeScreen({
+  username: _username,
+  onNavigate,
+  onOpenFashionRiseItem,
+  homeExamples,
+}: Props) {
   const croquisEnabled = isMyCroquisUiEnabled()
   const fittingRoomEnabled = isFittingRoomUiEnabled()
+  const screenRef = useRef<HTMLElement>(null)
   const destinations = DESTINATIONS.filter((item) => {
     if (item.requiresMyCroquis) return croquisEnabled
     if (item.requiresFittingRoom) return fittingRoomEnabled
     return true
   })
 
+  useEffect(() => {
+    const el = screenRef.current
+    if (!el) return
+    const saved = Number(sessionStorage.getItem(HOME_SCROLL_KEY) || '0')
+    const restore = () => {
+      if (Number.isFinite(saved) && saved > 0) el.scrollTop = saved
+    }
+    restore()
+    const raf = window.requestAnimationFrame(restore)
+    const later = window.setTimeout(restore, 80)
+    const persist = () => {
+      try {
+        const top = el.scrollTop
+        const previous = Number(sessionStorage.getItem(HOME_SCROLL_KEY) || '0')
+        // Unmount can clamp scrollTop to 0 after the card click already saved the position.
+        if (!el.isConnected && top === 0 && previous > 0) return
+        sessionStorage.setItem(HOME_SCROLL_KEY, String(top))
+      } catch {
+        /* ignore */
+      }
+    }
+    el.addEventListener('scroll', persist, { passive: true })
+    return () => {
+      persist()
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(later)
+      el.removeEventListener('scroll', persist)
+    }
+  }, [])
+
   return (
-    <section className={styles.screen} aria-labelledby="home-headline">
+    <section ref={screenRef} className={styles.screen} aria-labelledby="home-headline" data-testid="home-screen">
       <header className={styles.hero}>
         <div className={styles.copy}>
           <p className={styles.brandMark}>
@@ -93,11 +134,26 @@ export function HomeScreen({ username: _username, onNavigate, homeExamples }: Pr
             onClick={() => onNavigate('fashionrise')}
             data-testid="home-open-fashionrise"
           >
-            <Star size={18} aria-hidden />
-            Open FashionRise
+            ✨ See Designers’ Magic
           </button>
         </div>
       </div>
+
+      <HomeTrendingGallery
+        onSeeAll={() => onNavigate('fashionrise')}
+        onOpenItem={(itemId) => {
+          const el = screenRef.current
+          if (el) {
+            try {
+              sessionStorage.setItem(HOME_SCROLL_KEY, String(el.scrollTop))
+            } catch {
+              /* ignore */
+            }
+          }
+          if (onOpenFashionRiseItem) onOpenFashionRiseItem(itemId)
+          else onNavigate('fashionrise')
+        }}
+      />
 
       <div className={styles.studioBlock}>
         <p className={styles.sectionLabel}>Your studio</p>

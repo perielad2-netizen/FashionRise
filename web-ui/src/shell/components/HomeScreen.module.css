@@ -127,19 +127,22 @@
 }
 
 .featuredCta {
-  min-height: 48px;
+  min-height: 50px;
   padding: 0 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px solid rgba(249, 168, 212, 0.38);
+  border: 1px solid rgba(249, 168, 212, 0.55);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.04);
+  background:
+    linear-gradient(135deg, rgba(236, 72, 153, 0.28), rgba(190, 24, 93, 0.16)),
+    rgba(255, 255, 255, 0.04);
   color: #fff;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 10px 22px rgba(219, 39, 119, 0.18);
 }
 
 .featuredCta:focus-visible {

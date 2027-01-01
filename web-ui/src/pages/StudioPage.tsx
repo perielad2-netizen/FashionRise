@@ -216,6 +216,9 @@ export function StudioPage() {
           <HomeScreen
             username={editor.user?.username ?? 'Creator'}
             onNavigate={onShellNavigate}
+            onOpenFashionRiseItem={(itemId) =>
+              navigate(`${FASHIONRISE_PATH}?item=${encodeURIComponent(itemId)}`)
+            }
           />
         ) : view === 'fashionrise' ? (
           <RunwayScreen
@@ -268,6 +271,9 @@ export function StudioPage() {
             onBackToStudio={backToStudio}
             onFocusConsumed={clearFocusLook}
             onOpenTechpack={(draftId) => navigate(`${TECHPACK_PATH_PREFIX}/${draftId}`)}
+            onOpenFashionRise={(itemId) =>
+              navigate(`${FASHIONRISE_PATH}?item=${encodeURIComponent(itemId)}`)
+            }
           />
         ) : view === 'croquis' ? (
           <MyCroquisScreen
@@ -290,6 +296,7 @@ export function StudioPage() {
             onOpenFashionRise={(itemId) =>
               navigate(`${FASHIONRISE_PATH}?item=${encodeURIComponent(itemId)}`)
             }
+            onExploreFashionRise={() => navigate(FASHIONRISE_PATH)}
           />
         )}
       </FashionRiseAppShell>
