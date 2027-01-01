@@ -742,6 +742,7 @@
 }
 
 .actionFull {
+  background: linear-gradient(135deg, var(--fr-pink, #d63384), var(--fr-pink-soft, #f472b6));
   width: 100%;
   min-height: 46px;
   font-size: 14px;
